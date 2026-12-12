@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.12.1";
+const VERSION    = "7.13.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3663,6 +3663,62 @@ app.get("/api/profile", requireAuth, async (req, res) => {
 app.post("/api/profile", requireAuth, async (req, res) => {
   try { res.json({ ok: true, profile: await writeAppProfile(req.body?.profile || {}) }); }
   catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+
+// Predicciones e insights para el panel: 5K/10K/media/maratón desde mejores
+// esfuerzos (Riegel) + CS, marcas, zonas, consistencia, riesgo y fuerza.
+app.get("/api/insights", requireAuth, async (req, res) => {
+  try {
+    const d = today();
+    const [be, cfg, acts, eData, wData] = await Promise.all([
+      computeBestEfforts(180, 60), getRunConfig().catch(() => null),
+      listActivities(addDays(d, -56), d),
+      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`).catch(() => []),
+      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`).catch(() => []),
+    ]);
+    const entries = Object.entries(be.best).map(([m, b]) => ({ m: Number(m), t: b.t, date: b.date })).sort((a, b) => a.m - b.m);
+    const csMps = cfg?.threshold_pace ? parseFloat(cfg.threshold_pace) : null;
+    const predict = (targetM) => {
+      const est = [];
+      for (const b of entries.filter(x => x.m >= 3000)) {
+        const ratio = targetM / b.m; if (ratio > 6 || ratio < 0.2) continue;
+        const age = daysBetween(b.date, d);
+        const w = 3 / (1 + Math.abs(Math.log(ratio))) * (age <= 42 ? 1 : age <= 90 ? 0.7 : 0.45);
+        est.push({ t: riegelTime(b.t, b.m, targetM, ratio > 2 ? 1.08 : 1.06), w });
+      }
+      if (csMps) {
+        const csV = csMps < 20 ? csMps : 1000 / csMps;
+        let t = Math.max(60, (targetM - (cfg.w_prime || 0)) / csV);
+        t *= targetM <= 10000 ? 1.0 : targetM <= 21100 ? 1.04 : 1.09;
+        est.push({ t, w: 1.2 });
+      }
+      if (!est.length) return null;
+      const t = est.reduce((s, e) => s + e.t * e.w, 0) / est.reduce((s, e) => s + e.w, 0);
+      const spread = targetM >= 42195 ? 0.025 : targetM >= 21097 ? 0.02 : 0.015;
+      return { secs: Math.round(t), low: Math.round(t * (1 - spread)), high: Math.round(t * (1 + spread)),
+        pace_secs: Math.round(t / (targetM / 1000)), signals: est.length };
+    };
+    const wl = toArray(wData, "wellness");
+    const pain = parsePainRecords(wl);
+    const foster = fosterMetrics(acts, d);
+    const events = toArray(eData, "events").filter(e => (e.start_date_local || "").slice(0, 10) <= d);
+    const zoneSecs = [0, 0, 0, 0, 0, 0, 0];
+    for (const a of acts) {
+      const zt = a.icu_hr_zone_times || a.hr_zone_times;
+      if (Array.isArray(zt)) zt.forEach((v, i) => { if (i < 7) zoneSecs[i] += Number(v) || 0; });
+    }
+    res.json({
+      predictions: [5000, 10000, 21097.5, 42195].map(m => ({ distance_m: m, ...predict(m) })),
+      best_efforts: entries.map(e => ({ distance_m: e.m, secs: Math.round(e.t), date: e.date })),
+      zones_secs: zoneSecs,
+      consistency: { planned: events.length, done: acts.length,
+        strength_sessions: acts.filter(a => /weight|strength|gym/i.test(a.type || "")).length,
+        runs: acts.filter(isRun).length, km_8w: +(acts.filter(isRun).reduce((s, a) => s + (a.distance || 0), 0) / 1000).toFixed(1) },
+      risk: { monotony: foster?.monotony ?? null, strain: foster?.strain ?? null,
+        pain_recent: pain.filter(p => p.date > addDays(d, -14)).slice(-5) },
+    });
+  } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
 // ── Health check ──────────────────────────────────────────────────────────────
