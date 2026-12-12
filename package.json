@@ -1,11 +1,12 @@
 {
   "name": "intervals-mcp-server",
-  "version": "7.3.0",
+  "version": "7.4.0",
   "description": "MCP Server for intervals.icu",
   "type": "module",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/integration.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
