@@ -57,6 +57,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.17.0
+- Gráficas de entrenamiento estilo Garmin: área rellena, línea de media y
+  cabecera con media/máximo por métrica.
+- Mapa del recorrido (OpenStreetMap) en el detalle cuando hay GPS.
+
 ## Novedades v7.16.0
 - Gráficas estilo intervals: zonas de FC apiladas por semana, kilometraje
   total 7 días, FC en reposo, calorías por semana y totales por mes.

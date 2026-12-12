@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.16.0";
+const VERSION    = "7.17.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3598,6 +3598,7 @@ app.get("/api/activity/:id", requireAuth, async (req, res) => {
         pace: st.vel[i] > 0.5 ? Math.round(1000 / st.vel[i]) : null,
         hr: st.hr[i] ?? null, cad: st.cad[i] ?? null, alt: st.alt[i] ?? null,
         pwr: st.pwr[i] ?? null, temp: st.temp?.[i] ?? null, grade: st.grade?.[i] ?? null,
+        lat: Array.isArray(st.latlng?.[i]) ? st.latlng[i][0] : null, lng: Array.isArray(st.latlng?.[i]) ? st.latlng[i][1] : null,
       });
       streams = { points: pts, types: st.types, gps_points: st.latlng?.length || 0 };
     }
