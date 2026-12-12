@@ -12,7 +12,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.6.2";
+const VERSION    = "7.6.3";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3432,7 +3432,15 @@ app.get(MCP_PATHS, requireAuth, async (req, res) => {
     const sessionId = req.headers["mcp-session-id"];
     const transport = getOrCreateTransport(sessionId);
     if (!transport) {
-      res.status(sessionId ? 404 : 400).json({ error: sessionId ? "Session not found" : "No active session. Send POST /sse first." });
+      if (sessionId) {
+        res.status(404).json({ jsonrpc: "2.0", error: { code: -32001, message: "Session not found" }, id: null });
+      } else {
+        // Sondeo sin sesión (p. ej. la comprobación del conector de Claude):
+        // según la especificación Streamable HTTP, 405 indica que este servidor
+        // no ofrece stream GET sin sesión y que el cliente debe usar POST.
+        res.setHeader("Allow", "POST, DELETE");
+        res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed: open a session with POST first." }, id: null });
+      }
       return;
     }
     await transport.handleRequest(req, res);
