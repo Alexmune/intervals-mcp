@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import { createState, startMock, day } from "./mock-intervals.js";
 
-let mock, child, base, sessionId = null, rpcId = 0;
+let mock, child, base, sessionId = null, rpcId = 0, startupLog = "";
 const TOKEN = "test-token-not-real";
 
 const freePort = () => new Promise(resolve => {
@@ -52,6 +52,7 @@ before(async () => {
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  child.stdout.on("data", d => { startupLog += d; });
   child.stderr.on("data", d => process.stderr.write(`[server] ${d}`));
   for (let i = 0; i < 50; i++) {
     try { const r = await fetch(`${base}/health`); if (r.ok) break; } catch (_) {}
@@ -73,16 +74,25 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.6.0");
+  assert.equal(h.version, "7.6.1");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
 });
 
-test("tools/list expone 32 herramientas", async () => {
+test("tools/list expone 32 herramientas y el conteo anunciado coincide", async () => {
   const { body } = await rpc("tools/list");
   const names = body.result.tools.map(t => t.name);
   assert.equal(names.length, 32);
+  // El log de arranque y /health anuncian el conteo dinámico: debe coincidir
+  // con tools/list para que no vuelva a desincronizarse al añadir herramientas.
+  for (let i = 0; i < 20 && !/herramientas/.test(startupLog); i++)
+    await new Promise(r => setTimeout(r, 50));
+  const announced = startupLog.match(/(\d+) herramientas/);
+  assert.ok(announced, `log de arranque sin conteo: ${startupLog}`);
+  assert.equal(Number(announced[1]), names.length);
+  const h = await (await fetch(`${base}/health`)).json();
+  assert.equal(h.tools, names.length);
   for (const n of ["get_macrocycle", "analyze_threshold_test", "get_adaptation_proposal", "log_pain", "get_injury_risk", "get_long_run_analysis", "get_consistency_report",
     "get_race_prediction", "get_strength_review", "get_fueling_plan", "log_fueling",
     "get_taper_check", "get_race_day_plan", "get_gear_alerts"])

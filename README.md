@@ -57,6 +57,9 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.6.1
+- El conteo de herramientas del log de arranque (y de `/health`) ahora es dinámico: se cuenta al registrar cada herramienta, así que siempre coincide con `tools/list` y no se desincroniza al añadir herramientas nuevas. Test de integración que lo verifica.
+
 ## Novedades v7.6.0
 - **Siete herramientas nuevas (32 en total)**, genéricas:
   - `get_race_prediction`: predicción de marca como rango con confianza para una distancia objetivo. Combina mejores esfuerzos recientes (Riegel), CS/D' de la configuración, coste cardíaco a ritmo objetivo si está configurado o se pasa, durabilidad/desacoplamiento de tiradas largas y volumen/CTL recientes. Explica qué señales usa, cuáles faltan y cómo afecta a la confianza, con escenarios conservador/objetivo/optimista y qué requiere cada uno. Predice la forma actual, no la del día de la carrera. Solo lectura.
