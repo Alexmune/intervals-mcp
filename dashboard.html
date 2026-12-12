@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b1119"><link rel="icon" href="/icon.svg">
 <title>Panel de entrenamiento</title>
 <style>
 :root{color-scheme:dark;--bg:#0b0f14;--card:#121922;--line:#223041;--txt:#e8eef5;--mut:#93a4b8;--acc:#4da3ff;--grn:#41c77d;--amb:#e0a83c;--red:#f26d6d}
@@ -47,6 +47,13 @@ nav button.on{background:var(--acc);color:#04101f}
  .legend{gap:8px}
  button,input{padding:9px 11px}
 }
+
+.card{background:linear-gradient(160deg,#141e2c,#101826);border:1px solid #22314a;border-radius:18px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+h1{background:linear-gradient(90deg,#41c77d,#4da3ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+nav button.on{background:linear-gradient(90deg,#1d7a4a,#2563eb);color:#fff;border-radius:12px}
+.msg{max-width:85%;padding:10px 13px;border-radius:16px;margin:6px 0;white-space:pre-wrap;line-height:1.45}
+.msg.me{background:#2563eb;color:#fff;margin-left:auto;border-bottom-right-radius:4px}
+.msg.ai{background:#1a2432;border-bottom-left-radius:4px}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token de acceso. Se guarda solo en este dispositivo.</p>
@@ -56,7 +63,7 @@ nav button.on{background:var(--acc);color:#04101f}
 <header><div><h1>Panel de entrenamiento</h1><div class="sub">Intervals + Garmin/Strava sincronizado + tu herramienta</div></div><span class="sub" id="when"></span></header>
 <nav><div class="inner">
 <button data-view="hoy" class="on">Hoy</button><button data-view="graficas">Gráficas</button>
-<button data-view="entrenos">Entrenos</button><button data-view="calendario">Calendario</button><button data-view="perfil">Perfil</button>
+<button data-view="entrenos">Entrenos</button><button data-view="calendario">Calendario</button><button data-view="perfil">Perfil</button><button data-view="chat">Chat</button>
 </div></nav>
 <main>
 <div class="view on" id="view-hoy">
@@ -74,8 +81,17 @@ nav button.on{background:var(--acc);color:#04101f}
 <section class="card"><h2>Calorías por semana</h2><div id="calWeeks"></div></section>
 <section class="card"><h2>Evolución de predicciones</h2><div id="predHist"></div></section>
 <section class="card"><h2>VO2máx</h2><div id="vo2"></div></section>
+<section class="card"><h2>Sueño (horas)</h2><div id="sleepCh"></div></section>
+<section class="card"><h2>Peso</h2><div id="weightCh"></div></section>
+<section class="card"><h2>HRV · 180 días</h2><div id="hrvCh"></div></section>
 <section class="card"><h2>Totales por mes</h2><div id="months"></div></section>
 <section class="card"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
+</div>
+<div class="view" id="view-chat">
+<section class="card"><h2>Chat con tu entrenador</h2>
+<div id="chatLog"><div class="msg ai">Hola. Pregúntame por tu forma, tu semana o tu próximo entreno.</div></div>
+<div class="row" style="margin-top:10px"><input id="chatIn" placeholder="Escribe tu mensaje…" style="flex:1"><button id="chatGo">Enviar</button></div>
+<p class="sub">Responde con tus datos recientes de Intervals y tu perfil. Solo lectura.</p></section>
 </div>
 <div class="view" id="view-entrenos">
 <section class="card"><h2>Esta semana · planificado</h2><div id="week"></div></section>
@@ -84,6 +100,7 @@ nav button.on{background:var(--acc);color:#04101f}
 <section class="card"><h2>Molestias registradas</h2><div id="pain"></div></section>
 </div>
 <div class="view" id="view-perfil">
+<section class="card"><h2>App</h2><p class="sub">Instálala desde el menú del navegador (Añadir a pantalla de inicio) para usarla como app.</p><button onclick="enableNotifs()">Activar notificaciones</button></section>
 <section class="card"><h2>Perfil del atleta</h2><div id="profile"></div>
 <p class="sub">Edita aquí tus datos y objetivos: Claude los lee directamente con la herramienta get_app_profile, sin que tengas que repetirlos por chat.</p>
 <div id="profileForm"></div>
@@ -344,6 +361,9 @@ async function loadInsights(){
   if(ch.mileage?.length)chart($('mileage'),{xlabels:ch.mileage.map(m=>m.date.slice(5)),ylabel:'km / 7 días',series:[{name:'Total 7d',color:'#41c77d',data:ch.mileage.map(m=>m.km7)}]});
   if(ch.resting?.length)chart($('resting'),{xlabels:ch.resting.map(m=>m.date.slice(5)),ylabel:'ppm',series:[{name:'FC reposo',color:'#41c77d',data:ch.resting.map(m=>m.hr)}]});
   if(ch.cal_weeks?.length)chart($('calWeeks'),{xlabels:ch.cal_weeks.map(m=>m.week.slice(5)),ylabel:'kcal/semana',series:[{name:'Calorías',color:'#c98a6d',data:ch.cal_weeks.map(m=>m.calories)}]});
+  if(ch.sleep?.length)chart($('sleepCh'),{xlabels:ch.sleep.map(m=>m.date.slice(5)),ylabel:'horas',area:true,avgLine:true,series:[{name:'Sueño',color:'#7dd87d',data:ch.sleep.map(m=>m.h)}]});
+  if(ch.weight?.length)chart($('weightCh'),{xlabels:ch.weight.map(m=>m.date.slice(5)),ylabel:'kg',series:[{name:'Peso',color:'#e0a83c',data:ch.weight.map(m=>m.kg)}]});
+  if(ch.hrv?.length)chart($('hrvCh'),{xlabels:ch.hrv.map(m=>m.date.slice(5)),ylabel:'HRV (ms)',area:true,series:[{name:'HRV',color:'#4da3ff',data:ch.hrv.map(m=>m.v)}]});
   if(ch.months?.length)$('months').innerHTML='<div style="overflow-x:auto"><table><tr><th>Mes</th><th>Ses.</th><th>Km</th><th>Media</th><th>Máx</th><th>Desnivel</th><th>Horas</th><th>Kcal</th><th>%Z1+Z2</th></tr>'+ch.months.map(m=>'<tr><td>'+m.month+'</td><td>'+m.sessions+'</td><td>'+m.km+'</td><td>'+m.avg_km+'</td><td>'+m.max_km+'</td><td>'+m.climb+' m</td><td>'+m.hours+'</td><td>'+m.calories+'</td><td>'+(m.z12_pct??'—')+'%</td></tr>').join('')+'</table></div>';
  }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
 }
@@ -444,4 +464,19 @@ function showView(v){document.querySelectorAll('.view').forEach(el=>el.classList
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
 load();
+const chatMsgs=[];
+async function sendChat(){const inp=$('chatIn'),t=inp.value.trim();if(!t)return;inp.value='';
+ chatMsgs.push({role:'user',content:t});
+ $('chatLog').insertAdjacentHTML('beforeend','<div class="msg me"></div>');$('chatLog').lastChild.textContent=t;
+ $('chatLog').insertAdjacentHTML('beforeend','<div class="msg ai">Pensando…</div>');const wait=$('chatLog').lastChild;
+ try{const d=await api('/api/chat',{method:'POST',body:JSON.stringify({messages:chatMsgs})});
+  wait.textContent=d.reply||d.error||'Sin respuesta';chatMsgs.push({role:'assistant',content:wait.textContent});
+ }catch(e){wait.textContent='Error: '+e.message}
+ wait.scrollIntoView({behavior:'smooth'})}
+$('chatGo').onclick=sendChat;$('chatIn').addEventListener('keydown',e=>{if(e.key==='Enter')sendChat()});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+async function enableNotifs(){if(!('Notification' in window))return alert('Este navegador no soporta notificaciones');
+ const p=await Notification.requestPermission();
+ if(p==='granted')new Notification('Entreno',{body:'Notificaciones activadas. Te avisaré de entrenos sin revisar al abrir la app.'});
+ else alert('Permiso de notificaciones denegado')}
 </script></body></html>

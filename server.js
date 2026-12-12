@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.17.0";
+const VERSION    = "7.18.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3523,6 +3523,13 @@ async function writeAppProfile(profile) {
 // dispositivo; la API exige el mismo token que el MCP. El MCP no se toca.
 let dashboardHtml = null;
 try { dashboardHtml = readFileSync(new URL("./dashboard.html", import.meta.url), "utf8"); } catch (_) {}
+app.get("/manifest.json", (_, res) => res.json({ name: "Mi entrenamiento", short_name: "Entreno",
+  start_url: "/app", display: "standalone", background_color: "#0b1119", theme_color: "#0b1119",
+  icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }] }));
+app.get("/icon.svg", (_, res) => { res.type("image/svg+xml").send(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#0b1119"/><polyline points="8,62 30,62 40,34 52,76 62,50 92,50" fill="none" stroke="#41c77d" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>'); });
+app.get("/sw.js", (_, res) => { res.type("application/javascript").send(
+  "self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(clients.claim()));self.addEventListener('fetch',e=>{if(e.request.url.includes('/api/'))return;e.respondWith(fetch(e.request).catch(()=>caches.match(e.request)))})"); });
 app.get("/app", (_, res) => {
   if (!dashboardHtml) return res.status(503).send("Panel no disponible");
   res.type("html").send(dashboardHtml);
@@ -3774,9 +3781,40 @@ app.get("/api/insights", requireAuth, async (req, res) => {
             calories: Math.round(ma.reduce((s2, a) => s2 + (a.calories || 0), 0)),
             z12_pct: zTot ? Math.round((zt[0] + zt[1]) / zTot * 100) : null }; });
         return { zone_weeks: zoneWeeks, cal_weeks: calWeeks, mileage, months,
-          resting: wl.filter(w => w.restingHR > 0).map(w => ({ date: w.id, hr: w.restingHR })) };
+          resting: wl.filter(w => w.restingHR > 0).map(w => ({ date: w.id, hr: w.restingHR })),
+          sleep: wl.filter(w => w.sleepSecs > 0).map(w => ({ date: w.id, h: +(w.sleepSecs / 3600).toFixed(2) })),
+          weight: wl.filter(w => w.weight > 0).map(w => ({ date: w.id, kg: w.weight })),
+          hrv: wl.filter(w => w.hrv > 0).map(w => ({ date: w.id, v: w.hrv })) };
       })(),
     });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+// Chat con Claude dentro de la app: usa ANTHROPIC_API_KEY si está configurada
+// en el servidor; sin clave responde explicando cómo activarlo. Solo lectura:
+// el contexto es un resumen de datos recientes, sin herramientas de escritura.
+app.post("/api/chat", requireAuth, async (req, res) => {
+  try {
+    const key = process.env.ANTHROPIC_API_KEY;
+    if (!key) return res.json({ reply: "El chat aún no está activado: falta configurar ANTHROPIC_API_KEY en las variables del servidor (Railway). En cuanto esté, podré responderte aquí con tus datos de entrenamiento." });
+    const msgs = (req.body?.messages || []).slice(-12).map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "").slice(0, 4000) }));
+    const d = today();
+    const [acts, wl, profile] = await Promise.all([
+      listActivities(addDays(d, -14), d).catch(() => []),
+      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -14), newest: d })}`).catch(() => []),
+      readAppProfile().catch(() => null),
+    ]);
+    const ctx = JSON.stringify({ hoy: d, perfil: profile,
+      ultimos_entrenos: acts.slice(-10).map(a => ({ fecha: actDate(a), nombre: a.name, tipo: a.type, km: a.distance ? +(a.distance / 1000).toFixed(1) : null, carga: a.icu_training_load ?? null, rpe: a.perceived_exertion ?? null })),
+      wellness: toArray(wl, "wellness").slice(-7).map(w => ({ fecha: w.id, hrv: w.hrv ?? null, fc_reposo: w.restingHR ?? null, sueno_h: w.sleepSecs ? +(w.sleepSecs / 3600).toFixed(1) : null, vo2max: w.vo2max ?? null })) });
+    const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5", max_tokens: 1200,
+        system: "Eres el entrenador personal del atleta dentro de su app de entrenamiento. Responde en español, concreto y breve, usando solo los datos del contexto; si falta un dato, dilo. Contexto actual: " + ctx,
+        messages: msgs }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return res.status(502).json({ error: j?.error?.message || `Anthropic ${r.status}` });
+    res.json({ reply: (j.content || []).filter(b => b.type === "text").map(b => b.text).join("\n") });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 

@@ -57,6 +57,15 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.18.0
+- Pestaña Chat con Claude dentro de la app (POST /api/chat): contexto con
+  perfil, últimos entrenos y wellness; requiere ANTHROPIC_API_KEY en el
+  servidor (modelo configurable con ANTHROPIC_MODEL), solo lectura.
+- App instalable (PWA): manifest, icono y service worker; botón de
+  notificaciones en Perfil.
+- Diseño renovado (tarjetas con degradado y sombra, título con degradado)
+  y gráficas de sueño, peso y HRV de 180 días.
+
 ## Novedades v7.17.0
 - Gráficas de entrenamiento estilo Garmin: área rellena, línea de media y
   cabecera con media/máximo por métrica.
