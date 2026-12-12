@@ -57,6 +57,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.13.0
+- Predicciones de 5K, 10K, media maratón y maratón en la pestaña Hoy
+  (forma actual, con rango y ritmo) desde mejores esfuerzos + CS.
+- Nuevas tarjetas en Gráficas: mejores marcas recientes, tiempo en zonas
+  de FC y consistencia/riesgo de 8 semanas. Endpoint `/api/insights`.
+- Ajuste de pantalla: nada desborda horizontalmente en móvil.
+
 ## Novedades v7.12.1
 - Móvil: entrenamientos y plan de la semana como tarjetas (sin tablas que
   desborden) y calendario mensual compacto con km por día.

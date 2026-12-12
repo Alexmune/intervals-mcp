@@ -3,7 +3,7 @@
 <title>Panel de entrenamiento</title>
 <style>
 :root{color-scheme:dark;--bg:#0b0f14;--card:#121922;--line:#223041;--txt:#e8eef5;--mut:#93a4b8;--acc:#4da3ff;--grn:#41c77d;--amb:#e0a83c;--red:#f26d6d}
-*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#17365c55,transparent),var(--bg);color:var(--txt)}
+*{box-sizing:border-box;min-width:0}html,body{overflow-x:hidden;max-width:100vw}canvas,table,div{max-width:100%}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#17365c55,transparent),var(--bg);color:var(--txt)}
 header{padding:76px 20px 20px;max-width:1120px;margin:auto;display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:6px}
 h1{margin:0;font-size:26px;letter-spacing:-.02em}.sub{color:var(--mut);font-size:13px}
 main{max-width:1120px;margin:auto;padding:0 16px 32px;display:grid;gap:16px}
@@ -61,12 +61,16 @@ nav button.on{background:var(--acc);color:#04101f}
 <main>
 <div class="view on" id="view-hoy">
 <section class="grid" id="cards"></section>
+<section class="card"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
 <section class="card" id="review" hidden style="border-color:var(--acc)"></section>
 </div>
 <div class="view" id="view-graficas">
 <section class="card"><h2>HRV y sueño · 28 días</h2><div id="ch1"></div></section>
 <section class="card"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
 <section class="card"><h2>Volumen semanal</h2><div id="ch3"></div></section>
+<section class="card"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
+<section class="card"><h2>Tiempo en zonas de FC · 8 semanas</h2><div id="zones"></div></section>
+<section class="card"><h2>Consistencia y riesgo · 8 semanas</h2><div id="insights"></div></section>
 </div>
 <div class="view" id="view-entrenos">
 <section class="card"><h2>Esta semana · planificado</h2><div id="week"></div></section>
@@ -193,7 +197,7 @@ async function load(){
  $('pain').innerHTML=d.pain.length?table(['Fecha','Zona','Intensidad','Momento'],d.pain.slice(-10).reverse().map(p=>[p.date,p.zone.replaceAll('_',' '),p.intensity+'/10',p.moment?.replaceAll('_',' ')||'—'])):'<p class="sub">Sin registros recientes.</p>';
  const p=d.profile||{};
  $('profile').innerHTML='<div class="kv"><div><span>FC máxima</span><b>'+(p.max_hr??'—')+' ppm</b></div><div><span>LTHR</span><b>'+(p.lthr??'—')+' ppm</b></div><div><span>Velocidad crítica</span><b>'+(p.cs_pace||'—')+'</b></div></div>';
- showReview(d);loadCal();loadProfile();
+ showReview(d);loadCal();loadProfile();loadInsights();
 }
 
 const FIELD_ES={name:'Nombre',type:'Tipo',start_date_local:'Inicio',distance:'Distancia',icu_distance:'Distancia (Intervals)',
@@ -278,6 +282,32 @@ $('saveProfile').onclick=async()=>{
  const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify({profile})});
  $('profileMsg').textContent=r.ok?'✅ Guardado. Claude ya puede leerlo.':'Error al guardar.';
 };
+
+
+const hms=s=>s==null?'—':(s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s%3600/60)).padStart(2,'0')+':'+String(Math.round(s%60)).padStart(2,'0'):Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0'));
+async function loadInsights(){
+ try{
+  const d=await api('/api/insights');
+  const names={5000:'5K',10000:'10K',21097.5:'Media maratón',42195:'Maratón'};
+  $('preds').innerHTML='<div class="grid">'+d.predictions.map(p=>'<div class="card" style="padding:12px"><h2>'+names[p.distance_m]+'</h2>'
+   +(p.secs?'<div class="big" style="font-size:24px">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · rango '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
+   +'</div><p class="sub">Estimación de forma actual desde tus mejores esfuerzos y velocidad crítica; no es el objetivo de carrera.</p>';
+  $('best').innerHTML=d.best_efforts.length?table(['Distancia','Marca','Ritmo','Fecha'],
+   d.best_efforts.map(b=>[(b.distance_m/1000).toFixed(b.distance_m%1000?1:0)+' km',hms(b.secs),paceFmt(b.secs/(b.distance_m/1000)),b.date]))
+   :'<p class="sub">Sin marcas en la ventana.</p>';
+  const z=d.zones_secs,zt=z.reduce((a,b)=>a+b,0);
+  $('zones').innerHTML=zt?z.map((v,i)=>v?'<div style="margin:6px 0"><div style="display:flex;justify-content:space-between" class="sub"><span>Z'+(i+1)+'</span><span>'+Math.round(v/360)/10+' h · '+Math.round(v/zt*100)+'%</span></div><div style="height:12px;background:#1a2432;border-radius:6px"><div style="height:12px;border-radius:6px;width:'+Math.round(v/zt*100)+'%;background:'+['#41c77d','#7dd87d','#e0d13c','#e0a83c','#f26d6d','#c94df2','#4da3ff'][i]+'"></div></div></div>':'').join('')
+   :'<p class="sub">Intervals no ha devuelto tiempo en zonas en esta ventana.</p>';
+  const c=d.consistency,r=d.risk;
+  $('insights').innerHTML='<div class="kv">'
+   +'<div><span>Km corriendo (8 sem)</span><b>'+c.km_8w+' km</b></div>'
+   +'<div><span>Carreras</span><b>'+c.runs+'</b></div>'
+   +'<div><span>Sesiones de fuerza</span><b>'+c.strength_sessions+'</b></div>'
+   +'<div><span>Monotonía (7 días)</span><b>'+(r.monotony?r.monotony.toFixed(2):'—')+'</b></div>'
+   +'<div><span>Strain</span><b>'+(r.strain?Math.round(r.strain):'—')+'</b></div>'
+   +'<div><span>Molestias (14 días)</span><b>'+r.pain_recent.length+'</b></div></div>';
+ }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
+}
 
 async function detail(id){
  const d=await api('/api/activity/'+encodeURIComponent(id));
