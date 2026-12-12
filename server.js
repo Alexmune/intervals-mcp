@@ -12,7 +12,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.6.0";
+const VERSION    = "7.6.1";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -1094,8 +1094,18 @@ async function durabilityOf(a) {
 }
 
 // ─── MCP Server factory ───────────────────────────────────────────────────────
+// Conteo dinámico de herramientas registradas: se actualiza al registrar cada
+// una, para que el log de arranque y /health nunca se desincronicen de tools/list.
+let toolCount = 0;
 function createServer() {
   const srv = new McpServer({ name: "intervals-mcp", version: VERSION });
+  const toolNames = new Set();
+  const registerTool = srv.tool.bind(srv);
+  srv.tool = (name, ...args) => {
+    toolNames.add(name);
+    toolCount = toolNames.size;
+    return registerTool(name, ...args);
+  };
 
   srv.tool("get_daily_briefing",
     "ONE-CALL morning report with a readiness traffic light (green/amber/red + concrete action for today's planned session, from HRV vs range, 7-day HRV trend, resting HR, sleep, TSB and yesterday's RPE), plus today's HRV vs 30-day baseline (mean ± SD), resting HR, sleep (Xh XXmin), CTL/ATL/TSB, ramp rate, today's and tomorrow's planned workouts, last activity, week-to-date km, and automatic alerts. Use this instead of calling wellness+fitness+events+activities separately.",
@@ -3446,10 +3456,13 @@ app.delete(MCP_PATHS, requireAuth, async (req, res) => {
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get("/health", (_, res) => res.json({
-  status: "ok", version: VERSION, transport: "streamable-http", sessions: sessions.size, auth: !!AUTH_TOKEN,
+  status: "ok", version: VERSION, tools: toolCount, transport: "streamable-http", sessions: sessions.size, auth: !!AUTH_TOKEN,
   cache: { streams: streamCache.size, data: dataCache.size, hits: streamCache.hits + dataCache.hits, misses: streamCache.miss + dataCache.miss }
 }));
 
+// Registrar una vez al arrancar para fijar el conteo real de herramientas
+// antes de anunciarlas en el log (las sesiones crean su propio servidor).
+createServer();
 app.listen(PORT, () => {
-  console.log(`✅ Intervals MCP v${VERSION} (Streamable HTTP, 25 herramientas) — port ${PORT} — athlete ${ATHLETE_ID} — ${AUTH_TOKEN ? "🔒 token activo" : "⚠️ SIN token: endpoint abierto"}`);
+  console.log(`✅ Intervals MCP v${VERSION} (Streamable HTTP, ${toolCount} herramientas) — port ${PORT} — athlete ${ATHLETE_ID} — ${AUTH_TOKEN ? "🔒 token activo" : "⚠️ SIN token: endpoint abierto"}`);
 });
