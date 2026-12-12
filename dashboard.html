@@ -185,10 +185,11 @@ async function load(){
   {name:'ATL (fatiga)',color:'#f26d6d',data:d.wellness.map(x=>x.atl)},
   {name:'TSB (frescura)',color:'#41c77d',data:d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null)}]});
  barChart($('ch3'),{labels:d.weekly.map(x=>x.mon.slice(5)),values:d.weekly.map(x=>x.km),ylabel:'km / semana',unit:'km'});
- $('week').innerHTML=d.events.length?table(['Día','Sesión','Tipo'],d.events.map(e=>[e.date,e.name,e.type])):'<p class="sub">Nada planificado esta semana.</p>';
- $('acts').innerHTML=table(['Fecha','Sesión','Km','Ritmo','FC media','Carga','RPE'],
-  d.activities.map(a=>[a.date,'<a href="#" data-act="'+a.id+'">'+a.name+'</a>',a.km?.toFixed(1),a.pace||'—',a.hr||'—',a.load||'—',a.rpe||'—']));
- document.querySelectorAll('[data-act]').forEach(el=>el.onclick=e=>{e.preventDefault();detail(el.dataset.act)});
+ $('week').innerHTML=d.events.length?d.events.map(e=>'<div style="border:1px dashed #4da3ff66;border-radius:12px;padding:12px;margin:8px 0"><b>'+e.name+'</b><div class="sub">'+e.date+(e.type?' · '+e.type:'')+'</div></div>').join(''):'<p class="sub">Nada planificado esta semana.</p>';
+ $('acts').innerHTML=d.activities.map(a=>'<div data-act="'+a.id+'" style="cursor:pointer;border:1px solid #1d2a3a;border-radius:12px;padding:12px;margin:8px 0">'
+  +'<div style="display:flex;justify-content:space-between;gap:10px"><b>'+a.name+'</b><span class="sub">'+a.date+'</span></div>'
+  +'<div class="sub" style="margin-top:4px">'+[a.km?a.km.toFixed(1)+' km':null,a.pace,a.hr?'FC '+a.hr:null,a.load?'carga '+Math.round(a.load):null,a.rpe?'RPE '+a.rpe:null].filter(Boolean).join(' · ')+'</div></div>').join('');
+ document.querySelectorAll('[data-act]').forEach(el=>el.onclick=()=>detail(el.dataset.act));
  $('pain').innerHTML=d.pain.length?table(['Fecha','Zona','Intensidad','Momento'],d.pain.slice(-10).reverse().map(p=>[p.date,p.zone.replaceAll('_',' '),p.intensity+'/10',p.moment?.replaceAll('_',' ')||'—'])):'<p class="sub">Sin registros recientes.</p>';
  const p=d.profile||{};
  $('profile').innerHTML='<div class="kv"><div><span>FC máxima</span><b>'+(p.max_hr??'—')+' ppm</b></div><div><span>LTHR</span><b>'+(p.lthr??'—')+' ppm</b></div><div><span>Velocidad crítica</span><b>'+(p.cs_pace||'—')+'</b></div></div>';
@@ -317,8 +318,8 @@ async function loadCal(){
  all.activities.forEach(a=>{(byDay[a.date]=byDay[a.date]||[]).push(a)});
  all.events.forEach(e=>{(plan[e.date]=plan[e.date]||[]).push(e)});
  all.wellness.forEach(w=>{well[w.date]=w});
- const chip=a=>'<div data-day="'+a.id+'" style="cursor:pointer;background:#1d4e89;border-radius:6px;padding:2px 6px;margin:2px 0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+a.name+(a.km?' · '+a.km+' km':'')+'</div>';
- const chipPlan=e=>'<div style="background:#223041;border:1px dashed #4da3ff66;border-radius:6px;padding:2px 6px;margin:2px 0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📋 '+e.name+'</div>';
+ const chip=a=>'<div data-day="'+a.id+'" title="'+a.name+'" style="cursor:pointer;background:#1d4e89;border-radius:6px;padding:2px 4px;margin:2px 0;font-size:10px;text-align:center;overflow:hidden;white-space:nowrap">'+(a.km?a.km+' km':'●')+'</div>';
+ const chipPlan=e=>'<div title="'+e.name+'" style="background:#223041;border:1px dashed #4da3ff66;border-radius:6px;padding:2px 4px;margin:2px 0;font-size:10px;text-align:center">📋</div>';
  let h='';
  if(mode==='month'){
   $('clabel').textContent=cursor.toLocaleDateString('es-ES',{month:'long',year:'numeric'});
@@ -327,7 +328,7 @@ async function loadCal(){
   h='<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">'+['L','M','X','J','V','S','D'].map(d=>'<div class="sub" style="text-align:center">'+d+'</div>').join('');
   for(let i=0;i<42;i++){const dt=new Date(start);dt.setDate(dt.getDate()+i);const ds=dsOf(dt);
    const inMonth=dt.getMonth()===cursor.getMonth(),today=ds===dsOf(new Date());
-   h+='<div data-date="'+ds+'" style="min-height:74px;border:1px solid '+(today?'var(--acc)':'#1d2a3a')+';border-radius:8px;padding:4px;opacity:'+(inMonth?1:.35)+'">'
+   h+='<div data-date="'+ds+'" style="min-height:58px;border:1px solid '+(today?'var(--acc)':'#1d2a3a')+';border-radius:8px;padding:4px;opacity:'+(inMonth?1:.35)+'">'
      +'<div style="font-size:12px;font-weight:'+(today?'800':'400')+'">'+dt.getDate()+'</div>'
      +(byDay[ds]||[]).map(chip).join('')+(plan[ds]||[]).map(chipPlan).join('')+'</div>'}
   h+='</div>';

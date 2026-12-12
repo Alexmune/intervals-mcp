@@ -57,6 +57,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.12.1
+- Móvil: entrenamientos y plan de la semana como tarjetas (sin tablas que
+  desborden) y calendario mensual compacto con km por día.
+
 ## Novedades v7.12.0
 - Menú de pestañas siempre visible (fijo).
 - Calendario tipo Google Calendar con vistas Mes / Semana / Día, navegación
