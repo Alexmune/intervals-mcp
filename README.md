@@ -25,7 +25,7 @@ URL (con token):  https://<host-de-tu-despliegue>/mcp/<MCP_AUTH_TOKEN>
 URL (sin token):  https://<host-de-tu-despliegue>/sse
 ```
 
-Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se acepta `/sse?token=<TOKEN>` o la cabecera `Authorization: Bearer <TOKEN>`.
+Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se acepta `/sse/<TOKEN>`, `/sse?token=<TOKEN>` o la cabecera `Authorization: Bearer <TOKEN>`.
 
 ---
 
@@ -56,6 +56,10 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.6.2
+
+- Ruta `/sse/<TOKEN>` además de `/mcp/<TOKEN>`, para clientes que solo aceptan la URL terminada en `/sse` con el token en la ruta.
 
 ## Novedades v7.6.1
 - El conteo de herramientas del log de arranque (y de `/health`) ahora es dinámico: se cuenta al registrar cada herramienta, así que siempre coincide con `tools/list` y no se desincroniza al añadir herramientas nuevas. Test de integración que lo verifica.
