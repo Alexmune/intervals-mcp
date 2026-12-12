@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.11.0";
+const VERSION    = "7.12.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3302,6 +3302,19 @@ function createServer() {
     }
   );
 
+
+  srv.tool("get_app_profile",
+    "Read the athlete profile the user maintains in the training app (goals, notes, protocols, personal inputs). Use it as athlete context alongside the coach instructions; the user edits it in the app instead of repeating it in chat.",
+    {},
+    async () => {
+      try {
+        const profile = await readAppProfile();
+        const lines = Object.entries(profile).filter(([, v]) => v).map(([k, v]) => `- ${k}: ${v}`);
+        return { content: [{ type: "text", text: lines.length ? `Perfil de la app:\n${lines.join("\n")}` : "El perfil de la app está vacío todavía." }] };
+      } catch (err) { return { content: [{ type: "text", text: `❌ get_app_profile: ${err.message}` }] }; }
+    }
+  );
+
   srv.tool("get_gear_alerts",
     "Gear mileage and alerts from intervals: distance per item, parameterisable limits by type (shoes/bike/other), warnings when approaching or passing the limit, and a generic rotation suggestion. If intervals returns no reliable mileage it says so instead of inventing numbers. Read-only.",
     {
@@ -3485,6 +3498,26 @@ app.delete(MCP_PATHS, requireAuth, async (req, res) => {
 });
 
 
+
+// Perfil editable de la app: JSON guardado en el comentario wellness de una
+// fecha fija (sin base de datos propia ni datos personales en el repo).
+const PROFILE_DATE = "2000-01-01";
+async function readAppProfile() {
+  try {
+    const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: PROFILE_DATE, newest: PROFILE_DATE })}`), "wellness")[0];
+    const m = String(e?.comments || "").match(/\[profile\] (\{.*\})/s);
+    return m ? JSON.parse(m[1]) : {};
+  } catch (_) { return {}; }
+}
+async function writeAppProfile(profile) {
+  const clean = {};
+  for (const [k, v] of Object.entries(profile || {}).slice(0, 40))
+    clean[String(k).slice(0, 40)] = String(v ?? "").slice(0, 2000);
+  await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${PROFILE_DATE}`, "PUT",
+    { id: PROFILE_DATE, comments: `[profile] ${JSON.stringify(clean)}` });
+  return clean;
+}
+
 // ── Panel web (fase 1: solo lectura) ─────────────────────────────────────────
 // La página es pública pero no contiene datos: pide el token y lo guarda en el
 // dispositivo; la API exige el mismo token que el MCP. El MCP no se toca.
@@ -3620,6 +3653,16 @@ app.post("/api/review", requireAuth, async (req, res) => {
     invalidateActivity(id);
     res.json({ ok: true, date });
   } catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+
+app.get("/api/profile", requireAuth, async (req, res) => {
+  try { res.json({ profile: await readAppProfile() }); }
+  catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.post("/api/profile", requireAuth, async (req, res) => {
+  try { res.json({ ok: true, profile: await writeAppProfile(req.body?.profile || {}) }); }
+  catch (err) { res.status(502).json({ error: err.message }); }
 });
 
 // ── Health check ──────────────────────────────────────────────────────────────

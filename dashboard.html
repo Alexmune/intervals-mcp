@@ -4,7 +4,7 @@
 <style>
 :root{color-scheme:dark;--bg:#0b0f14;--card:#121922;--line:#223041;--txt:#e8eef5;--mut:#93a4b8;--acc:#4da3ff;--grn:#41c77d;--amb:#e0a83c;--red:#f26d6d}
 *{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#17365c55,transparent),var(--bg);color:var(--txt)}
-header{padding:20px;max-width:1120px;margin:auto;display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:6px}
+header{padding:76px 20px 20px;max-width:1120px;margin:auto;display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:6px}
 h1{margin:0;font-size:26px;letter-spacing:-.02em}.sub{color:var(--mut);font-size:13px}
 main{max-width:1120px;margin:auto;padding:0 16px 32px;display:grid;gap:16px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
@@ -25,7 +25,7 @@ button.ghost{background:#162231;color:var(--txt);border:1px solid var(--line)}
 .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px 22px}
 .kv div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #1d2a3a;font-size:14px}
 .kv span{color:var(--mut)}details{margin-top:12px}summary{cursor:pointer;color:var(--mut);font-size:13px}
-nav{position:sticky;top:0;z-index:10;background:#0b0f14e8;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav{position:fixed;top:0;left:0;right:0;z-index:10;background:#0b0f14e8;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 nav .inner{max-width:1120px;margin:auto;display:flex;gap:6px;padding:10px 16px;overflow-x:auto}
 nav button{background:transparent;color:var(--mut);border:1px solid transparent;padding:9px 16px;border-radius:999px;white-space:nowrap}
 nav button.on{background:var(--acc);color:#04101f}
@@ -75,13 +75,20 @@ nav button.on{background:var(--acc);color:#04101f}
 <section class="card"><h2>Molestias registradas</h2><div id="pain"></div></section>
 </div>
 <div class="view" id="view-perfil">
-<section class="card"><h2>Perfil</h2><div id="profile"></div></section>
+<section class="card"><h2>Perfil del atleta</h2><div id="profile"></div>
+<p class="sub">Edita aquí tus datos y objetivos: Claude los lee directamente con la herramienta get_app_profile, sin que tengas que repetirlos por chat.</p>
+<div id="profileForm"></div>
+<div class="row" style="margin-top:12px"><button id="saveProfile">Guardar perfil</button><span class="sub" id="profileMsg"></span></div></section>
 </div>
 <div class="view" id="view-calendario">
-<section class="card"><h2>Calendario del año</h2>
-<div class="row"><button class="ghost" id="yprev">‹</button><b id="ylabel"></b><button class="ghost" id="ynext">›</button></div>
-<div id="cal" style="overflow-x:auto;margin-top:12px"></div>
-<p class="sub">Cada cuadro es un día; el color marca la carga. Pulsa un día con actividad para abrirla.</p></section>
+<section class="card"><h2>Calendario</h2>
+<div class="row" style="justify-content:space-between">
+ <span class="row"><button class="ghost" id="cprev">‹</button><b id="clabel"></b><button class="ghost" id="cnext">›</button>
+ <button class="ghost" id="ctoday">Hoy</button></span>
+ <span class="row" id="cmode">
+  <button class="ghost" data-m="month">Mes</button><button class="ghost" data-m="week">Semana</button><button class="ghost" data-m="day">Día</button>
+ </span></div>
+<div id="cal" style="margin-top:12px"></div></section>
 </div>
 </main></div>
 <script>
@@ -185,7 +192,7 @@ async function load(){
  $('pain').innerHTML=d.pain.length?table(['Fecha','Zona','Intensidad','Momento'],d.pain.slice(-10).reverse().map(p=>[p.date,p.zone.replaceAll('_',' '),p.intensity+'/10',p.moment?.replaceAll('_',' ')||'—'])):'<p class="sub">Sin registros recientes.</p>';
  const p=d.profile||{};
  $('profile').innerHTML='<div class="kv"><div><span>FC máxima</span><b>'+(p.max_hr??'—')+' ppm</b></div><div><span>LTHR</span><b>'+(p.lthr??'—')+' ppm</b></div><div><span>Velocidad crítica</span><b>'+(p.cs_pace||'—')+'</b></div></div>';
- showReview(d);loadCal(new Date().getFullYear());
+ showReview(d);loadCal();loadProfile();
 }
 
 const FIELD_ES={name:'Nombre',type:'Tipo',start_date_local:'Inicio',distance:'Distancia',icu_distance:'Distancia (Intervals)',
@@ -251,6 +258,26 @@ function showReview(d){
  };
 }
 
+
+const PROFILE_FIELDS=[
+ ['objetivo_principal','Objetivo principal','text'],['proxima_carrera','Próxima carrera (fecha y distancia)','text'],
+ ['objetivos_temporada','Objetivos de la temporada','textarea'],['peso_kg','Peso (kg)','text'],
+ ['fc_max','FC máxima','text'],['lthr','LTHR','text'],['cs','Velocidad crítica (ritmo)','text'],
+ ['lesiones','Lesiones / molestias a vigilar','textarea'],['protocolos','Protocolos (nutrición, fuerza, sueño…)','textarea'],
+ ['disponibilidad','Disponibilidad semanal','textarea'],['notas','Notas para el entrenador','textarea']];
+async function loadProfile(){
+ const d=await api('/api/profile');const prof=d.profile||{};
+ $('profileForm').innerHTML=PROFILE_FIELDS.map(([k,label,t])=>t==='textarea'
+  ?'<p><label class="sub">'+label+'</label><br><textarea id="pf_'+k+'" rows="3" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0d141e;color:var(--txt)">'+(prof[k]||'')+'</textarea></p>'
+  :'<p><label class="sub">'+label+'</label><br><input id="pf_'+k+'" value="'+(prof[k]||'').replace(/"/g,'&quot;')+'" style="width:100%"></p>').join('');
+}
+$('saveProfile').onclick=async()=>{
+ const profile={};PROFILE_FIELDS.forEach(([k])=>profile[k]=$('pf_'+k).value.trim());
+ $('profileMsg').textContent='Guardando…';
+ const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify({profile})});
+ $('profileMsg').textContent=r.ok?'✅ Guardado. Claude ya puede leerlo.':'Error al guardar.';
+};
+
 async function detail(id){
  const d=await api('/api/activity/'+encodeURIComponent(id));
  showView('entrenos');$('detail').hidden=false;$('dtitle').textContent='Detalle · '+(d.fields.name||id);
@@ -273,23 +300,65 @@ async function detail(id){
    {name:'Cadencia (pasos/min)',color:'#41c77d',data:pts.map(p=>p.cad?p.cad*2:null)},
    {name:'Altitud (m)',color:'#e0a83c',data:pts.map(p=>p.alt)}]});}
 }
-async function loadCal(year){
- window._year=year;$('ylabel').textContent=year;
- const d=await api('/api/calendar?year='+year);
- const byDay={};(d.activities||[]).forEach(a=>{(byDay[a.date]=byDay[a.date]||[]).push(a)});
- const planned={};(d.events||[]).forEach(e=>{planned[e.date]=e});
- let h='<div style="display:grid;grid-template-rows:repeat(7,14px);grid-auto-flow:column;gap:3px;width:max-content">';
- const start=new Date(year,0,1),first=new Date(start);first.setDate(first.getDate()-((start.getDay()+6)%7));
- for(let i=0;i<371;i++){const dt=new Date(first);dt.setDate(dt.getDate()+i);
-  if(dt.getFullYear()!==year){h+='<div></div>';continue}
-  const ds=dt.toISOString().slice(0,10),acts=byDay[ds]||[],load=acts.reduce((s,a)=>s+(a.load||0),0);
-  const col=load>150?'#f26d6d':load>90?'#e0a83c':load>40?'#41c77d':load>0?'#1f6f43':planned[ds]?'#4da3ff66':'#1a2432';
-  const title=ds+(acts.length?' · '+acts.map(a=>a.name+' '+(a.km?a.km+' km':'')).join(', '):planned[ds]?' · plan: '+planned[ds].name:'');
-  h+='<div title="'+title.replace(/"/g,'')+'" '+(acts.length?'data-day="'+acts[0].id+'" style="cursor:pointer;':'style="')+'width:14px;height:14px;border-radius:3px;background:'+col+'"></div>'}
- $('cal').innerHTML=h+'</div>';
- document.querySelectorAll('[data-day]').forEach(el=>el.onclick=()=>detail(el.dataset.day));
+
+const calState={mode:'month',cursor:new Date(),cache:{}};
+const dsOf=d=>d.toISOString().slice(0,10);
+async function calData(year){
+ if(!calState.cache[year])calState.cache[year]=await api('/api/calendar?year='+year);
+ return calState.cache[year];
 }
-$('yprev').onclick=()=>loadCal(window._year-1);$('ynext').onclick=()=>loadCal(window._year+1);
+async function loadCal(){
+ const {mode,cursor}=calState;
+ document.querySelectorAll('#cmode button').forEach(b=>b.style.background=b.dataset.m===mode?'var(--acc)':'');
+ const years=[...new Set([cursor.getFullYear(),cursor.getFullYear()-1,cursor.getFullYear()+1])];
+ const all={activities:[],events:[],wellness:[]};
+ for(const y of years){const d=await calData(y);all.activities.push(...(d.activities||[]));all.events.push(...(d.events||[]));all.wellness.push(...(d.wellness||[]))}
+ const byDay={},plan={},well={};
+ all.activities.forEach(a=>{(byDay[a.date]=byDay[a.date]||[]).push(a)});
+ all.events.forEach(e=>{(plan[e.date]=plan[e.date]||[]).push(e)});
+ all.wellness.forEach(w=>{well[w.date]=w});
+ const chip=a=>'<div data-day="'+a.id+'" style="cursor:pointer;background:#1d4e89;border-radius:6px;padding:2px 6px;margin:2px 0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+a.name+(a.km?' · '+a.km+' km':'')+'</div>';
+ const chipPlan=e=>'<div style="background:#223041;border:1px dashed #4da3ff66;border-radius:6px;padding:2px 6px;margin:2px 0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📋 '+e.name+'</div>';
+ let h='';
+ if(mode==='month'){
+  $('clabel').textContent=cursor.toLocaleDateString('es-ES',{month:'long',year:'numeric'});
+  const first=new Date(cursor.getFullYear(),cursor.getMonth(),1);
+  const start=new Date(first);start.setDate(start.getDate()-((first.getDay()+6)%7));
+  h='<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">'+['L','M','X','J','V','S','D'].map(d=>'<div class="sub" style="text-align:center">'+d+'</div>').join('');
+  for(let i=0;i<42;i++){const dt=new Date(start);dt.setDate(dt.getDate()+i);const ds=dsOf(dt);
+   const inMonth=dt.getMonth()===cursor.getMonth(),today=ds===dsOf(new Date());
+   h+='<div data-date="'+ds+'" style="min-height:74px;border:1px solid '+(today?'var(--acc)':'#1d2a3a')+';border-radius:8px;padding:4px;opacity:'+(inMonth?1:.35)+'">'
+     +'<div style="font-size:12px;font-weight:'+(today?'800':'400')+'">'+dt.getDate()+'</div>'
+     +(byDay[ds]||[]).map(chip).join('')+(plan[ds]||[]).map(chipPlan).join('')+'</div>'}
+  h+='</div>';
+ }else if(mode==='week'){
+  const mon=new Date(cursor);mon.setDate(mon.getDate()-((mon.getDay()+6)%7));
+  const sun=new Date(mon);sun.setDate(sun.getDate()+6);
+  $('clabel').textContent=mon.toLocaleDateString('es-ES',{day:'numeric',month:'short'})+' – '+sun.toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'});
+  for(let i=0;i<7;i++){const dt=new Date(mon);dt.setDate(dt.getDate()+i);const ds=dsOf(dt);const w=well[ds];
+   h+='<div data-date="'+ds+'" style="border:1px solid #1d2a3a;border-radius:10px;padding:10px;margin:6px 0">'
+     +'<b>'+dt.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'})+'</b>'
+     +(w&&(w.hrv||w.sleepSecs)?' <span class="sub">HRV '+(w.hrv??'—')+' · sueño '+fmtSleep(w.sleepSecs)+'</span>':'')
+     +((byDay[ds]||[]).map(a=>'<div data-day="'+a.id+'" style="cursor:pointer;margin:6px 0">🏃 <b>'+a.name+'</b> '+(a.km?a.km+' km':'')+(a.load?' · carga '+Math.round(a.load):'')+(a.rpe?' · RPE '+a.rpe:'')+'</div>').join('')
+       +(plan[ds]||[]).map(e=>'<div style="margin:6px 0">📋 Plan: '+e.name+'</div>').join('')
+       ||'<div class="sub">Descanso</div>')+'</div>'}
+ }else{
+  const ds=dsOf(cursor),w=well[ds];
+  $('clabel').textContent=cursor.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  h='<div class="kv">'
+   +'<div><span>HRV</span><b>'+(w?.hrv??'—')+'</b></div><div><span>Sueño</span><b>'+fmtSleep(w?.sleepSecs)+'</b></div><div><span>CTL</span><b>'+(w?.ctl?Math.round(w.ctl):'—')+'</b></div></div>'
+   +((byDay[ds]||[]).map(a=>'<div data-day="'+a.id+'" style="cursor:pointer;border:1px solid #1d2a3a;border-radius:10px;padding:12px;margin:8px 0">🏃 <b>'+a.name+'</b><br><span class="sub">'+(a.km?a.km+' km · ':'')+(a.load?'carga '+Math.round(a.load)+' · ':'')+(a.rpe?'RPE '+a.rpe:'')+' · pulsa para el detalle completo</span></div>').join('')
+     +(plan[ds]||[]).map(e=>'<div style="border:1px dashed #4da3ff66;border-radius:10px;padding:12px;margin:8px 0">📋 Planificado: <b>'+e.name+'</b></div>').join('')
+     ||'<p class="sub">Sin actividad este día.</p>');
+ }
+ $('cal').innerHTML=h;
+ document.querySelectorAll('[data-day]').forEach(el=>el.onclick=e=>{e.stopPropagation();detail(el.dataset.day)});
+ document.querySelectorAll('[data-date]').forEach(el=>el.onclick=()=>{calState.cursor=new Date(el.dataset.date+'T12:00:00');calState.mode='day';loadCal()});
+}
+document.querySelectorAll('#cmode button').forEach(b=>b.onclick=()=>{calState.mode=b.dataset.m;loadCal()});
+$('cprev').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMonth(c.getMonth()-1):c.setDate(c.getDate()-(calState.mode==='week'?7:1));loadCal()};
+$('cnext').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMonth(c.getMonth()+1):c.setDate(c.getDate()+(calState.mode==='week'?7:1));loadCal()};
+$('ctoday').onclick=()=>{calState.cursor=new Date();loadCal()};
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
 function showView(v){document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
