@@ -34,6 +34,8 @@ button{background:var(--acc);border:0;color:#fff;cursor:pointer}
 <section class="card"><h2>Entrenamientos recientes</h2><div id="acts"></div></section>
 <section class="card"><h2>Molestias registradas</h2><div id="pain"></div></section>
 <section class="card"><h2>Perfil y objetivos</h2><div id="profile"></div></section>
+<section class="card" id="detail" hidden><h2 id="dtitle">Detalle</h2><div id="dbody"></div></section>
+<section class="card"><h2>Calendario del año</h2><div class="row"><button id="yprev">‹</button><b id="ylabel"></b><button id="ynext">›</button></div><div id="cal" style="overflow-x:auto;margin-top:10px"></div><p class="sub">Cada cuadro es un día; el color marca la carga. Pulsa un día con actividad para abrirla.</p></section>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -41,7 +43,7 @@ const fmtSleep=s=>s?Math.floor(s/3600)+'h '+String(Math.round(s%3600/60)).padSta
 async function load(){
  const tok=localStorage.getItem('panel_token');
  if(!tok){$('login').hidden=false;return}
- const r=await fetch('/api/dashboard',{headers:{Authorization:'Bearer '+tok}});
+ const r=await fetch('/api/dashboard?days='+(window._days||28),{headers:{Authorization:'Bearer '+tok}});
  if(r.status===401){localStorage.removeItem('panel_token');$('login').hidden=false;$('lerr').textContent='Token no válido.';return}
  const d=await r.json(); $('login').hidden=true; $('app').hidden=false;
  $('when').textContent=d.date+' · v'+d.version;
@@ -60,7 +62,9 @@ async function load(){
  multi($('ch2'),[d.wellness.map(x=>x.ctl),d.wellness.map(x=>x.atl),d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null)],['#2f81f7','#f85149','#3fb950']);
  bars($('ch3'),d.weekly.map(x=>x.km),d.weekly.map(x=>x.mon.slice(5)));
  $('week').innerHTML=table(['Día','Sesión','Tipo'],d.events.map(e=>[e.date,e.name,e.type]));
- $('acts').innerHTML=table(['Fecha','Sesión','Km','Ritmo','FC','Carga','RPE'],d.activities.map(a=>[a.date,a.name,a.km?.toFixed(1),a.pace||'—',a.hr||'—',a.load||'—',a.rpe||'—']));
+ $('acts').innerHTML=table(['Fecha','Sesión','Km','Ritmo','FC','Carga','RPE'],d.activities.map(a=>[a.date,'<a href="#" data-act="'+a.id+'" style="color:var(--acc)">'+a.name+'</a>',a.km?.toFixed(1),a.pace||'—',a.hr||'—',a.load||'—',a.rpe||'—']));
+ document.querySelectorAll('[data-act]').forEach(el=>el.onclick=e=>{e.preventDefault();detail(el.dataset.act)});
+ loadCal(window._year||new Date().getFullYear());
  $('pain').innerHTML=d.pain.length?table(['Fecha','Zona','Intensidad','Momento'],d.pain.slice(-10).reverse().map(p=>[p.date,p.zone,p.intensity+'/10',p.moment||'—'])):'<p class="sub">Sin registros recientes.</p>';
  const p=d.profile||{};
  $('profile').innerHTML='<p>FC máx <b>'+(p.max_hr??'—')+'</b> · LTHR <b>'+(p.lthr??'—')+'</b> · CS <b>'+(p.cs_pace||'—')+'</b></p><p class="sub">Objetivos y protocolos viven en tu archivo núcleo; esta vista crecerá en las siguientes fases.</p>';
@@ -79,5 +83,35 @@ function bars(cv,vals,labels){const c=cv.getContext('2d');c.clearRect(0,0,cv.wid
  c.fillStyle='#8b949e';c.font='20px system-ui';c.fillText(labels[i],20+i*w+4,cv.height-10);c.fillStyle='#e6edf3';c.fillText(v.toFixed(0),20+i*w+4,cv.height-45-h)})}
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
+
+async function api(path){const tok=localStorage.getItem('panel_token');const r=await fetch(path,{headers:{Authorization:'Bearer '+tok}});return r.json()}
+async function detail(id){
+ const d=await api('/api/activity/'+encodeURIComponent(id));
+ $('detail').hidden=false; $('dtitle').textContent='Detalle: '+(d.fields.name||id);
+ let h='';
+ if(d.streams){h+='<canvas id="dch1" width="1000" height="360"></canvas><p class="sub">Ritmo (s/km, azul) y FC (rojo) por distancia</p><canvas id="dch2" width="1000" height="300"></canvas><p class="sub">Cadencia (verde) y altitud (ámbar)</p>'}
+ if(d.intervals?.length){const cols=['type','distance','moving_time','average_speed','average_heartrate','max_heartrate','average_cadence','total_elevation_gain','icu_training_load'];
+  h+='<h3>Intervalos / vueltas</h3>'+table(cols,d.intervals.map(x=>cols.map(c=>c==='average_speed'&&x[c]?Math.floor(1000/x[c]/60)+':'+String(Math.round(1000/x[c]%60)).padStart(2,'0')+'/km':x[c])))}
+ h+='<h3>Todos los campos de Intervals/Garmin/Strava</h3>'+table(['Campo','Valor'],Object.entries(d.fields).map(([k,v])=>[k,Array.isArray(v)?v.join(', '):v]));
+ $('dbody').innerHTML=h; $('detail').scrollIntoView({behavior:'smooth'});
+ if(d.streams){const pts=d.streams.points;multi($('dch1'),[pts.map(p=>p.pace),pts.map(p=>p.hr)],['#2f81f7','#f85149']);multi($('dch2'),[pts.map(p=>p.cad),pts.map(p=>p.alt)],['#3fb950','#d29922'])}
+}
+async function loadCal(year){
+ window._year=year; $('ylabel').textContent=year;
+ const d=await api('/api/calendar?year='+year);
+ const byDay={}; (d.activities||[]).forEach(a=>{(byDay[a.date]=byDay[a.date]||[]).push(a)});
+ const planned={}; (d.events||[]).forEach(e=>{planned[e.date]=e});
+ let h='<div style="display:grid;grid-template-rows:repeat(7,14px);grid-auto-flow:column;gap:3px;width:max-content">';
+ const start=new Date(year,0,1); const first=new Date(start); first.setDate(first.getDate()-((start.getDay()+6)%7));
+ for(let i=0;i<371;i++){const dt=new Date(first); dt.setDate(dt.getDate()+i);
+  if(dt.getFullYear()!==year){h+='<div></div>';continue}
+  const ds=dt.toISOString().slice(0,10); const acts=byDay[ds]||[]; const load=acts.reduce((s,a)=>s+(a.load||0),0);
+  const col=load>150?'#f85149':load>90?'#d29922':load>40?'#3fb950':load>0?'#1f6f43':planned[ds]?'#2f81f755':'#21262d';
+  const title=ds+(acts.length?' · '+acts.map(a=>a.name+' '+(a.km?a.km+'km':'')).join(', '):planned[ds]?' · plan: '+planned[ds].name:'');
+  h+='<div title="'+title.replace(/"/g,'')+'" '+(acts.length?'data-day="'+acts[0].id+'" style="cursor:pointer;':'style="')+'width:14px;height:14px;border-radius:3px;background:'+col+'"></div>'}
+ h+='</div>'; $('cal').innerHTML=h;
+ document.querySelectorAll('[data-day]').forEach(el=>el.onclick=()=>detail(el.dataset.day));
+}
+$('yprev').onclick=()=>loadCal(window._year-1); $('ynext').onclick=()=>loadCal(window._year+1);
 load();
 </script></body></html>

@@ -57,6 +57,14 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.9.0
+- Panel con detalle máximo: cada entrenamiento pulsable abre su detalle con
+  gráficas de ritmo/FC/cadencia/altitud desde los streams, tabla de
+  intervalos/vueltas y TODOS los campos que devuelve intervals (origen
+  Garmin/Strava sincronizado). Calendario anual completo tipo mapa de calor
+  con actividades y planificado, navegable por años y pulsable por día.
+  Nuevos endpoints protegidos `/api/activity/:id` y `/api/calendar?year=`.
+
 ## Novedades v7.8.0
 - Panel web privado de solo lectura en `/app`: semáforo del día, HRV/sueño,
   CTL/ATL/TSB, volumen semanal, plan de la semana, entrenamientos recientes,

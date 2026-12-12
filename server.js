@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.8.0";
+const VERSION    = "7.9.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -551,7 +551,7 @@ async function fetchActivity(activity_id) {
 }
 
 // Streams: siempre el conjunto completo, en caché 24 h (el parámetro types se ignora)
-const STREAM_TYPES = "time,heartrate,velocity_smooth,distance,cadence,altitude,watts";
+const STREAM_TYPES = "time,heartrate,velocity_smooth,distance,cadence,altitude,watts,temp,latlng,grade_smooth";
 async function fetchStreams(activity_id, _types) {
   return cached(streamCache, `st:${cleanId(activity_id)}`, 24 * HOUR, async () => {
     const raw = await activityGet(activity_id, `/streams?${new URLSearchParams({ types: STREAM_TYPES })}`);
@@ -566,6 +566,9 @@ async function fetchStreams(activity_id, _types) {
       cad:  byType.cadence || [],
       alt:  byType.altitude || [],
       pwr:  byType.watts || byType.power || [],
+      temp: byType.temp || byType.temperature || [],
+      latlng: byType.latlng || [],
+      grade: byType.grade_smooth || [],
       types: Object.keys(byType),
     };
   });
@@ -3524,7 +3527,7 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
       wellness: recent.map(w => ({ date: w.id, hrv: w.hrv ?? null, restingHR: w.restingHR ?? null, sleepSecs: w.sleepSecs ?? null, ctl: w.ctl ?? null, atl: w.atl ?? null, weight: w.weight ?? null })),
       events,
       activities: acts.slice().sort((a, b) => actDate(b).localeCompare(actDate(a))).slice(0, 15).map(a => ({
-        date: actDate(a), name: a.name || a.type || "Actividad", type: a.type || "",
+        id: a.id, date: actDate(a), name: a.name || a.type || "Actividad", type: a.type || "",
         km: a.distance ? a.distance / 1000 : null, pace: fmtPace(a.average_speed),
         hr: a.average_heartrate ?? null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null,
       })),
@@ -3534,6 +3537,57 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
+});
+
+
+// Detalle completo de una actividad: TODOS los campos que devuelve intervals
+// (origen Garmin/Strava sincronizado), streams e intervalos/vueltas.
+app.get("/api/activity/:id", requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+    const [a, st, iv] = await Promise.all([
+      fetchActivity(id), fetchStreams(id).catch(() => null), fetchIntervals(id).catch(() => null),
+    ]);
+    const fields = {};
+    for (const [k, v] of Object.entries(a || {})) {
+      if (k.startsWith("_")) continue;
+      if (v == null || typeof v !== "object") fields[k] = v;
+      else if (Array.isArray(v) && v.length <= 30 && v.every(x => typeof x !== "object")) fields[k] = v;
+    }
+    let streams = null;
+    if (st && st.time.length) {
+      const n = st.time.length, step = Math.max(1, Math.floor(n / 800)), pts = [];
+      for (let i = 0; i < n; i += step) pts.push({
+        t: st.time[i], km: st.dist[i] != null ? +(st.dist[i] / 1000).toFixed(3) : null,
+        pace: st.vel[i] > 0.5 ? Math.round(1000 / st.vel[i]) : null,
+        hr: st.hr[i] ?? null, cad: st.cad[i] ?? null, alt: st.alt[i] ?? null,
+        pwr: st.pwr[i] ?? null, temp: st.temp?.[i] ?? null, grade: st.grade?.[i] ?? null,
+      });
+      streams = { points: pts, types: st.types, gps_points: st.latlng?.length || 0 };
+    }
+    const ivList = toArray(iv, "icu_intervals").length ? toArray(iv, "icu_intervals") : toArray(iv, "intervals");
+    res.json({ id, fields, streams,
+      intervals: ivList.map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (v == null || typeof v !== "object") o[k] = v; return o; }) });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+// Calendario de un año completo: actividades, planificado y wellness por día.
+app.get("/api/calendar", requireAuth, async (req, res) => {
+  try {
+    const year = Math.min(2100, Math.max(2000, Number(req.query.year) || Number(today().slice(0, 4))));
+    const oldest = `${year}-01-01`, newest = `${year}-12-31`;
+    const [acts, eData, wData] = await Promise.all([
+      listActivities(oldest, newest),
+      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest, newest })}`).catch(() => []),
+      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest, newest })}`).catch(() => []),
+    ]);
+    res.json({ year,
+      activities: acts.map(a => ({ id: a.id, date: actDate(a), name: a.name || a.type || "", type: a.type || "",
+        km: a.distance ? +(a.distance / 1000).toFixed(2) : null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null })),
+      events: toArray(eData, "events").map(e => ({ date: (e.start_date_local || "").split("T")[0], name: e.name || "", type: e.type || e.category || "" })).filter(e => e.date),
+      wellness: toArray(wData, "wellness").map(w => ({ date: w.id, hrv: w.hrv ?? null, sleepSecs: w.sleepSecs ?? null, ctl: w.ctl ?? null })),
+    });
+  } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
 // ── Health check ──────────────────────────────────────────────────────────────
