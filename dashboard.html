@@ -107,7 +107,7 @@ const paceFmt=s=>s?Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0')
 
 // Gráfica con ejes etiquetados, rejilla, leyenda, tooltip al pasar el dedo/ratón
 // y zoom arrastrando sobre un tramo (doble toque/clic para restablecer).
-function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFormat=v=>v.toFixed(1)}){
+function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFormat=v=>v.toFixed(1),area=false,avgLine=false}){
  el.innerHTML='<div class="legend">'+series.map(s=>'<span><i style="background:'+s.color+'"></i>'+s.name+'</span>').join('')+(bars?'<span><i style="background:'+bars.color+'"></i>'+bars.name+'</span>':'')+'</div><div class="chart"><canvas></canvas><div class="tip"></div></div><div class="sub">Arrastra sobre la gráfica para ampliar un tramo · doble toque para restablecer</div>';
  const cv=el.querySelector('canvas'),tip=el.querySelector('.tip');
  let view=[0,xlabels.length-1];
@@ -127,8 +127,14 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
   if(bars){const bv=bars.data.slice(i0,i1+1).filter(v=>v!=null),bm=Math.max(...bv,1),bw=Math.max(3,pw/Math.max(1,i1-i0)*.55);
    c.fillStyle=bars.color;for(let i=i0;i<=i1;i++){const v=bars.data[i];if(v==null)continue;const h=v/bm*ph*.92;
     c.beginPath();c.roundRect(X(i)-bw/2,T+ph-h,bw,h,3);c.fill()}}
-  for(const s of series){c.strokeStyle=s.color;c.lineWidth=2.2;c.beginPath();let st=false;
-   for(let i=i0;i<=i1;i++){const v=s.data[i];if(v==null){st=false;continue}st?c.lineTo(X(i),Y(v)):c.moveTo(X(i),Y(v));st=true}c.stroke()}
+  for(const s of series){
+   if(area){c.fillStyle=s.color+'cc';c.beginPath();let st=false,lastX=null;
+    for(let i=i0;i<=i1;i++){const v=s.data[i];if(v==null)continue;st?c.lineTo(X(i),Y(v)):c.moveTo(X(i),T+ph);if(!st)c.lineTo(X(i),Y(v));st=true;lastX=X(i)}
+    if(lastX!=null){c.lineTo(lastX,T+ph);c.closePath();c.fill()}}
+   c.strokeStyle=s.color;c.lineWidth=2;c.beginPath();let st=false;
+   for(let i=i0;i<=i1;i++){const v=s.data[i];if(v==null){st=false;continue}st?c.lineTo(X(i),Y(v)):c.moveTo(X(i),Y(v));st=true}c.stroke();
+   if(avgLine){const vv=s.data.slice(i0,i1+1).filter(v=>v!=null);if(vv.length){const av=vv.reduce((a,b)=>a+b,0)/vv.length;
+    c.strokeStyle='#fff';c.lineWidth=1.6;c.beginPath();c.moveTo(L,Y(av));c.lineTo(W-R,Y(av));c.stroke()}}}
   cv._geom={L,R,T,B,pw,ph,i0,i1,X};
  }
  draw();addEventListener('resize',draw);
@@ -143,6 +149,29 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
  cv.addEventListener('pointerup',e=>{const j=idxAt(e);if(drag!=null&&Math.abs(j-drag)>2)view=[Math.min(drag,j),Math.max(drag,j)];drag=null;draw()});
  cv.addEventListener('pointerleave',()=>tip.style.display='none');
  cv.addEventListener('dblclick',()=>{view=[0,xlabels.length-1];draw()});
+}
+function drawMap(el,gps){
+ el.innerHTML='<h3>Mapa del recorrido</h3><div class="chart"><canvas style="height:300px"></canvas></div><div class="sub">© OpenStreetMap</div>';
+ const cv=el.querySelector('canvas');
+ const lats=gps.map(p=>p.lat),lngs=gps.map(p=>p.lng);
+ const minLa=Math.min(...lats),maxLa=Math.max(...lats),minLn=Math.min(...lngs),maxLn=Math.max(...lngs);
+ const W=cv.clientWidth||340,H=300;cv.width=W*2;cv.height=H*2;const c=cv.getContext('2d');c.scale(2,2);
+ const proj=(la,ln,z)=>{const n=2**z;return[(ln+180)/360*n*256,(1-Math.log(Math.tan(la*Math.PI/180)+1/Math.cos(la*Math.PI/180))/Math.PI)/2*n*256]};
+ let z=16;while(z>3){const[a,b]=proj(maxLa,minLn,z),[d2,e]=proj(minLa,maxLn,z);if(d2-a<W-30&&e-b<H-30)break;z--}
+ const[x0,y0]=proj(maxLa,minLn,z),[x1,y1]=proj(minLa,maxLn,z);
+ const ox=(W-(x1-x0))/2-x0,oy=(H-(y1-y0))/2-y0;
+ c.fillStyle='#16202e';c.fillRect(0,0,W,H);
+ for(let tx=Math.floor((x0-ox)/256)-1;tx<=Math.floor((x1-ox)/256)+1;tx++)
+  for(let ty=Math.floor((y0-oy)/256)-1;ty<=Math.floor((y1-oy)/256)+1;ty++){
+   const img=new Image();img.crossOrigin='anonymous';
+   img.onload=()=>{c.drawImage(img,tx*256+ox,ty*256+oy);route()};
+   img.src='https://tile.openstreetmap.org/'+z+'/'+tx+'/'+ty+'.png'}
+ function route(){c.strokeStyle='#f26d6d';c.lineWidth=3;c.lineJoin='round';c.beginPath();
+  gps.forEach((p,i)=>{const[x,y]=proj(p.lat,p.lng,z);i?c.lineTo(x+ox,y+oy):c.moveTo(x+ox,y+oy)});c.stroke();
+  const[sx,sy]=proj(gps[0].lat,gps[0].lng,z),[ex,ey]=proj(gps[gps.length-1].lat,gps[gps.length-1].lng,z);
+  c.fillStyle='#41c77d';c.beginPath();c.arc(sx+ox,sy+oy,5,0,7);c.fill();
+  c.fillStyle='#fff';c.beginPath();c.arc(ex+ox,ey+oy,5,0,7);c.fill()}
+ route();
 }
 function barChart(el,{labels,values,ylabel,unit}){
  el.innerHTML='<div class="chart"><canvas></canvas><div class="tip"></div></div>';
@@ -323,7 +352,7 @@ async function detail(id){
  const d=await api('/api/activity/'+encodeURIComponent(id));
  showView('entrenos');$('detail').hidden=false;$('dtitle').textContent='Detalle · '+(d.fields.name||id);
  let h='';
- if(d.streams)h+='<div id="dch1"></div><div id="dch1b"></div><div id="dch2"></div><div id="dch3"></div>';
+ if(d.streams)h+='<div id="dmap"></div><div id="dch1"></div><div id="dch1b"></div><div id="dch2"></div><div id="dch3"></div>';
  if(d.zones?.some(z=>z.secs>0)){const zt=d.zones.reduce((a,z)=>a+z.secs,0);
   h+='<h3>Tiempo en zonas de FC</h3>'+d.zones.filter(z=>z.secs>0).map(z=>'<div style="margin:6px 0"><div style="display:flex;justify-content:space-between" class="sub"><span>Z'+z.zone+' (≤'+z.upper+' ppm)</span><span>'+Math.floor(z.secs/60)+' min '+String(z.secs%60).padStart(2,'0')+' s · '+Math.round(z.secs/zt*100)+'%</span></div><div style="height:12px;background:#1a2432;border-radius:6px"><div style="height:12px;border-radius:6px;width:'+Math.round(z.secs/zt*100)+'%;background:'+['#41c77d','#7dd87d','#e0d13c','#e0a83c','#f26d6d','#c94df2','#4da3ff'][z.zone-1]+'"></div></div></div>').join('')}
  if(d.intervals?.length>1)h+='<h3>Intervalos / vueltas</h3>'+table(['Tipo','Distancia','Tiempo','Ritmo','FC media','FC máx','Cadencia'],
@@ -336,10 +365,18 @@ async function detail(id){
  if(rest.length)h+='<details><summary>Ver resto de campos técnicos ('+rest.length+')</summary>'+table(['Campo','Valor'],rest.map(([k,v])=>[k,Array.isArray(v)?v.join(', '):v]))+'</details>';
  $('dbody').innerHTML=h;$('detail').scrollIntoView({behavior:'smooth'});
  if(d.streams){const pts=d.streams.points,xl=pts.map(p=>p.km!=null?p.km.toFixed(1)+' km':Math.round(p.t/60)+' min');
-  chart($('dch1'),{xlabels:xl,ylabel:'Ritmo',format:paceFmt,series:[{name:'Ritmo',color:'#4da3ff',data:pts.map(p=>p.pace),format:paceFmt}]});
-  chart($('dch1b'),{xlabels:xl,ylabel:'FC (ppm)',series:[{name:'FC',color:'#f26d6d',data:pts.map(p=>p.hr)}]});
-  chart($('dch2'),{xlabels:xl,ylabel:'Cadencia (pasos/min)',series:[{name:'Cadencia',color:'#41c77d',data:pts.map(p=>p.cad?p.cad*2:null)}]});
-  chart($('dch3'),{xlabels:xl,ylabel:'Altitud (m)',series:[{name:'Altitud',color:'#e0a83c',data:pts.map(p=>p.alt)}]});}
+  const gps=pts.filter(p=>p.lat!=null&&p.lng!=null);
+  if(gps.length>10)drawMap($('dmap'),gps);else $('dmap').innerHTML='';
+  const head=(el,titulo,vals,fmt,unit,labels2)=>{const vv=vals.filter(v=>v!=null);if(!vv.length)return;
+   el.insertAdjacentHTML('beforebegin','<h3 style="margin-top:18px">'+titulo+'</h3><div style="display:flex;gap:24px"><div><div class="big" style="font-size:26px">'+fmt(vv.reduce((a,b)=>a+b,0)/vv.length)+' <small>'+unit+'</small></div><div class="sub">'+labels2[0]+'</div></div><div><div class="big" style="font-size:26px">'+fmt(Math.max(...vv))+' <small>'+unit+'</small></div><div class="sub">'+labels2[1]+'</div></div></div>')};
+  head($('dch1'),'Ritmo',pts.map(p=>p.pace),v=>paceFmt(v),'/km',['Media','Máximo (más lento)']);
+  chart($('dch1'),{xlabels:xl,ylabel:'Ritmo',format:paceFmt,area:true,avgLine:true,series:[{name:'Ritmo',color:'#4da3ff',data:pts.map(p=>p.pace),format:paceFmt}]});
+  head($('dch1b'),'Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',['Media','Máximo']);
+  chart($('dch1b'),{xlabels:xl,ylabel:'FC (ppm)',area:true,avgLine:true,series:[{name:'FC',color:'#f26d6d',data:pts.map(p=>p.hr)}]});
+  head($('dch2'),'Cadencia',pts.map(p=>p.cad?p.cad*2:null),v=>Math.round(v),'pasos/min',['Media','Máximo']);
+  chart($('dch2'),{xlabels:xl,ylabel:'Cadencia (pasos/min)',area:true,avgLine:true,series:[{name:'Cadencia',color:'#c94df2',data:pts.map(p=>p.cad?p.cad*2:null)}]});
+  head($('dch3'),'Altitud',pts.map(p=>p.alt),v=>Math.round(v),'m',['Media','Máximo']);
+  chart($('dch3'),{xlabels:xl,ylabel:'Altitud (m)',area:true,series:[{name:'Altitud',color:'#41c77d',data:pts.map(p=>p.alt)}]});}
 }
 
 const calState={mode:'month',cursor:new Date(),cache:{}};
