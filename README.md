@@ -57,6 +57,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.16.0
+- Gráficas estilo intervals: zonas de FC apiladas por semana, kilometraje
+  total 7 días, FC en reposo, calorías por semana y totales por mes.
+- Fuera la tarjeta de consistencia/riesgo; mejores marcas al final.
+- Detalle de entrenamiento con 4 gráficas separadas: ritmo, FC, cadencia
+  y altitud.
+
 ## Novedades v7.15.1
 - El VO2máx sale de Garmin (wellness de intervals) cuando existe, con su
   historial real de 180 días; la estimación solo se usa como respaldo.
