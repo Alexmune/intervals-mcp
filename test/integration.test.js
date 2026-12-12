@@ -74,7 +74,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.13.0");
+  assert.equal(h.version, "7.14.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -549,4 +549,13 @@ test("insights: predicciones 5K/10K/media/maratón y marcas", async () => {
   assert.ok(d.predictions.every(p => p.secs > 0 && p.low < p.secs && p.high > p.secs));
   assert.ok(d.predictions[3].secs > d.predictions[2].secs);
   assert.ok(d.best_efforts.length > 0);
+});
+
+test("zonas de FC por actividad y en el perfil", async () => {
+  const cal = await (await fetch(`${base}/api/calendar?year=${new Date().getFullYear()}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  const d = await (await fetch(`${base}/api/activity/${cal.activities[0].id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.ok(Array.isArray(d.zones) && d.zones.some(z => z.secs > 0));
+  const dash = await (await fetch(`${base}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.ok(Array.isArray(dash.profile.hr_zones) && dash.profile.hr_zones.length >= 3);
+  assert.ok(dash.profile.pace_zones);
 });

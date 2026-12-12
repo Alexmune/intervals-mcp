@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.13.0";
+const VERSION    = "7.14.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3566,7 +3566,9 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
       })),
       pain: parsePainRecords(wl).filter(p => p.date > addDays(d, -days)),
       reviewed_ids: [...new Set(wl.flatMap(w => [...String(w.comments || "").matchAll(/\[review\] activity=([A-Za-z0-9_-]+)/g)].map(m => m[1])))],
-      profile: cfg ? { max_hr: cfg.max_hr ?? null, lthr: cfg.lthr ?? null, cs_pace: cfg.threshold_pace ? fmtPace(cfg.threshold_pace) : null } : null,
+      profile: cfg ? { max_hr: cfg.max_hr ?? null, lthr: cfg.lthr ?? null, cs_pace: cfg.threshold_pace ? fmtPace(cfg.threshold_pace) : null,
+        hr_zones: await getHrZoneUpper().catch(() => null),
+        pace_zones: cfg.threshold_pace ? paceZonesFromCs(1000 / cfg.threshold_pace) : null } : null,
     });
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -3600,7 +3602,18 @@ app.get("/api/activity/:id", requireAuth, async (req, res) => {
       streams = { points: pts, types: st.types, gps_points: st.latlng?.length || 0 };
     }
     const ivList = toArray(iv, "icu_intervals").length ? toArray(iv, "icu_intervals") : toArray(iv, "intervals");
-    res.json({ id, fields, streams,
+    const upper = await getHrZoneUpper().catch(() => null);
+    let zones = null;
+    if (st && st.hr.length && upper) {
+      const secs = new Array(upper.length).fill(0);
+      for (let i = 1; i < st.hr.length; i++) {
+        const hr = st.hr[i]; if (!hr) continue;
+        const dt = Math.min(10, Math.max(0, (st.time[i] ?? i) - (st.time[i - 1] ?? i - 1)) || 1);
+        secs[zoneOf(hr, upper)] += dt;
+      }
+      zones = secs.map((v, i) => ({ zone: i + 1, secs: Math.round(v), upper: upper[i] }));
+    }
+    res.json({ id, fields, streams, zones,
       intervals: ivList.map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (v == null || typeof v !== "object") o[k] = v; return o; }) });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
