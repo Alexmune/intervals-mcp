@@ -57,6 +57,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.6.3
+
+- El sondeo GET sin sesión responde 405 (Streamable HTTP) en vez de 400, para que la comprobación automática del conector de Claude reconozca el servidor.
+
 ## Novedades v7.6.2
 
 - Ruta `/sse/<TOKEN>` además de `/mcp/<TOKEN>`, para clientes que solo aceptan la URL terminada en `/sse` con el token en la ruta.
