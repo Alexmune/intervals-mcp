@@ -57,6 +57,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.19.0
+- Gráficas de eficiencia aeróbica (velocidad/FC) y cadencia media por
+  carrera, y totales del año en curso.
+
 ## Novedades v7.18.0
 - Pestaña Chat con Claude dentro de la app (POST /api/chat): contexto con
   perfil, últimos entrenos y wellness; requiere ANTHROPIC_API_KEY en el

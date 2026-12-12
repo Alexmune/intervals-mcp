@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.18.0";
+const VERSION    = "7.19.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3784,7 +3784,14 @@ app.get("/api/insights", requireAuth, async (req, res) => {
           resting: wl.filter(w => w.restingHR > 0).map(w => ({ date: w.id, hr: w.restingHR })),
           sleep: wl.filter(w => w.sleepSecs > 0).map(w => ({ date: w.id, h: +(w.sleepSecs / 3600).toFixed(2) })),
           weight: wl.filter(w => w.weight > 0).map(w => ({ date: w.id, kg: w.weight })),
-          hrv: wl.filter(w => w.hrv > 0).map(w => ({ date: w.id, v: w.hrv })) };
+          hrv: wl.filter(w => w.hrv > 0).map(w => ({ date: w.id, v: w.hrv })),
+          efficiency: runs.filter(a => a.average_heartrate > 0 && a.average_speed > 0 && (a.distance || 0) > 5000)
+            .map(a => ({ date: actDate(a), ef: +(a.average_speed * 60 / a.average_heartrate).toFixed(3),
+              decoupling: a.decoupling ?? a.pw_hr_decoupling ?? null, cadence: a.average_cadence ? Math.round(a.average_cadence * 2) : null })),
+          year: { km: +(runs.filter(a => actDate(a).startsWith(d.slice(0, 4))).reduce((s2, a) => s2 + (a.distance || 0), 0) / 1000).toFixed(0),
+            runs: runs.filter(a => actDate(a).startsWith(d.slice(0, 4))).length,
+            hours: +(acts.filter(a => actDate(a).startsWith(d.slice(0, 4))).reduce((s2, a) => s2 + (a.moving_time || 0), 0) / 3600).toFixed(0),
+            climb: Math.round(runs.filter(a => actDate(a).startsWith(d.slice(0, 4))).reduce((s2, a) => s2 + (a.total_elevation_gain || 0), 0)) } };
       })(),
     });
   } catch (err) { res.status(502).json({ error: err.message }); }
