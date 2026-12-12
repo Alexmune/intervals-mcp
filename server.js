@@ -10,7 +10,13 @@ const ATHLETE_ID = process.env.INTERVALS_ATHLETE_ID;
 const PORT       = process.env.PORT || 3000;
 const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/v1";
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
-const TZ         = process.env.TIMEZONE || "Europe/Madrid";     // zona horaria del atleta
+// Configuración del atleta: vive SOLO en variables de entorno del despliegue,
+// nunca en el código. Sin valores personales por defecto.
+const VERSION    = "7.3.0";
+const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
+const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
+const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
+const RACE_NAME  = (process.env.RACE_NAME || "").trim() || null;
 
 if (!API_KEY || !ATHLETE_ID) {
   console.error("❌ Missing INTERVALS_API_KEY or INTERVALS_ATHLETE_ID");
@@ -134,7 +140,7 @@ function fmtSecs(secs) {
   return `${m}:${String(s === 60 ? 59 : s).padStart(2, "0")}`;
 }
 
-// "4:06" → 4.065 m/s
+// "5:00" → 3.333 m/s
 function paceStrToMps(str) {
   const m = String(str).trim().match(/^(\d+):(\d{1,2})$/);
   if (!m) return null;
@@ -152,7 +158,8 @@ const firstDefined = (...vals) => vals.find(v => v != null && v !== "" && !(type
 const cleanId = (id) => String(id).replace(/^i/, "");
 
 // ─── Zonas de FC dinámicas (leídas de intervals, no fijas en el código) ──────
-const DEFAULT_HR_UPPER = [133, 148, 163, 178, 193];
+// Fallback genérico (solo si intervals no devuelve zonas ni LTHR): no es de ningún atleta
+const DEFAULT_HR_UPPER = [140, 155, 170, 185, 200];
 // Elige la configuración de CORRER: prioridad al tipo exacto "Run", después cualquier tipo "*Run".
 // Nunca "Otro" (Walk/Hike…), que tiene zonas por defecto distintas.
 function pickRunConfig(configs) {
@@ -283,7 +290,6 @@ function bestEffort(time, rawDist, targetM) {
 // ═══════════════════════════════════════════════════════════════════════════
 // v7 — CACHÉ, ANÁLISIS DE ENTRENOS, TRAMOS A RITMO MARATÓN Y SEMÁFORO
 // ═══════════════════════════════════════════════════════════════════════════
-const RACE_DATE = process.env.RACE_DATE || "2026-12-06";
 const HOUR = 3600 * 1000;
 
 // ─── Caché LRU en memoria ─────────────────────────────────────────────────────
@@ -544,13 +550,26 @@ function pairedEvent(a, events) {
   return same.sort((x, y) => Math.abs((plannedKm(x) || 0) - km) - Math.abs((plannedKm(y) || 0) - km))[0];
 }
 
-// ─── Tramos a ritmo maratón (compartido por get_mp_trend, informe post-entreno y revisión) ──
-function mpBand(target = "4:16", fast = "4:05", slow = "4:25", minKm = 2) {
-  const vT = paceStrToMps(target), vF = paceStrToMps(fast), vS = paceStrToMps(slow);
+// ─── Tramos a ritmo objetivo (compartido por get_mp_trend, informe post-entreno y revisión) ──
+// El ritmo objetivo sale del parámetro explícito de la herramienta o, en su
+// defecto, de TARGET_PACE. Sin ninguno de los dos no hay banda: no se inventa
+// ningún ritmo. La banda por defecto se deriva del objetivo (−11 s/km por el
+// lado rápido, +9 s/km por el lento) salvo que se pasen límites explícitos.
+function resolveTargetPace(explicit) {
+  const t = (explicit || TARGET_PACE || "").trim();
+  return t && paceStrToMps(t) ? t : null;
+}
+function mpBand(target, fast, slow, minKm = 2) {
+  const t = resolveTargetPace(target);
+  if (!t) return null;
+  const tSecs = 1000 / paceStrToMps(t);
+  const fastStr = (fast || "").trim() || fmtSecs(tSecs - 11);
+  const slowStr = (slow || "").trim() || fmtSecs(tSecs + 9);
+  const vT = paceStrToMps(t), vF = paceStrToMps(fastStr), vS = paceStrToMps(slowStr);
   if (!vT || !vF || !vS || vF <= vS) return null;
   // Tolerancia de 4 s/km en los bordes de la banda
   const vHi = 1000 / (1000 / vF - 4), vLo = 1000 / (1000 / vS + 4);
-  return { vT, vHi, vLo, minKm, target, key: `${target}|${fast}|${slow}|${minKm}` };
+  return { vT, vHi, vLo, minKm, target: t, fast: fastStr, slow: slowStr, key: `${t}|${fastStr}|${slowStr}|${minKm}` };
 }
 
 // Métricas de un tramo [start..last] (GAP, FC sin retardo, desnivel, desacoplamiento)
@@ -646,7 +665,8 @@ async function mpSegmentsFor(a, band) {
   return res;
 }
 
-async function computeMpTrend({ target_pace = "4:16", pace_fast = "4:05", pace_slow = "4:25", days = 90, min_km = 2, include_treadmill = false } = {}) {
+async function computeMpTrend({ target_pace, pace_fast, pace_slow, days = 90, min_km = 2, include_treadmill = false } = {}) {
+  if (!resolveTargetPace(target_pace)) return { error: "❌ Falta el ritmo objetivo: pasa target_pace (m:ss/km) o define TARGET_PACE en el servidor." };
   const band = mpBand(target_pace, pace_fast, pace_slow, min_km);
   if (!band) return { error: "❌ Ritmos no válidos (formato m:ss, pace_fast más rápido que pace_slow)." };
   const nDays = Math.min(days, 180);
@@ -662,7 +682,7 @@ async function computeMpTrend({ target_pace = "4:16", pace_fast = "4:05", pace_s
     });
   }
   segs.sort((x, y) => x.date.localeCompare(y.date) || x.startKm - y.startKm);
-  return { segs, failed, nDays, target_pace, pace_fast, pace_slow, min_km };
+  return { segs, failed, nDays, target_pace: band.target, pace_fast: band.fast, pace_slow: band.slow, min_km };
 }
 
 function mpTrendLines(r, { table = true } = {}) {
@@ -671,7 +691,7 @@ function mpTrendLines(r, { table = true } = {}) {
   if (!segs.length) return [`No hay tramos de ≥${min_km} km entre ${pace_fast} y ${pace_slow}/km en los últimos ${nDays} días.`, failNote].filter(Boolean);
   const L = [];
   if (table) {
-    L.push(`🎯 COSTE CARDÍACO DEL RITMO MARATÓN — banda ${pace_fast}-${pace_slow}/km · normalizado a ${target_pace}`,
+    L.push(`🎯 COSTE CARDÍACO DEL RITMO OBJETIVO — banda ${pace_fast}-${pace_slow}/km · normalizado a ${target_pace}`,
            `   ${segs.length} tramos en ${new Set(segs.map(s => s.date)).size} sesiones (últimos ${nDays} días)`, ``,
            `fecha      | inicio | tramo  | ritmo | GAP  | FC  | FC@${target_pace} | desac | desn+`);
     segs.slice(-25).forEach(s => {
@@ -694,13 +714,13 @@ function mpTrendLines(r, { table = true } = {}) {
   const decs = recent.filter(s => s.dec != null).map(s => s.dec);
   const nSessions = new Set(segs.map(s => s.date)).size;
   const span = xs[xs.length - 1] - xs[0];
-  L.push(table ? `` : null, `📉 TENDENCIA RITMO MARATÓN${table ? "" : ` (${segs.length} tramos, ${nDays} días)`}`);
+  L.push(table ? `` : null, `📉 TENDENCIA RITMO OBJETIVO${table ? "" : ` (${segs.length} tramos, ${nDays} días)`}`);
   if (nSessions >= 3 && span >= 21) L.push(`   FC a ${target_pace}: ${slope <= 0 ? "▼" : "▲"} ${Math.abs(slope * 28).toFixed(1)} bpm cada 4 semanas ${slope < -0.5 / 28 ? "🟢 (mejorando)" : slope > 0.5 / 28 ? "🔴 (empeorando)" : "🟡 (estable)"}`);
   else L.push(`   ⚠️ Datos insuficientes para una tendencia fiable (${nSessions} sesiones en ${Math.round(span)} días)`);
   if (older.length && recent.length) L.push(`   Últimas 4 semanas: ${Math.round(wavg(recent))} bpm · antes: ${Math.round(wavg(older))} bpm`);
   if (fresh.length && tired.length) L.push(`   Fresco: ${Math.round(wavg(fresh))} bpm · con fatiga (km 15+): ${Math.round(wavg(tired))} bpm (${wavg(tired) >= wavg(fresh) ? "+" : ""}${Math.round(wavg(tired) - wavg(fresh))})`);
   if (decs.length) L.push(`   Desacoplamiento medio (tramos ≥20 min, 4 semanas): ${fmt1(mean(decs))}%`);
-  L.push(`   Km a ritmo maratón en 4 semanas: ${recent.reduce((a, s) => a + s.km, 0).toFixed(1)} km · tramo más largo: ${Math.max(...recent.map(s => s.km), 0).toFixed(1)} km`);
+  L.push(`   Km a ritmo objetivo en 4 semanas: ${recent.reduce((a, s) => a + s.km, 0).toFixed(1)} km · tramo más largo: ${Math.max(...recent.map(s => s.km), 0).toFixed(1)} km`);
   if (table) L.push(``, `ℹ️ FC@objetivo = FC × velocidad objetivo / velocidad GAP. Contrastar siempre con calor y sueño del día.`);
   if (failNote) L.push(failNote);
   return L.filter(x => x != null);
@@ -776,11 +796,11 @@ function assessReadiness({ d, wl, sessionType, yRpe }) {
 
 // ─── MCP Server factory ───────────────────────────────────────────────────────
 function createServer() {
-  const srv = new McpServer({ name: "intervals-mcp", version: "7.2.0" });
+  const srv = new McpServer({ name: "intervals-mcp", version: VERSION });
 
   srv.tool("get_daily_briefing",
     "ONE-CALL morning report with a readiness traffic light (green/amber/red + concrete action for today's planned session, from HRV vs range, 7-day HRV trend, resting HR, sleep, TSB and yesterday's RPE), plus today's HRV vs 30-day baseline (mean ± SD), resting HR, sleep (Xh XXmin), CTL/ATL/TSB, ramp rate, today's and tomorrow's planned workouts, last activity, week-to-date km, and automatic alerts. Use this instead of calling wellness+fitness+events+activities separately.",
-    { date: z.string().optional().describe("Fecha YYYY-MM-DD (default: hoy, hora de Madrid)") },
+    { date: z.string().optional().describe("Fecha YYYY-MM-DD (default: hoy, hora local del atleta)") },
     async ({ date }) => {
       try {
         const d = date || today();
@@ -889,14 +909,15 @@ function createServer() {
   );
 
   srv.tool("get_post_workout_report",
-    "ONE-CALL post-workout analysis (default: latest activity). Returns metrics, GAP, planned-vs-done, HR zones, rep-by-rep compliance against the planned workout's pace targets and HR targets (Z1-Z2 HR, bpm, %LTHR), marathon-pace block (auto-detected, or from_km/to_km) with HR@4:16 and decoupling, whole-run decoupling, compact km splits, RPE/feel/notes.",
+    "ONE-CALL post-workout analysis (default: latest activity). Returns metrics, GAP, planned-vs-done, HR zones, rep-by-rep compliance against the planned workout's pace targets and HR targets (Z1-Z2 HR, bpm, %LTHR), target-pace block (auto-detected, or from_km/to_km; target pace from the target_pace parameter or the TARGET_PACE env var) with HR normalised to the target pace and decoupling, whole-run decoupling, compact km splits, RPE/feel/notes.",
     {
       activity_id: z.string().optional().describe("ID de la actividad (default: la última registrada)"),
-      mp_from_km:  z.number().optional().describe("Inicio del bloque a ritmo maratón en km (si no, se detecta solo)"),
-      mp_to_km:    z.number().optional().describe("Fin del bloque a ritmo maratón en km"),
+      mp_from_km:  z.number().optional().describe("Inicio del bloque a ritmo objetivo en km (si no, se detecta solo)"),
+      mp_to_km:    z.number().optional().describe("Fin del bloque a ritmo objetivo en km"),
+      target_pace: z.string().optional().describe("Ritmo objetivo m:ss/km (default: variable TARGET_PACE del servidor; sin ritmo objetivo no se detecta bloque)"),
       splits:      z.boolean().optional().describe("Incluir splits por km (default: true)"),
     },
-    async ({ activity_id, mp_from_km, mp_to_km, splits = true }) => {
+    async ({ activity_id, mp_from_km, mp_to_km, target_pace, splits = true }) => {
       try {
         let id = activity_id;
         if (!id) {
@@ -955,25 +976,25 @@ function createServer() {
           }
         }
 
-        // Bloque a ritmo maratón + desacoplamiento global
+        // Bloque a ritmo objetivo + desacoplamiento global
         if (run && st && st.hr.length) {
           const gv = gapVelocity(st.vel, st.dist, st.alt);
-          const band = mpBand();
+          const band = mpBand(target_pace); // null si no hay ritmo objetivo configurado ni pasado
           let seg = null;
           if (mp_from_km != null && mp_to_km != null) {
             const idx = []; st.dist.forEach((dd, i) => { if (dd >= mp_from_km * 1000 && dd <= mp_to_km * 1000) idx.push(i); });
             const m = idx.length > 60 ? segMetrics(st, gv, idx[0], idx[idx.length - 1]) : null;
             if (m && m.hr) {
               const dec = computeDecoupling(st, mp_from_km * 1000, mp_to_km * 1000);
-              seg = { ...m, pace: 1000 / m.v, gap: 1000 / m.vg, hrNorm: m.hr * (band.vT / m.vg), dec: dec ? dec.decoupling : m.dec };
+              seg = { ...m, pace: 1000 / m.v, gap: 1000 / m.vg, hrNorm: band ? m.hr * (band.vT / m.vg) : null, dec: dec ? dec.decoupling : m.dec };
             }
-          } else {
+          } else if (band) {
             const r = await mpSegmentsFor(a, band);
             seg = r.segs.sort((x, y) => y.km - x.km)[0] || null;
           }
           if (seg) {
             const dr = seg.dec == null ? "" : seg.dec < 5 ? " 🟢" : seg.dec < 8 ? " 🟡" : " 🔴";
-            L.push(`🎯 Bloque MP: km ${seg.startKm.toFixed(1)}-${(seg.endKm ?? seg.startKm + seg.km).toFixed(1)} (${seg.km.toFixed(1)} km) · ${fmtSecs(seg.pace)} (GAP ${fmtSecs(seg.gap)}) · FC ${Math.round(seg.hr)} · FC@4:16 ${Math.round(seg.hrNorm)}` +
+            L.push(`🎯 Bloque a ritmo objetivo: km ${seg.startKm.toFixed(1)}-${(seg.endKm ?? seg.startKm + seg.km).toFixed(1)} (${seg.km.toFixed(1)} km) · ${fmtSecs(seg.pace)} (GAP ${fmtSecs(seg.gap)}) · FC ${Math.round(seg.hr)}${seg.hrNorm != null && band ? ` · FC@${band.target} ${Math.round(seg.hrNorm)}` : ""}` +
               `${seg.dec != null ? ` · desac ${fmt1(seg.dec)}%${dr}` : " · desac: tramo <20 min"}`);
           }
           const whole = !seg && !hasCompliance ? computeDecoupling(st) : null;
@@ -1006,12 +1027,13 @@ function createServer() {
   );
 
   srv.tool("get_weekly_review",
-    "ONE-CALL Sunday review of a Monday–Sunday week: planned vs done day by day, km/load vs the previous 4 weeks (% change), HRV/sleep/resting-HR vs 30-day baseline, CTL/ATL/TSB change, key sessions (rep compliance, marathon-pace blocks with HR@4:16 and decoupling), missing RPE, next week's plan status, race countdown and the marathon-pace trend summary. Replaces ~9 separate calls.",
+    "ONE-CALL Sunday review of a Monday–Sunday week: planned vs done day by day, km/load vs the previous 4 weeks (% change), HRV/sleep/resting-HR vs 30-day baseline, CTL/ATL/TSB change, key sessions (rep compliance, target-pace blocks with HR normalised to the target pace and decoupling), missing RPE, next week's plan status, race countdown (if RACE_DATE is configured) and the target-pace trend summary. Replaces ~9 separate calls.",
     {
       week_start: z.string().optional().describe("Lunes YYYY-MM-DD (default: semana en curso si hoy es sábado o domingo; si no, la anterior)"),
-      include_mp_trend: z.boolean().optional().describe("Añadir el resumen de get_mp_trend (default: true)"),
+      include_mp_trend: z.boolean().optional().describe("Añadir el resumen de get_mp_trend (default: true; requiere ritmo objetivo)"),
+      target_pace: z.string().optional().describe("Ritmo objetivo m:ss/km (default: variable TARGET_PACE del servidor)"),
     },
-    async ({ week_start, include_mp_trend = true }) => {
+    async ({ week_start, include_mp_trend = true, target_pace }) => {
       try {
         const d = today();
         const mon = week_start ? mondayOf(week_start) : ([0, 6].includes(dayOfWeek(d)) ? mondayOf(d) : addDays(mondayOf(d), -7));
@@ -1068,8 +1090,8 @@ function createServer() {
         }
         if (plKm > 0) L.push(`   Planificado: ${plKm.toFixed(1)} km${noKm ? ` + ${noKm} sesión(es) por tiempo` : ""} · hecho: ${cw.km.toFixed(1)} km`);
 
-        // Sesiones clave: cumplimiento por repetición y bloques a ritmo maratón
-        const band = mpBand();
+        // Sesiones clave: cumplimiento por repetición y bloques a ritmo objetivo
+        const band = mpBand(target_pace); // null sin ritmo objetivo: se omiten los bloques
         const runs = weekActs.filter(isRun);
         const keyLines = [];
         for (let i = 0; i < runs.length; i += 3) {
@@ -1082,9 +1104,9 @@ function createServer() {
               const c = iv?.icu_intervals ? repCompliance(iv.icu_intervals, steps, await getHrZoneUpper()) : null;
               if (c) out.push(`${dayLabel(actDate(a))} · ${ev.name}: ${complianceSummary(c)}`);
             }
-            if ((a.average_speed || 0) === 0 || a.average_speed > band.vLo * 0.75) {
+            if (band && ((a.average_speed || 0) === 0 || a.average_speed > band.vLo * 0.75)) {
               const r = await mpSegmentsFor(a, band).catch(() => ({ segs: [] }));
-              r.segs.filter(s => s.km >= 3).forEach(s => out.push(`${dayLabel(actDate(a))} · MP km ${s.startKm.toFixed(1)}-${(s.endKm ?? s.startKm + s.km).toFixed(1)} (${s.km.toFixed(1)} km) ${fmtSecs(s.pace)} · FC ${Math.round(s.hr)} · FC@4:16 ${Math.round(s.hrNorm)}${s.dec != null ? ` · desac ${fmt1(s.dec)}% ${s.dec < 5 ? "🟢" : s.dec < 8 ? "🟡" : "🔴"}` : ""}`));
+              r.segs.filter(s => s.km >= 3).forEach(s => out.push(`${dayLabel(actDate(a))} · MP km ${s.startKm.toFixed(1)}-${(s.endKm ?? s.startKm + s.km).toFixed(1)} (${s.km.toFixed(1)} km) ${fmtSecs(s.pace)} · FC ${Math.round(s.hr)} · FC@${band.target} ${Math.round(s.hrNorm)}${s.dec != null ? ` · desac ${fmt1(s.dec)}% ${s.dec < 5 ? "🟢" : s.dec < 8 ? "🟡" : "🔴"}` : ""}`));
             }
             return out;
           }));
@@ -1126,11 +1148,11 @@ function createServer() {
         // Semana siguiente y cuenta atrás
         const nx = events.filter(e => { const ds = (e.start_date_local || "").split("T")[0]; return ds > sun && ds <= addDays(sun, 7); });
         const nxKm = nx.filter(e => /run/i.test(e.type || "Run")).reduce((s, e) => s + (plannedKm(e) || 0), 0);
-        const toRace = Math.round((new Date(`${RACE_DATE}T12:00:00Z`) - new Date(`${d}T12:00:00Z`)) / 86400000);
-        L.push(``, `🗓️ SIGUIENTE SEMANA: ${nx.length ? `${nx.length} sesiones planificadas · ${nxKm.toFixed(0)} km` : "sin planificar"}${toRace > 0 ? ` · Valencia en ${toRace} días (${Math.floor(toRace / 7)} sem ${toRace % 7} d)` : ""}`);
+        const toRace = RACE_DATE ? Math.round((new Date(`${RACE_DATE}T12:00:00Z`) - new Date(`${d}T12:00:00Z`)) / 86400000) : null;
+        L.push(``, `🗓️ SIGUIENTE SEMANA: ${nx.length ? `${nx.length} sesiones planificadas · ${nxKm.toFixed(0)} km` : "sin planificar"}${toRace != null && toRace > 0 ? ` · ${RACE_NAME || "Carrera objetivo"} en ${toRace} días (${Math.floor(toRace / 7)} sem ${toRace % 7} d)` : ""}`);
 
-        if (include_mp_trend) {
-          const r = await computeMpTrend();
+        if (include_mp_trend && resolveTargetPace(target_pace)) {
+          const r = await computeMpTrend({ target_pace });
           if (!r.error) L.push(``, ...mpTrendLines(r, { table: false }));
         }
         L.push(``, alerts.length ? `🚨 ALERTAS\n${alerts.map(x => `   • ${x}`).join("\n")}` : `✅ Sin alertas`);
@@ -1535,7 +1557,7 @@ function createServer() {
       threshold_pace: z.string().optional().describe("Nuevo ritmo umbral / CS en formato m:ss por km (ej: '4:02')"),
       d_prime:        z.number().optional().describe("Nuevo D' en metros"),
       rescale_hr_zones: z.boolean().optional().describe("Reescalar zonas FC al nuevo LTHR (default: true)"),
-      hr_zones:       z.array(z.number()).optional().describe("Fijar zonas FC explícitas: límites superiores en bpm, el último = FC máx. Ej: [133,148,163,178,193]"),
+      hr_zones:       z.array(z.number()).optional().describe("Fijar zonas FC explícitas: límites superiores en bpm, el último = FC máx. Ej: [140,155,170,185,200]"),
     },
     async ({ lthr, max_hr, threshold_pace, d_prime, rescale_hr_zones = true, hr_zones }) => {
       try {
@@ -1637,11 +1659,11 @@ function createServer() {
   );
 
   srv.tool("get_mp_trend",
-    "Marathon-pace readiness indicator: every continuous segment inside a grade-adjusted pace band (default 4:05-4:25/km) over the last N days, with pace, HR, HR normalised to the target pace, decoupling, elevation and start km (fatigue context), plus the trend of the HR cost of marathon pace. Cached per activity: only new runs are processed.",
+    "Target-pace readiness indicator: every continuous segment inside a grade-adjusted pace band around the target pace (band derived as target -11 s/km to target +9 s/km unless pace_fast/pace_slow are given) over the last N days, with pace, HR, HR normalised to the target pace, decoupling, elevation and start km (fatigue context), plus the trend of the HR cost of the target pace. Target pace comes from target_pace or the TARGET_PACE env var. Cached per activity: only new runs are processed.",
     {
-      target_pace: z.string().optional().describe("Ritmo objetivo m:ss/km (default: 4:16)"),
-      pace_fast:   z.string().optional().describe("Límite rápido de la banda m:ss/km, ritmo GAP (default: 4:05)"),
-      pace_slow:   z.string().optional().describe("Límite lento de la banda m:ss/km, ritmo GAP (default: 4:25)"),
+      target_pace: z.string().optional().describe("Ritmo objetivo m:ss/km (default: variable TARGET_PACE del servidor; obligatorio si no está definida)"),
+      pace_fast:   z.string().optional().describe("Límite rápido de la banda m:ss/km, ritmo GAP (default: ritmo objetivo −11 s/km)"),
+      pace_slow:   z.string().optional().describe("Límite lento de la banda m:ss/km, ritmo GAP (default: ritmo objetivo +9 s/km)"),
       days:        z.number().optional().describe("Días hacia atrás (default: 90, máx: 180)"),
       min_km:      z.number().optional().describe("Longitud mínima del tramo en km (default: 2)"),
       include_treadmill: z.boolean().optional().describe("Incluir cinta/VirtualRun (default: false)"),
@@ -1660,13 +1682,15 @@ function createServer() {
   srv.tool("project_fitness",
     "Project CTL/ATL/TSB day by day until a date (default: next race). Uses actual loads so far, planned calendar events (their load, or estimated from duration with the athlete's own load-per-hour), and for weeks without planned events the weekly loads you pass (weekly_loads) or, by default, the average of the last 4 weeks. Reports the last 8 weeks of real load for calibration, a weekly table and the morning form (CTL/TSB) on key dates.",
     {
-      until:        z.string().optional().describe("Fecha final YYYY-MM-DD (default: 2026-12-06)"),
+      until:        z.string().optional().describe("Fecha final YYYY-MM-DD (default: variable RACE_DATE del servidor; obligatoria si no está definida)"),
       weekly_loads: z.array(z.number()).optional().describe("Carga semanal (TSS) para cada semana SIN entrenos planificados, en orden. Si faltan semanas se repite la última"),
       key_dates:    z.array(z.string()).optional().describe("Fechas clave YYYY-MM-DD para mostrar la forma de esa mañana (carreras)"),
       day_pattern:  z.array(z.number()).length(7).optional().describe("Reparto de la carga semanal lun→dom (default: [0.13,0.18,0.05,0.17,0.13,0.34,0])"),
     },
-    async ({ until = "2026-12-06", weekly_loads, key_dates, day_pattern }) => {
+    async ({ until, weekly_loads, key_dates, day_pattern }) => {
       try {
+        until = until || RACE_DATE;
+        if (!until) return { content: [{ type: "text", text: "❌ Falta la fecha final: pasa until (YYYY-MM-DD) o define RACE_DATE en el servidor." }] };
         const d = today();
         if (until <= d) return { content: [{ type: "text", text: "❌ La fecha final debe ser futura." }] };
         const pattern = day_pattern || [0.13, 0.18, 0.05, 0.17, 0.13, 0.34, 0];
@@ -1914,10 +1938,10 @@ app.delete(MCP_PATHS, requireAuth, async (req, res) => {
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get("/health", (_, res) => res.json({
-  status: "ok", version: "7.2.0", transport: "streamable-http", sessions: sessions.size, auth: !!AUTH_TOKEN,
+  status: "ok", version: VERSION, transport: "streamable-http", sessions: sessions.size, auth: !!AUTH_TOKEN,
   cache: { streams: streamCache.size, data: dataCache.size, hits: streamCache.hits + dataCache.hits, misses: streamCache.miss + dataCache.miss }
 }));
 
 app.listen(PORT, () => {
-  console.log(`✅ Intervals MCP v7.2 (Streamable HTTP, 18 herramientas) — port ${PORT} — athlete ${ATHLETE_ID} — ${AUTH_TOKEN ? "🔒 token activo" : "⚠️ SIN token: endpoint abierto"}`);
+  console.log(`✅ Intervals MCP v${VERSION} (Streamable HTTP, 18 herramientas) — port ${PORT} — athlete ${ATHLETE_ID} — ${AUTH_TOKEN ? "🔒 token activo" : "⚠️ SIN token: endpoint abierto"}`);
 });
