@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.9.2";
+const VERSION    = "7.10.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3529,9 +3529,10 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
       activities: acts.slice().sort((a, b) => actDate(b).localeCompare(actDate(a))).slice(0, 15).map(a => ({
         id: a.id, date: actDate(a), name: a.name || a.type || "Actividad", type: a.type || "",
         km: a.distance ? a.distance / 1000 : null, pace: fmtPace(a.average_speed),
-        hr: a.average_heartrate ?? null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null,
+        hr: a.average_heartrate ?? null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null, moving_time: a.moving_time ?? null,
       })),
       pain: parsePainRecords(wl).filter(p => p.date > addDays(d, -days)),
+      reviewed_ids: [...new Set(wl.flatMap(w => [...String(w.comments || "").matchAll(/\[review\] activity=([A-Za-z0-9_-]+)/g)].map(m => m[1])))],
       profile: cfg ? { max_hr: cfg.max_hr ?? null, lthr: cfg.lthr ?? null, cs_pace: cfg.threshold_pace ? fmtPace(cfg.threshold_pace) : null } : null,
     });
   } catch (err) {
@@ -3587,6 +3588,37 @@ app.get("/api/calendar", requireAuth, async (req, res) => {
       events: toArray(eData, "events").map(e => ({ date: (e.start_date_local || "").split("T")[0], name: e.name || "", type: e.type || e.category || "" })).filter(e => e.date),
       wellness: toArray(wData, "wellness").map(w => ({ date: w.id, hrv: w.hrv ?? null, sleepSecs: w.sleepSecs ?? null, ctl: w.ctl ?? null })),
     });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+
+// Formulario post-entreno: guarda lo que el entrenador necesita saber.
+// Escribe RPE/sensación en la actividad y líneas estructuradas [review]/[pain]/
+// [fuel] en el comentario wellness del día (las mismas que leen las herramientas).
+app.post("/api/review", requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const id = String(b.activity_id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+    if (!id) return res.status(400).json({ error: "activity_id requerido" });
+    const rpe = b.rpe != null ? Math.min(10, Math.max(1, Number(b.rpe))) : null;
+    const feel = b.feel != null ? Math.min(5, Math.max(1, Number(b.feel))) : null;
+    const a = await fetchActivity(id);
+    const date = actDate(a) || today();
+    const upd = {};
+    if (rpe != null) upd.icu_rpe = rpe;
+    if (feel != null) upd.feel = feel;
+    const noteBits = [];
+    if (b.series) noteBits.push(`series: ${sanitizeNote(b.series)}`);
+    if (b.note) noteBits.push(sanitizeNote(b.note));
+    if (noteBits.length) upd.description = [a.description, `[diario] ${noteBits.join(" · ")}`].filter(Boolean).join("\n");
+    if (Object.keys(upd).length) await callIntervals(`/activity/${id}`, "PUT", upd);
+    await appendWellnessLine(date, `[review] activity=${id}${rpe != null ? ` rpe=${rpe}` : ""}${feel != null ? ` feel=${feel}` : ""}${b.series ? ` series="${sanitizeNote(b.series)}"` : ""}`);
+    if (b.pain_zone && Number(b.pain_intensity) > 0)
+      await appendWellnessLine(date, painLine({ zone: b.pain_zone, intensity: Math.min(10, Number(b.pain_intensity)), moment: "despues", note: b.pain_note || "" }));
+    if (Number(b.carbs_g) > 0)
+      await appendWellnessLine(date, fuelLine({ carbs_g: Number(b.carbs_g), fluids_ml: b.fluids_ml || null, sodium_mg: b.sodium_mg || null, gi_issues: b.gi_issues ?? null, activity_id: id, note: "" }));
+    invalidateActivity(id);
+    res.json({ ok: true, date });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 

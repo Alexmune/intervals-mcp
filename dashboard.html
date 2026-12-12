@@ -18,7 +18,7 @@ main{max-width:1120px;margin:auto;padding:0 16px 32px;display:grid;gap:16px}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px 6px;border-bottom:1px solid #1d2a3a;text-align:left}th{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:8px}
-input,button{font:inherit;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:#0d141e;color:var(--txt)}
+input,button,select{font:inherit;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:#0d141e;color:var(--txt)}
 button{background:var(--acc);border:0;color:#04101f;font-weight:700;cursor:pointer}
 button.ghost{background:#162231;color:var(--txt);border:1px solid var(--line)}
 #login{max-width:420px;margin:12vh auto}.err{color:var(--red)}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -45,6 +45,7 @@ button.ghost{background:#162231;color:var(--txt);border:1px solid var(--line)}
 <header><div><h1>Panel de entrenamiento</h1><div class="sub">Intervals + Garmin/Strava sincronizado + tu herramienta</div></div><span class="sub" id="when"></span></header>
 <main>
 <section class="grid" id="cards"></section>
+<section class="card" id="review" hidden style="border-color:var(--acc)"></section>
 <section class="card"><h2>HRV y sueño · 28 días</h2><div id="ch1"></div></section>
 <section class="card"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
 <section class="card"><h2>Volumen semanal</h2><div id="ch3"></div></section>
@@ -159,7 +160,7 @@ async function load(){
  $('pain').innerHTML=d.pain.length?table(['Fecha','Zona','Intensidad','Momento'],d.pain.slice(-10).reverse().map(p=>[p.date,p.zone.replaceAll('_',' '),p.intensity+'/10',p.moment?.replaceAll('_',' ')||'—'])):'<p class="sub">Sin registros recientes.</p>';
  const p=d.profile||{};
  $('profile').innerHTML='<div class="kv"><div><span>FC máxima</span><b>'+(p.max_hr??'—')+' ppm</b></div><div><span>LTHR</span><b>'+(p.lthr??'—')+' ppm</b></div><div><span>Velocidad crítica</span><b>'+(p.cs_pace||'—')+'</b></div></div>';
- loadCal(new Date().getFullYear());
+ showReview(d);loadCal(new Date().getFullYear());
 }
 
 const FIELD_ES={name:'Nombre',type:'Tipo',start_date_local:'Inicio',distance:'Distancia',icu_distance:'Distancia (Intervals)',
@@ -191,6 +192,40 @@ function fmtField(k,v){
  if(v===true)return 'Sí';if(v===false)return 'No';
  return v;
 }
+
+function showReview(d){
+ const done=new Set([...(d.reviewed_ids||[]),...JSON.parse(localStorage.getItem('reviewed')||'[]')]);
+ const a=(d.activities||[]).find(x=>!done.has(String(x.id)) && x.date>=new Date(Date.now()-3*864e5).toISOString().slice(0,10));
+ if(!a){$('review').hidden=true;return}
+ const long=(a.moving_time||0)>=3600;
+ $('review').hidden=false;
+ $('review').innerHTML=`<h2>✅ Entrenamiento completado</h2>
+ <p style="margin:4px 0 12px"><b>${a.name}</b> · ${a.date} · ${a.km?a.km.toFixed(1)+' km':''} ${a.pace?'· '+a.pace:''}</p>
+ <p class="sub">Un minuto para el entrenador: esto es lo que Claude te preguntaría.</p>
+ <div class="kv">
+  <div><span>RPE (1-10): <b id="rpev">5</b></span><input id="rpe" type="range" min="1" max="10" value="5" style="flex:1"></div>
+  <div><span>Sensaciones</span><select id="feel"><option value="1">Muy fuerte</option><option value="2">Fuerte</option><option value="3" selected>Normal</option><option value="4">Flojo</option><option value="5">Muy flojo</option></select></div>
+  <div><span>¿Cómo han ido las series / el bloque?</span><select id="series"><option value="">Sin bloque / no aplica</option><option>Como estaba previsto</option><option>Mejor de lo previsto</option><option>Peor de lo previsto</option><option>No he podido completarlas</option></select></div>
+  <div><span>¿Alguna molestia?</span><span class="row"><input id="painzone" placeholder="zona (ej. tibial)" style="width:130px"><input id="painint" type="number" min="0" max="10" placeholder="0-10" style="width:70px"></span></div>
+  ${long?`<div><span>Nutrición: carbohidratos (g)</span><input id="carbs" type="number" min="0" placeholder="g" style="width:90px"></div>
+  <div><span>Líquidos (ml) · molestias GI (0-10)</span><span class="row"><input id="fluids" type="number" min="0" placeholder="ml" style="width:90px"><input id="gi" type="number" min="0" max="10" placeholder="GI" style="width:70px"></span></div>`:''}
+ </div>
+ <p><input id="note" placeholder="Nota libre para el entrenador (opcional)" style="width:100%"></p>
+ <div class="row"><button id="sendReview">Guardar</button><button class="ghost" id="skipReview">Ahora no</button><span class="sub" id="reviewMsg"></span></div>`;
+ $('rpe').oninput=e=>$('rpev').textContent=e.target.value;
+ const mark=()=>{const r=JSON.parse(localStorage.getItem('reviewed')||'[]');r.push(String(a.id));localStorage.setItem('reviewed',JSON.stringify(r))};
+ $('skipReview').onclick=()=>{mark();$('review').hidden=true};
+ $('sendReview').onclick=async()=>{
+  $('reviewMsg').textContent='Guardando…';
+  const body={activity_id:a.id,rpe:+$('rpe').value,feel:+$('feel').value,series:$('series').value,note:$('note').value,
+   pain_zone:$('painzone').value,pain_intensity:+($('painint').value||0),
+   carbs_g:long?+($('carbs').value||0):0,fluids_ml:long?+($('fluids').value||0)||null:null,gi_issues:long&&$('gi').value!==''?+$('gi').value:null};
+  const r=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify(body)});
+  if(r.ok){mark();$('review').innerHTML='<h2>✅ Guardado</h2><p class="sub">RPE, sensaciones y notas ya están en Intervals para que Claude los lea.</p>'}
+  else $('reviewMsg').textContent='Error al guardar, inténtalo otra vez.';
+ };
+}
+
 async function detail(id){
  const d=await api('/api/activity/'+encodeURIComponent(id));
  $('detail').hidden=false;$('dtitle').textContent='Detalle · '+(d.fields.name||id);

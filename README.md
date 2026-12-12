@@ -57,6 +57,14 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.10.0
+- Formulario rápido post-entreno en el panel: al abrirlo tras completar una
+  actividad (últimos 3 días, sin revisar) pregunta RPE, sensaciones, cómo
+  fueron las series/bloque, molestias (zona e intensidad), nutrición en
+  sesiones de 1 h o más (carbohidratos, líquidos, molestias GI) y nota libre.
+  Guarda RPE/sensación en la actividad y líneas [review]/[pain]/[fuel] en el
+  wellness del día, las mismas que leen las herramientas del MCP.
+
 ## Novedades v7.9.2
 - Ajustes móviles del panel: tarjetas en dos columnas, tablas con scroll
   horizontal propio (sin desbordar la página), gráficas y tipografía
