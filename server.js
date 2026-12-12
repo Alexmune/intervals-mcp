@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.14.0";
+const VERSION    = "7.15.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -481,7 +481,7 @@ async function computeBestEfforts(days = 90, maxActivities = 40) {
     .filter(a => a.type === "Run" && (a.distance || 0) >= 1000 && !a.trainer)
     .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local)))
     .slice(0, Math.min(maxActivities, 80));
-  const DIST = [1000, 3000, 5000, 10000, 15000, 21097.5, 30000];
+  const DIST = [1000, 3000, 5000, 10000, 15000, 21097.5, 30000, 42195];
   const best = {};
   for (let i = 0; i < acts.length; i += 3) {
     const results = await Promise.all(acts.slice(i, i + 3).map(a =>
@@ -3721,8 +3721,22 @@ app.get("/api/insights", requireAuth, async (req, res) => {
       const zt = a.icu_hr_zone_times || a.hr_zone_times;
       if (Array.isArray(zt)) zt.forEach((v, i) => { if (i < 7) zoneSecs[i] += Number(v) || 0; });
     }
+    const preds = [5000, 10000, 21097.5, 42195].map(m => ({ distance_m: m, ...predict(m) }));
+    const v5 = preds[0]?.secs ? 5000 / preds[0].secs * 60 : null; // m/min
+    const vo2max = v5 ? +((-4.60 + 0.182258 * v5 + 0.000104 * v5 * v5) /
+      (0.8 + 0.1894393 * Math.exp(-0.012778 * (preds[0].secs / 60)) + 0.2989558 * Math.exp(-0.1932605 * (preds[0].secs / 60)))).toFixed(1) : null;
+    // Snapshot diario para la gráfica de evolución (una línea [pred] por día)
+    try {
+      const snap = `[pred] date=${d} p5=${preds[0]?.secs ?? ""} p10=${preds[1]?.secs ?? ""} phm=${preds[2]?.secs ?? ""} pm=${preds[3]?.secs ?? ""} vo2=${vo2max ?? ""}`;
+      const todayW = wl.find(w => w.id === d);
+      if (!String(todayW?.comments || "").includes("[pred]")) await appendWellnessLine(d, snap);
+    } catch (_) {}
+    const history = wl.flatMap(w => [...String(w.comments || "").matchAll(/\[pred\] date=([\d-]+) p5=(\d*) p10=(\d*) phm=(\d*) pm=(\d*) vo2=([\d.]*)/g)]
+      .map(m => ({ date: m[1], p5: +m[2] || null, p10: +m[3] || null, phm: +m[4] || null, pm: +m[5] || null, vo2: +m[6] || null })));
+    if (!history.some(h => h.date === d)) history.push({ date: d, p5: preds[0]?.secs ?? null, p10: preds[1]?.secs ?? null, phm: preds[2]?.secs ?? null, pm: preds[3]?.secs ?? null, vo2: vo2max });
     res.json({
-      predictions: [5000, 10000, 21097.5, 42195].map(m => ({ distance_m: m, ...predict(m) })),
+      vo2max, history: history.sort((a, b) => a.date.localeCompare(b.date)),
+      predictions: preds,
       best_efforts: entries.map(e => ({ distance_m: e.m, secs: Math.round(e.t), date: e.date })),
       zones_secs: zoneSecs,
       consistency: { planned: events.length, done: acts.length,

@@ -57,6 +57,14 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.15.0
+- Corregido de verdad el solape inferior con el menú flotante y el scroll
+  vertical sobre las gráficas (touch-action pan-y).
+- Entrenos muestra solo la última semana.
+- Mejores marcas incluye maratón.
+- Gráficas de evolución de predicciones (5K/10K/media/maratón) y de VO2máx
+  estimado, con snapshot diario guardado automáticamente.
+
 ## Novedades v7.14.0
 - Tiempo en zonas de FC dentro del detalle de cada entrenamiento (barras
   con minutos y porcentaje, calculadas desde los streams).
