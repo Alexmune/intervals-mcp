@@ -57,6 +57,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.6.4
+
+- Arreglo crítico: en Node 18 el SDK MCP fallaba al inicializar sesión (`crypto is not defined`, HTTP 400) y Claude no podía conectar. Se expone `webcrypto` como `crypto` global.
+
 ## Novedades v7.6.3
 
 - El sondeo GET sin sesión responde 405 (Streamable HTTP) en vez de 400, para que la comprobación automática del conector de Claude reconozca el servidor.
