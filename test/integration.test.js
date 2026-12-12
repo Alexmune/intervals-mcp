@@ -74,7 +74,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.9.2");
+  assert.equal(h.version, "7.10.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -514,4 +514,17 @@ test("detalle y calendario: actividad completa y año", async () => {
   assert.ok(d.fields.name);
   assert.ok(d.streams.points.length > 10);
   assert.ok(d.streams.points.some(p => p.hr && p.pace));
+});
+
+test("formulario post-entreno: guarda review, molestia y nutrición", async () => {
+  const cal = await (await fetch(`${base}/api/calendar?year=${new Date().getFullYear()}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  const id = cal.activities[0].id;
+  const noAuth = await fetch(`${base}/api/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ activity_id: id, rpe: 7 }) });
+  assert.equal(noAuth.status, 401);
+  const r = await fetch(`${base}/api/review`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ activity_id: id, rpe: 7, feel: 2, series: "Como estaba previsto", pain_zone: "tibial", pain_intensity: 2, carbs_g: 80, gi_issues: 1 }) });
+  assert.equal(r.status, 200);
+  const d = await (await fetch(`${base}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.ok(d.reviewed_ids.includes(String(id)));
+  assert.ok(d.pain.some(p => p.zone === "tibial" && p.intensity === 2));
 });
