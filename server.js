@@ -12,7 +12,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.6.1";
+const VERSION    = "7.6.2";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3355,7 +3355,7 @@ app.use((req, res, next) => {
 // ─── Autenticación ────────────────────────────────────────────────────────────
 // Si MCP_AUTH_TOKEN está definido, se exige el token en una de estas formas:
 //   https://…/mcp/<TOKEN>        ← recomendada para el conector de Claude
-//   https://…/sse?token=<TOKEN>
+//   https://…/sse/<TOKEN>  o  https://…/sse?token=<TOKEN>
 //   cabecera Authorization: Bearer <TOKEN>
 function safeEqual(a, b) {
   const A = Buffer.from(String(a)), B = Buffer.from(String(b));
@@ -3369,7 +3369,7 @@ function requireAuth(req, res, next) {
   console.warn(`🔒 Acceso rechazado: ${req.method} ${req.params.token ? "/mcp/***" : req.path} desde ${req.ip}`);
   res.status(401).json({ error: "Unauthorized" });
 }
-const MCP_PATHS = ["/sse", "/mcp/:token"];
+const MCP_PATHS = ["/sse", "/sse/:token", "/mcp/:token"];
 
 // Session store for stateful MCP connections
 const sessions = new Map();

@@ -74,10 +74,20 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.6.1");
+  assert.equal(h.version, "7.6.2");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
+  const deniedPath = await fetch(`${base}/sse/token-incorrecto`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(deniedPath.status, 401);
+  const viaSse = await fetch(`${base}/sse/${TOKEN}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 999, method: "initialize", params: {
+      protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "sse-path-test", version: "1.0.0" } } }),
+  });
+  assert.equal(viaSse.status, 200);
+  await viaSse.text();
 });
 
 test("tools/list expone 32 herramientas y el conteo anunciado coincide", async () => {
