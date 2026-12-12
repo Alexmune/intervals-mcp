@@ -74,7 +74,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.12.1");
+  assert.equal(h.version, "7.13.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -539,4 +539,14 @@ test("perfil editable: se guarda, se lee por API y por la herramienta MCP", asyn
   assert.equal(d.profile.objetivo_principal, "Mejorar 10K");
   const tool = await callTool("get_app_profile");
   assert.match(tool.text, /Mejorar 10K/);
+});
+
+test("insights: predicciones 5K/10K/media/maratón y marcas", async () => {
+  const noAuth = await fetch(`${base}/api/insights`);
+  assert.equal(noAuth.status, 401);
+  const d = await (await fetch(`${base}/api/insights`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.equal(d.predictions.length, 4);
+  assert.ok(d.predictions.every(p => p.secs > 0 && p.low < p.secs && p.high > p.secs));
+  assert.ok(d.predictions[3].secs > d.predictions[2].secs);
+  assert.ok(d.best_efforts.length > 0);
 });
