@@ -67,6 +67,13 @@ export function createState() {
     { secs: 600, speed: 2.8, hr: 130, type: "COOLDOWN" },
   ], { load: 80, rpe: 10 }));
 
+  // Fuerza: pierna y tren superior, una la víspera de la calidad de ayer
+  const strength = (id, off, name, load, rpe) => makeActivity(id, off, name,
+    [{ secs: 2700, speed: 0, hr: 110, type: "WORK" }], { type: "WeightTraining", load, rpe });
+  activities.push(strength("strength-leg-1", -13, "Fuerza de pierna: sentadilla y gemelo", 40, 7));
+  activities.push(strength("strength-upper-1", -6, "Fuerza tren superior: press banca y remo", 35, 6));
+  activities.push(strength("strength-leg-2", -2, "Fuerza de pierna: peso muerto", 45, 8));
+
   const wellness = [];
   for (let off = -44; off <= 0; off++) {
     const w = {
@@ -98,6 +105,16 @@ export function createState() {
     // Planificados pasados para calibración de project_fitness
     ev("ev-past1", -10, "Tirada larga con bloque", { load: 120, distance: 18000 }),
     ev("ev-past2", -17, "Tirada larga con bloque", { load: 120, distance: 18000 }),
+    // Fuerza planificada: dos hechas y una perdida
+    ev("ev-strength-1", -13, "Fuerza de pierna", { type: "WeightTraining", load: 40, moving_time: 2700 }),
+    ev("ev-strength-missed", -9, "Fuerza tren superior", { type: "WeightTraining", load: 35, moving_time: 2700 }),
+    ev("ev-strength-2", -6, "Fuerza tren superior", { type: "WeightTraining", load: 35, moving_time: 2700 }),
+    // Taper de ejemplo hacia una carrera dentro de 21 días
+    ev("ev-taper-quality", 9, "Series cortas", { load: 55, moving_time: 3000, distance: 9000 }),
+    ev("ev-taper-easy", 12, "Rodaje fácil", { load: 35, distance: 8000 }),
+    ev("ev-taper-quality2", 15, "Series cortas de activación", { load: 35, moving_time: 2400, distance: 6000 }),
+    ev("ev-taper-easy2", 17, "Rodaje fácil", { load: 25, distance: 6000 }),
+    ev("ev-race", 21, "Carrera objetivo de ejemplo", { category: "RACE_A", load: 110, moving_time: 5400, distance: 21000 }),
   ];
   void mon;
 
@@ -109,7 +126,13 @@ export function createState() {
       hr_zones: [130, 145, 158, 172, 190],
       hr_zone_names: ["Recovery", "Endurance", "Tempo", "Threshold", "Interval"],
     }],
-    gear: [{ id: "g1", name: "Zapatillas de ejemplo", distance: 300000, retired: false }],
+    gear: [
+      { id: "g1", name: "Zapatillas de ejemplo A", type: "Shoes", distance: 650000, retired: false },
+      { id: "g2", name: "Zapatillas de ejemplo B", type: "Shoes", distance: 200000, retired: false },
+      { id: "g3", name: "Cadena de bici de ejemplo", type: "Bike", distance: 2800000, retired: false },
+      { id: "g4", name: "Zapatillas retiradas de ejemplo", type: "Shoes", distance: 900000, retired: true },
+      { id: "g5", name: "Material sin kilometraje de ejemplo", type: "Other", retired: false },
+    ],
     activities, wellness, events,
     fail: [],        // [{method, includes, status, remaining, delayMs}]
     nextEventId: 1000,

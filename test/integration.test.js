@@ -73,17 +73,19 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.5.0");
+  assert.equal(h.version, "7.6.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
 });
 
-test("tools/list expone 25 herramientas", async () => {
+test("tools/list expone 32 herramientas", async () => {
   const { body } = await rpc("tools/list");
   const names = body.result.tools.map(t => t.name);
-  assert.equal(names.length, 25);
-  for (const n of ["get_macrocycle", "analyze_threshold_test", "get_adaptation_proposal", "log_pain", "get_injury_risk", "get_long_run_analysis", "get_consistency_report"])
+  assert.equal(names.length, 32);
+  for (const n of ["get_macrocycle", "analyze_threshold_test", "get_adaptation_proposal", "log_pain", "get_injury_risk", "get_long_run_analysis", "get_consistency_report",
+    "get_race_prediction", "get_strength_review", "get_fueling_plan", "log_fueling",
+    "get_taper_check", "get_race_day_plan", "get_gear_alerts"])
     assert.ok(names.includes(n), `falta ${n}`);
 });
 
@@ -322,4 +324,133 @@ test("get_consistency_report: adherencia, zonas y volumen semanal", async () => 
   assert.match(text, /"adherence"/);
   const grey = await callTool("get_consistency_report", { weeks: 4, grey_zone_pct: 1 });
   assert.match(grey.text, /Zona gris por encima del umbral/);
+});
+
+test("get_race_prediction: rango, escenarios y señales", async () => {
+  const { text } = await callTool("get_race_prediction", { distance_km: 10, target_pace: "5:00", date: day(49) });
+  assert.match(text, /PREDICCIÓN 10 km/);
+  assert.match(text, /Rango estimado:/);
+  assert.match(text, /conservador:/);
+  assert.match(text, /objetivo:/);
+  assert.match(text, /optimista:/);
+  assert.match(text, /confianza (alta|media|baja)/);
+  assert.match(text, /SEÑALES USADAS/);
+  assert.match(text, /Riegel desde/);
+  assert.match(text, /Critical Speed/);
+  assert.match(text, /"central_secs":\d+/);
+  // Sin ritmo objetivo: señal parcial, lo dice y baja la confianza
+  const partial = await callTool("get_race_prediction", { distance_km: 42.2 });
+  assert.match(partial.text, /PREDICCIÓN 42\.2 km/);
+  assert.match(partial.text, /SEÑALES QUE FALTAN/);
+  assert.match(partial.text, /ritmo objetivo/);
+  assert.match(partial.text, /durabilidad|volumen reciente/);
+});
+
+test("get_strength_review: adherencia, interferencia y taper de fuerza", async () => {
+  const { text } = await callTool("get_strength_review", { weeks: 4, goal_date: day(10) });
+  assert.match(text, /FUERZA — 4 semanas/);
+  assert.match(text, /Planificadas: 3 · hechas: 2 \(67%\)/);
+  assert.match(text, /pierna: 2/);
+  assert.match(text, /tren superior: 1/);
+  assert.match(text, /INTERFERENCIA/);
+  assert.match(text, /víspera de «Series 6x3min»/);
+  assert.match(text, /objetivo en 10 días: reducir volumen\/carga de fuerza/);
+  assert.match(text, /"adherence_pct":67/);
+});
+
+test("get_fueling_plan: rangos por duración y calor, y falta de duración", async () => {
+  const { text } = await callTool("get_fueling_plan", { duration_mins: 180, temperature_c: 28, weight_kg: 70 });
+  assert.match(text, /Carbohidratos: 60-90 g\/h · total 180-270 g/);
+  assert.match(text, /Líquidos: 700-1000 ml\/h/);
+  assert.match(text, /Sodio: 500-1000 mg\/h/);
+  assert.match(text, /SUPUESTOS Y LÍMITES/);
+  assert.match(text, /sin registros log_fueling/);
+  const byDistance = await callTool("get_fueling_plan", { distance_km: 20, pace: "5:00" });
+  assert.match(byDistance.text, /1h 40min/);
+  const missing = await callTool("get_fueling_plan", {});
+  assert.match(missing.text, /Falta la duración/);
+});
+
+test("log_fueling: append sin duplicar y get_fueling_plan lee el histórico", async () => {
+  const r1 = await callTool("log_fueling", {
+    date: day(-3), activity_id: "long3", carbs_g: 120, fluids_ml: 1500, sodium_mg: 900, gi_issues: 2, note: "bien",
+  });
+  assert.match(r1.text, /Nutrición registrada/);
+  const w = mock.state.wellness.find(x => x.id === day(-3));
+  assert.match(w.comments, /\[fuel\] carbs_g=120 fluids_ml=1500 sodium_mg=900 gi=2 activity=long3 note="bien"/);
+  const dup = await callTool("log_fueling", {
+    date: day(-3), activity_id: "long3", carbs_g: 120, fluids_ml: 1500, sodium_mg: 900, gi_issues: 2, note: "bien",
+  });
+  assert.match(dup.text, /ya existía|no se duplica/);
+  assert.equal(w.comments.split("[fuel]").length - 1, 1);
+  const plan = await callTool("get_fueling_plan", { duration_mins: 180, temperature_c: 20 });
+  assert.match(plan.text, /histórico: 1 registro\(s\)/);
+  assert.match(plan.text, /molestias GI medias 2\.0\/10/);
+  const bad = await callTool("log_fueling", { carbs_g: 50, gi_issues: 11 });
+  assert.ok(bad.error || bad.isError || /Invalid|too_big/.test(bad.text));
+});
+
+test("get_taper_check: descarga, intensidad y TSB proyectado", async () => {
+  const { text } = await callTool("get_taper_check", { race_date: day(21), weeks: 3 });
+  assert.match(text, /TAPER — carrera el/);
+  assert.match(text, /semana pico reciente/);
+  assert.match(text, /última semana/);
+  assert.match(text, /reducción km/);
+  assert.match(text, /Mañana de la carrera \(proyectado con el plan\): CTL .* · TSB/);
+  assert.match(text, /"tsb_race_morning":/);
+  const missing = await callTool("get_taper_check", {});
+  assert.match(missing.text, /Falta la fecha de la carrera/);
+  // Sin plan en el periodo: lo dice en vez de inventarlo
+  const noPlan = await callTool("get_taper_check", { race_date: day(90), weeks: 2 });
+  assert.match(noPlan.text, /no hay sesiones planificadas|Plan insuficiente/);
+});
+
+test("get_race_day_plan: parciales, calor, avituallamiento y plan B; solo lectura por defecto", async () => {
+  const before = mock.state.events.length;
+  const { text } = await callTool("get_race_day_plan", {
+    distance_km: 21.1, target_time: "1:45:00", temperature_c: 28, humidity_pct: 70,
+    elevation_profile: [{ distance_km: 10.55, grade_pct: 1 }, { distance_km: 10.55, grade_pct: -1 }],
+    carbs_per_hour: 60,
+  });
+  assert.match(text, /PLAN DE CARRERA — 21\.1 km/);
+  assert.match(text, /con calor .* ajuste orientativo/);
+  assert.match(text, /tramo km \| ritmo \| parcial \| acumulado/);
+  assert.match(text, /0\.0-5\.0/);
+  assert.match(text, /AVITUALLAMIENTO/);
+  assert.match(text, /Tomas de ~25 g cada ~25 min/);
+  assert.match(text, /PLAN B/);
+  assert.equal(mock.state.events.length, before, "sin create_event no debe escribir");
+  const missing = await callTool("get_race_day_plan", { distance_km: 10 });
+  assert.match(missing.text, /Falta el objetivo/);
+});
+
+test("get_race_day_plan con create_event crea el evento con el plan", async () => {
+  const { text } = await callTool("get_race_day_plan", {
+    distance_km: 10, target_pace: "5:00", race_date: day(30), create_event: true,
+    race_name: "Carrera de ejemplo creada",
+  });
+  assert.match(text, /Evento de carrera creado/);
+  const ev = mock.state.events.find(e => e.name === "Carrera de ejemplo creada");
+  assert.ok(ev);
+  assert.equal(ev.category, "RACE_A");
+  assert.match(ev.description, /PLAN DE CARRERA/);
+  const noDate = await callTool("get_race_day_plan", { distance_km: 10, target_pace: "5:00", create_event: true });
+  assert.match(noDate.text, /hace falta race_date/);
+});
+
+test("get_gear_alerts: alertas, rotación y material sin kilometraje", async () => {
+  const { text } = await callTool("get_gear_alerts");
+  assert.match(text, /MATERIAL — 4 pieza\(s\)/);
+  assert.match(text, /Zapatillas de ejemplo A \(calzado\): 650 km de 700 \(93%\)/);
+  assert.match(text, /cerca del límite/);
+  assert.match(text, /Cadena de bici de ejemplo \(bici\): 2800 km de 3000 \(93%\)/);
+  assert.match(text, /ALERTAS/);
+  assert.match(text, /ROTACIÓN: alternar entre/);
+  assert.match(text, /sin kilometraje fiable/);
+  assert.doesNotMatch(text, /retiradas de ejemplo/);
+  const withRetired = await callTool("get_gear_alerts", { include_retired: true });
+  assert.match(withRetired.text, /Zapatillas retiradas de ejemplo/);
+  assert.match(withRetired.text, /límite superado/);
+  const custom = await callTool("get_gear_alerts", { shoe_limit_km: 600 });
+  assert.match(custom.text, /650 km de 600 \(108%\)/);
 });

@@ -12,7 +12,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.5.0";
+const VERSION    = "7.6.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -368,6 +368,131 @@ function paceZonesFromCs(csSecs) {
     : `${n} ${fmtSecs(csSecs / (hi / 100))}-${fmtSecs(csSecs / (lo / 100))}`).join(" · ");
 }
 
+
+
+// ─── Predicción, fuerza, nutrición, taper, carrera y material (tanda 3) ────
+// Herramientas genéricas: ningún objetivo, marca ni protocolo concreto vive
+// en el código; todo entra por parámetros o variables de entorno. Los
+// modelos son heurísticas orientativas documentadas, no prescripción.
+const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const riegelTime = (t, fromM, toM, exp = 1.06) => t * Math.pow(toM / fromM, exp);
+
+// Ajuste por calor orientativo: % de enlentecimiento frente a ~15 °C.
+// Heurística genérica y conservadora; la respuesta individual varía mucho.
+function heatSlowdownPct(tempC, humidityPct) {
+  if (tempC == null) return 0;
+  let pct = Math.max(0, tempC - 15) * 0.3;
+  if (humidityPct != null && humidityPct > 60) pct += (humidityPct - 60) * 0.02;
+  return clampNum(pct, 0, 12);
+}
+
+// Recomendación genérica de nutrición/hidratación por duración, temperatura,
+// peso e intensidad. Rangos orientativos de literatura deportiva general;
+// la tolerancia individual manda y se entrena progresivamente.
+function fuelingRecommendation({ durationMins, temperatureC = null, weightKg = null, intensity = "moderate" }) {
+  const hours = durationMins / 60;
+  let carbsLo, carbsHi;
+  if (durationMins < 60) { carbsLo = 0; carbsHi = 30; }
+  else if (durationMins < 90) { carbsLo = 30; carbsHi = 45; }
+  else if (durationMins < 150) { carbsLo = 45; carbsHi = 75; }
+  else { carbsLo = 60; carbsHi = 90; }
+  if (intensity === "low") { carbsLo = Math.max(0, carbsLo - 10); carbsHi = Math.max(carbsLo, carbsHi - 15); }
+  if (intensity === "high") { carbsLo += 5; carbsHi += 10; }
+  const t = temperatureC ?? 18;
+  let fluidLo = t < 15 ? 400 : t <= 25 ? 500 : 700;
+  let fluidHi = t < 15 ? 600 : t <= 25 ? 800 : 1000;
+  if (weightKg) { const f = clampNum(weightKg / 70, 0.8, 1.25); fluidLo = Math.round(fluidLo * f); fluidHi = Math.round(fluidHi * f); }
+  if (intensity === "high") { fluidLo += 100; fluidHi += 100; }
+  const sodiumLo = t > 25 ? 500 : 300, sodiumHi = t > 25 ? 1000 : 700;
+  return {
+    hours, carbsPerHour: [carbsLo, carbsHi],
+    carbsTotal: [Math.round(carbsLo * hours), Math.round(carbsHi * hours)],
+    fluidsPerHourMl: [fluidLo, fluidHi],
+    fluidsTotalMl: [Math.round(fluidLo * hours), Math.round(fluidHi * hours)],
+    sodiumPerHourMg: [sodiumLo, sodiumHi],
+    sodiumTotalMg: [Math.round(sodiumLo * hours), Math.round(sodiumHi * hours)],
+  };
+}
+
+// Registro de nutrición: misma persistencia que log_pain (línea estructurada
+// en el comentario de wellness del día). Formato:
+// [fuel] carbs_g=<g> fluids_ml=<ml> sodium_mg=<mg> gi=<0-10> activity=<id> note="..."
+function fuelLine({ carbs_g, fluids_ml, sodium_mg, gi_issues, activity_id, note }) {
+  return `[fuel] carbs_g=${carbs_g}` +
+    `${fluids_ml != null ? ` fluids_ml=${fluids_ml}` : ""}` +
+    `${sodium_mg != null ? ` sodium_mg=${sodium_mg}` : ""}` +
+    `${gi_issues != null ? ` gi=${gi_issues}` : ""}` +
+    `${activity_id ? ` activity=${String(activity_id).replace(/[^a-zA-Z0-9_-]/g, "")}` : ""}` +
+    `${note ? ` note="${sanitizeNote(note)}"` : ""}`;
+}
+function parseFuelRecords(wellnessEntries) {
+  const out = [];
+  for (const w of wellnessEntries || []) {
+    const text = w.comments || w.notes || "";
+    const re = /\[fuel\]\s+carbs_g=(\d+(?:\.\d+)?)(?:\s+fluids_ml=(\d+(?:\.\d+)?))?(?:\s+sodium_mg=(\d+(?:\.\d+)?))?(?:\s+gi=(\d+(?:\.\d+)?))?(?:\s+activity=([a-zA-Z0-9_-]+))?(?:\s+note="([^"]*)")?/g;
+    let m;
+    while ((m = re.exec(text))) out.push({
+      date: w.id, carbs_g: Number(m[1]),
+      fluids_ml: m[2] != null ? Number(m[2]) : null,
+      sodium_mg: m[3] != null ? Number(m[3]) : null,
+      gi_issues: m[4] != null ? Number(m[4]) : null,
+      activity_id: m[5] || null, note: m[6] || null,
+    });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+// Append de una línea estructurada al comentario de wellness del día,
+// leyendo antes para no borrar nada y sin duplicar el registro exacto.
+async function appendWellnessLine(date, line) {
+  const existing = toArray(await callIntervals(
+    `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: date, newest: date })}`), "wellness")[0] || {};
+  const current = existing.comments || existing.notes || "";
+  if (current.split("\n").some(l => l.trim() === line)) return { duplicate: true };
+  const comments = current ? `${current.replace(/\s+$/, "")}\n${line}` : line;
+  await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT", { id: date, comments });
+  return { duplicate: false };
+}
+
+const isStrengthType = (type, name = "") =>
+  /weight|strength|gym/i.test(type || "") || /fuerza|strength|gym|gimnasio|pesas/i.test(name || "");
+// Inferencia genérica tren inferior / superior desde nombre y descripción
+function strengthKind(text) {
+  const s = String(text || "").toLowerCase();
+  const leg = /(pierna|leg|sentadilla|squat|peso muerto|deadlift|zancada|lunge|gemelo|calf|s[oó]leo|isquio|hamstring|cu[aá]driceps|quad|gl[uú]teo|glute|hip thrust|prensa)/.test(s);
+  const upper = /(tren superior|upper|pecho|chest|espalda|back|hombro|shoulder|brazo|arm|b[ií]ceps|tr[ií]ceps|press banca|bench|dominada|pull|remo|row|core|abdomen)/.test(s);
+  if (leg && upper) return "mixta";
+  if (leg) return "pierna";
+  if (upper) return "tren superior";
+  return "sin especificar";
+}
+function gearKind(g) {
+  const s = `${g.type || ""} ${g.name || ""}`.toLowerCase();
+  if (/(shoe|zapatilla|calzado|trainer|runner)/.test(s)) return "calzado";
+  if (/(bike|bici|cadena|chain|rueda|wheel|neumat|tire|tyre)/.test(s)) return "bici";
+  return "otro";
+}
+// Mejores esfuerzos estándar desde streams recientes (compartido por predicción)
+async function computeBestEfforts(days = 90, maxActivities = 40) {
+  const acts = (await listActivities(daysAgo(Math.min(days, 180)), today()))
+    .filter(a => a.type === "Run" && (a.distance || 0) >= 1000 && !a.trainer)
+    .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local)))
+    .slice(0, Math.min(maxActivities, 80));
+  const DIST = [1000, 3000, 5000, 10000, 15000, 21097.5, 30000];
+  const best = {};
+  for (let i = 0; i < acts.length; i += 3) {
+    const results = await Promise.all(acts.slice(i, i + 3).map(a =>
+      fetchStreams(a.id, "time,distance").then(st => ({ a, st })).catch(() => null)));
+    for (const r of results) {
+      if (!r) continue;
+      for (const m of DIST) {
+        const t = bestEffort(r.st.time, r.st.dist, m);
+        if (!t || m / t > 6.5) continue;
+        if (!best[m] || t < best[m].t) best[m] = { t, a: r.a, date: actDate(r.a) };
+      }
+    }
+  }
+  return { best, acts };
+}
 
 // ─── MCP Server factory ───────────────────────────────────────────────────────
 
@@ -2605,6 +2730,598 @@ function createServer() {
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ get_consistency_report: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_race_prediction",
+    "Race-time prediction as a range with confidence, for a target distance. Combines the signals available: recent best efforts (Riegel), Critical Speed/D' from sport settings, HR cost at the target pace if one is configured or passed, long-run durability/decoupling, and recent CTL/volume. Explains which signals were used, which are missing and how that affects confidence; gives conservative/target/optimistic scenarios with paces and what each would require. It predicts current fitness, not race-day fitness. Read-only.",
+    {
+      distance_km: z.number().positive().max(200).describe("Distancia objetivo en km (p. ej. 5, 10, 21.1, 42.2 o libre)"),
+      date:        dateStr.optional().describe("Fecha de la carrera YYYY-MM-DD (opcional; la predicción es de forma actual)"),
+      target_pace: z.string().optional().describe("Ritmo objetivo m:ss/km para valorar su coste cardíaco (default: TARGET_PACE del servidor)"),
+      days:        z.number().int().min(14).max(180).optional().describe("Ventana de datos hacia atrás (default: 90)"),
+    },
+    async ({ distance_km, date, target_pace, days = 90 }) => {
+      try {
+        const targetM = distance_km * 1000;
+        const [be, cfg, acts, wData] = await Promise.all([
+          computeBestEfforts(days, 40),
+          getRunConfig().catch(() => null),
+          listActivities(daysAgo(56), today()),
+          callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: daysAgo(14), newest: today() })}`).catch(() => []),
+        ]);
+        const signals = [], missing = [], estimates = []; // {t, weight, label}
+        // 1) Riegel desde mejores esfuerzos (peso según cercanía de distancia y recencia)
+        const beEntries = Object.entries(be.best).map(([m, b]) => ({ m: Number(m), ...b }))
+          .filter(b => b.m >= 3000);
+        for (const b of beEntries) {
+          const ratio = targetM / b.m;
+          if (ratio > 6 || ratio < 0.2) continue;
+          const ageDays = daysBetween(b.date, today());
+          const closeness = 1 / (1 + Math.abs(Math.log(ratio)));
+          const recency = ageDays <= 42 ? 1 : ageDays <= 90 ? 0.7 : 0.45;
+          // Exponentes algo mayores al extrapolar lejos hacia distancias largas
+          const exp = ratio > 2 ? 1.08 : 1.06;
+          estimates.push({ t: riegelTime(b.t, b.m, targetM, exp), weight: 3 * closeness * recency,
+            label: `Riegel desde ${(b.m / 1000).toFixed(b.m % 1000 ? 1 : 0)} km (${fmtSecs(b.t)} el ${b.date})` });
+        }
+        if (beEntries.length) signals.push(`mejores esfuerzos recientes (${beEntries.length} distancias, ${be.acts.length} carreras analizadas en ${days} días)`);
+        else missing.push("mejores esfuerzos recientes (sin carreras con streams en la ventana)");
+        // 2) CS/D' de la configuración
+        const csMps = cfg?.threshold_pace ? parseFloat(cfg.threshold_pace) : null;
+        const csSecs = csMps ? (csMps < 20 ? 1000 / csMps : csMps) : null;
+        if (csSecs) {
+          const csV = 1000 / csSecs, dPrime = cfg.w_prime || 0;
+          let t = Math.max(60, (targetM - dPrime) / csV);
+          // El modelo CS es de umbral: para distancias largas se penaliza según distancia
+          const endurancePenalty = distance_km <= 10 ? 1.0 : distance_km <= 21.1 ? 1.04 : distance_km <= 42.2 ? 1.10 : 1.14;
+          t *= endurancePenalty;
+          estimates.push({ t, weight: 1.5, label: `CS ${fmtSecs(csSecs)}/km${dPrime ? ` y D' ${Math.round(dPrime)} m` : ""} de la configuración (penalización de resistencia ×${endurancePenalty})` });
+          signals.push("Critical Speed/D' configurados");
+        } else missing.push("Critical Speed configurada en intervals");
+        if (!estimates.length)
+          return { content: [{ type: "text", text:
+            `⚠️ Sin señales suficientes para predecir ${distance_km} km: faltan ${missing.join(" y ")}. ` +
+            `Con un test de umbral (analyze_threshold_test) o carreras recientes con streams se podrá estimar.` }] };
+
+        // Combinación ponderada en escala logarítmica (robusta a estimaciones extremas)
+        const wSum = estimates.reduce((s, e) => s + e.weight, 0);
+        let central = Math.exp(estimates.reduce((s, e) => s + e.weight * Math.log(e.t), 0) / wSum);
+        const spread = estimates.length > 1
+          ? stdev(estimates.map(e => Math.log(e.t))) : null;
+
+        // 3) Ajustes: durabilidad, volumen/CTL y coste cardíaco del ritmo objetivo
+        const adjustments = [];
+        const longRuns = acts.filter(a => isRun(a) && a.type !== "VirtualRun" && !a.trainer
+          && ((a.distance || 0) >= 15000 || (a.moving_time || 0) >= 4500))
+          .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local))).slice(0, 3);
+        let decMean = null;
+        if (longRuns.length && distance_km >= 15) {
+          const decs = [];
+          for (const a of longRuns) { const d = await durabilityOf(a).catch(() => null); if (d?.decoupling != null) decs.push(d.decoupling); }
+          if (decs.length) {
+            decMean = mean(decs);
+            const adj = decMean < 4 ? -0.01 : decMean < 6 ? 0 : decMean < 8 ? 0.015 : 0.03;
+            if (adj) { central *= (1 + adj); adjustments.push(`durabilidad en tiradas (desacoplamiento medio ${fmt1(decMean)}%): ${adj > 0 ? "+" : ""}${(adj * 100).toFixed(1)}%`); }
+            signals.push(`durabilidad de ${decs.length} tirada(s) larga(s), desacoplamiento medio ${fmt1(decMean)}%`);
+          }
+        }
+        if (distance_km >= 15 && decMean == null) missing.push("tiradas largas recientes con streams para valorar durabilidad");
+        const weeks = weeklyTotals(acts, today(), 4);
+        const avgKm = mean(weeks.map(w => w.km));
+        const wl = toArray(wData, "wellness").filter(w => w.ctl != null).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        const ctl = wl.length ? wl[wl.length - 1].ctl : null;
+        if (avgKm != null) {
+          signals.push(`volumen reciente ${avgKm.toFixed(0)} km/semana (4 semanas)${ctl != null ? ` y CTL ${fmt1(ctl)}` : ""}`);
+          if (distance_km >= 30 && avgKm < 45) { central *= 1.03; adjustments.push("volumen reciente bajo para la distancia objetivo: +3% (Riegel/CS suelen ser optimistas sin volumen específico)"); }
+          else if (distance_km >= 30 && avgKm >= 70) { central *= 0.99; adjustments.push("volumen reciente alto para la distancia: −1%"); }
+        } else missing.push("volumen reciente");
+        const pace = resolveTargetPace(target_pace);
+        let mpNote = null;
+        if (pace) {
+          const trend = await computeMpTrend({ target_pace: pace, days: Math.min(days, 90) }).catch(() => null);
+          const recent = trend?.segs?.filter(s => s.date >= daysAgo(28)) || [];
+          if (recent.length && cfg?.lthr) {
+            const w = recent.reduce((s, x) => s + x.km, 0);
+            const hrNorm = recent.reduce((s, x) => s + x.hrNorm * x.km, 0) / w;
+            const pctLthr = hrNorm / cfg.lthr * 100;
+            mpNote = `coste cardíaco a ${pace}/km: FC normalizada ${Math.round(hrNorm)} (${Math.round(pctLthr)}% de LTHR, ${recent.length} tramos en 28 días)`;
+            signals.push(mpNote);
+            if (pctLthr > 98) { central *= 1.02; adjustments.push("el ritmo objetivo cuesta casi el umbral: +2% (difícil de sostener la distancia completa)"); }
+            else if (pctLthr < 90) { central *= 0.99; adjustments.push("el ritmo objetivo cuesta poco en términos de FC: −1%"); }
+          } else missing.push(`tramos recientes a ritmo objetivo ${pace}/km`);
+        } else missing.push("ritmo objetivo (target_pace o TARGET_PACE) para valorar su coste cardíaco");
+
+        // Confianza y escenarios
+        let confScore = 0;
+        if (beEntries.some(b => Math.abs(Math.log(targetM / b.m)) < 0.7)) confScore += 2; else if (beEntries.length) confScore += 1;
+        if (csSecs) confScore += 1;
+        if (decMean != null) confScore += 1;
+        if (mpNote) confScore += 1;
+        if (spread != null && spread < 0.03) confScore += 1; else if (spread != null && spread > 0.08) confScore -= 1;
+        const confidence = confScore >= 4 ? "alta" : confScore >= 2 ? "media" : "baja";
+        const halfWidth = confidence === "alta" ? 0.02 : confidence === "media" ? 0.035 : 0.06;
+        const distFactor = distance_km >= 30 ? 1.3 : distance_km <= 10 ? 0.8 : 1;
+        const hw = halfWidth * distFactor;
+        const scenarios = [
+          { name: "conservador", t: central * (1 + hw), req: "salir controlado, sin forzar; es el tiempo si el día no acompaña o falta especificidad" },
+          { name: "objetivo", t: central, req: "ejecución limpia a ritmo medio objetivo, con la forma actual" },
+          { name: "optimista", t: central * (1 - hw), req: "día perfecto, recorrido favorable y que las señales más optimistas sean las ciertas" },
+        ];
+        const L = [`🔮 PREDICCIÓN ${distance_km} km — forma actual${date ? ` (carrera el ${date}, en ${daysBetween(today(), date)} días: la forma puede cambiar)` : ""}`,
+          `   Rango estimado: ${fmtSecs(scenarios[2].t)} – ${fmtSecs(scenarios[0].t)} · central ${fmtSecs(central)} (${fmtSecs(central / distance_km)}/km) · confianza ${confidence}`, ``,
+          `🎯 ESCENARIOS`];
+        scenarios.forEach(s => L.push(`   ${s.name}: ${fmtSecs(s.t)} (${fmtSecs(s.t / distance_km)}/km) — ${s.req}`));
+        L.push(``, `📡 SEÑALES USADAS`, ...signals.map(s => `   • ${s}`),
+          `   Estimaciones base: ${estimates.map(e => `${e.label} → ${fmtSecs(e.t)}`).join(" · ")}`);
+        if (adjustments.length) L.push(`   Ajustes: ${adjustments.join(" · ")}`);
+        if (missing.length) L.push(``, `⚠️ SEÑALES QUE FALTAN (bajan la confianza)`, ...missing.map(s => `   • ${s}`));
+        L.push(``, `ℹ️ Modelo orientativo: Riegel + CS con penalización de resistencia y ajustes heurísticos documentados. Los mejores esfuerzos dentro de entrenos no son marcas a tope; contrastar con sensaciones y carreras de preparación.`,
+          ``, JSON.stringify({ distance_km, date: date || null, central_secs: Math.round(central),
+            range_secs: [Math.round(scenarios[2].t), Math.round(scenarios[0].t)], confidence,
+            scenarios: scenarios.map(s => ({ name: s.name, secs: Math.round(s.t), pace_secs_km: Math.round(s.t / distance_km) })),
+            signals_used: signals.length, signals_missing: missing }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_race_prediction: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_strength_review",
+    "Strength-training review over N weeks: planned vs done adherence for strength sessions, strength load/RPE, temporal interference with quality and long-run sessions (same day, day before, day after), leg vs upper-body split inferred generically from names/descriptions, weekly pattern, and a generic strength-taper recommendation if a goal date is near. Read-only.",
+    {
+      weeks:     z.number().int().min(1).max(26).optional().describe("Semanas hacia atrás, lunes-domingo (default: 8)"),
+      date:      dateStr.optional().describe("Fecha de referencia YYYY-MM-DD (default: hoy)"),
+      goal_date: dateStr.optional().describe("Fecha de objetivo para la recomendación de taper de fuerza (default: RACE_DATE si existe)"),
+    },
+    async ({ weeks = 8, date, goal_date }) => {
+      try {
+        const ref = date || today();
+        const start = addDays(mondayOf(ref), -7 * (weeks - 1));
+        const [acts, evData] = await Promise.all([
+          listActivities(start, ref),
+          callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: start, newest: ref })}`),
+        ]);
+        const events = toArray(evData, "events").filter(e => (e.start_date_local || "").split("T")[0] <= ref);
+        const evDate = (e) => (e.start_date_local || "").split("T")[0];
+        const planned = events.filter(e => classifySession(e) === "strength");
+        const done = acts.filter(a => isStrengthType(a.type, a.name));
+        const matchedDates = new Set();
+        let completed = 0;
+        for (const e of planned) {
+          const m = done.find(a => actDate(a) === evDate(e) && !matchedDates.has(a.id));
+          if (m) { completed++; matchedDates.add(m.id); }
+        }
+        const extra = done.filter(a => !matchedDates.has(a.id));
+        const loads = done.map(loadOf).filter(v => v > 0);
+        const rpes = done.map(a => firstDefined(a.icu_rpe, a.perceived_exertion)).filter(v => v != null);
+        const kinds = {};
+        done.forEach(a => { const k = strengthKind(`${a.name || ""} ${a.description || ""}`); kinds[k] = (kinds[k] || 0) + 1; });
+        const plannedKinds = {};
+        planned.forEach(e => { const k = strengthKind(`${e.name || ""} ${e.description || ""}`); plannedKinds[k] = (plannedKinds[k] || 0) + 1; });
+
+        // Interferencia: fuerza el mismo día / víspera / día después de calidad o tirada
+        const hardActs = acts.filter(a => isRun(a) && ((a.distance || 0) >= 18000 || /series|fartlek|tempo|umbral|interval|cuestas|test/i.test(a.name || "")));
+        const hardEvents = events.filter(e => ["quality", "long", "race"].includes(classifySession(e)));
+        const hardDays = new Map();
+        hardActs.forEach(a => hardDays.set(actDate(a), a.name || "sesión exigente"));
+        hardEvents.forEach(e => { if (!hardDays.has(evDate(e))) hardDays.set(evDate(e), e.name || "sesión exigente planificada"); });
+        const interference = [];
+        for (const a of done) {
+          const d = actDate(a);
+          const kind = strengthKind(`${a.name || ""} ${a.description || ""}`);
+          for (const [hd, hname] of hardDays) {
+            const diff = daysBetween(d, hd); // >0: la exigente es después de la fuerza
+            if (diff === 0) interference.push(`${d}: fuerza (${kind}) el mismo día que «${hname}»`);
+            else if (diff === 1) interference.push(`${d}: fuerza (${kind}) la víspera de «${hname}» (${hd})`);
+            else if (diff === -1 && kind === "pierna") interference.push(`${d}: fuerza de pierna el día después de «${hname}» (${hd})`);
+          }
+        }
+        const byWeek = weeklyTotals(acts, ref, weeks).map(w => ({
+          mon: w.mon,
+          strength: done.filter(a => actDate(a) >= w.mon && actDate(a) <= addDays(w.mon, 6)).length,
+          plannedStrength: planned.filter(e => evDate(e) >= w.mon && evDate(e) <= addDays(w.mon, 6)).length,
+        }));
+        const goal = goal_date || RACE_DATE;
+        const daysToGoal = goal ? daysBetween(ref, goal) : null;
+        const recs = [];
+        if (!done.length && !planned.length) recs.push("sin sesiones de fuerza planificadas ni registradas en el periodo: si se hace fuerza sin registrarla, el análisis no la ve");
+        if (interference.some(s => s.includes("víspera") || s.includes("mismo día")))
+          recs.push("evitar fuerza de pierna pesada la víspera o el mismo día de la calidad/tirada; mejor después de la sesión exigente o separada ≥24 h, dejando la víspera para tren superior/core suave si toca");
+        if (daysToGoal != null && daysToGoal >= 0 && daysToGoal <= 7)
+          recs.push(`objetivo en ${daysToGoal} días: esta semana, fuerza muy ligera o solo movilidad/core; nada de pierna pesada ni ejercicios nuevos`);
+        else if (daysToGoal != null && daysToGoal > 7 && daysToGoal <= 14)
+          recs.push(`objetivo en ${daysToGoal} días: reducir volumen/carga de fuerza un 30-50%, mantener algo de intensidad breve y dejar la última sesión de pierna pesada a ≥7 días del objetivo`);
+        else if (daysToGoal != null && daysToGoal > 14 && daysToGoal <= 28)
+          recs.push(`objetivo en ${daysToGoal} días: mantener fuerza pero sin progresar cargas; priorizar que no interfiera con las sesiones específicas`);
+        if (planned.length && completed / planned.length < 0.6)
+          recs.push("la adherencia a la fuerza planificada es baja: o se protege el hueco en la semana o se planifica menos y se cumple");
+        if (!recs.length) recs.push("sin interferencias claras: mantener la colocación actual de la fuerza respecto a calidad y tirada");
+
+        const L = [`🏋️ FUERZA — ${weeks} semanas (${start} → ${ref})`, ``, `✅ ADHERENCIA`];
+        if (planned.length) L.push(`   Planificadas: ${planned.length} · hechas: ${completed} (${Math.round(completed / planned.length * 100)}%)${extra.length ? ` · ${extra.length} extra no planificadas` : ""}`);
+        else L.push(`   Sin sesiones de fuerza planificadas en el calendario · registradas: ${done.length}`);
+        L.push(`   Sesiones registradas: ${done.length} (${(done.length / weeks).toFixed(1)}/semana)` +
+          `${loads.length ? ` · carga media ${fmt0(mean(loads))} (total ${fmt0(loads.reduce((a, b) => a + b, 0))})` : ""}` +
+          `${rpes.length ? ` · RPE medio ${fmt1(mean(rpes))}` : " · sin RPE registrado"}`);
+        const kindStr = Object.entries(kinds).map(([k, n]) => `${k}: ${n}`).join(" · ");
+        if (kindStr) L.push(`   Tipo inferido de lo hecho: ${kindStr}${Object.keys(plannedKinds).length ? ` · planificado: ${Object.entries(plannedKinds).map(([k, n]) => `${k}: ${n}`).join(" · ")}` : ""}`);
+        L.push(``, `📅 POR SEMANA`, ...byWeek.map(w => `   sem ${w.mon}: ${w.strength} hecha(s)${w.plannedStrength ? ` de ${w.plannedStrength} planificada(s)` : ""}`));
+        L.push(``, `⚡ INTERFERENCIA CON CALIDAD/TIRADA`);
+        if (interference.length) interference.slice(0, 12).forEach(s => L.push(`   • ${s}`));
+        else L.push(`   Sin coincidencias mismo día/víspera/día después con sesiones exigentes detectadas.`);
+        L.push(``, `💡 RECOMENDACIONES (genéricas)`, ...recs.map(r => `   • ${r}`));
+        L.push(``, JSON.stringify({ weeks, from: start, reference_date: ref,
+          planned: planned.length, completed, done: done.length, extra: extra.length,
+          adherence_pct: planned.length ? Math.round(completed / planned.length * 100) : null,
+          kinds, interference_count: interference.length, days_to_goal: daysToGoal }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_strength_review: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_fueling_plan",
+    "Generic fueling/hydration plan for a session or race: carbohydrate grams per hour and total, fluids and sodium ranges from duration (or distance + pace), temperature, weight and intensity, with explicit assumptions. If recent log_fueling records exist, it reads registered tolerance (GI issues) and adjusts the recommendation. No specific products: amounts only, the athlete's own protocol lives outside this tool. Read-only.",
+    {
+      duration_mins:  z.number().positive().max(1440).optional().describe("Duración prevista en minutos"),
+      distance_km:    z.number().positive().max(300).optional().describe("Distancia en km (con pace para estimar duración)"),
+      pace:           z.string().optional().describe("Ritmo previsto m:ss/km (con distance_km)"),
+      temperature_c:  z.number().min(-20).max(50).optional().describe("Temperatura prevista °C"),
+      humidity_pct:   z.number().min(0).max(100).optional().describe("Humedad prevista %"),
+      weight_kg:      z.number().positive().max(300).optional().describe("Peso kg (escala líquidos; si falta se intenta leer de wellness)"),
+      intensity:      z.enum(["low", "moderate", "high"]).optional().describe("Intensidad: low, moderate (default), high"),
+      use_history:    z.boolean().optional().describe("Leer registros log_fueling recientes y ajustar por tolerancia (default: true)"),
+    },
+    async ({ duration_mins, distance_km, pace, temperature_c, humidity_pct, weight_kg, intensity = "moderate", use_history = true }) => {
+      try {
+        let mins = duration_mins;
+        if (!mins && distance_km && pace && paceToSecs(pace)) mins = distance_km * paceToSecs(pace) / 60;
+        if (!mins) return { content: [{ type: "text", text: "❌ Falta la duración: pasa duration_mins, o distance_km + pace (m:ss/km)." }] };
+        let weight = weight_kg || null, records = [];
+        if (!weight || use_history) {
+          const wl = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: daysAgo(60), newest: today() })}`), "wellness")
+            .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+          if (!weight) { const w = [...wl].reverse().find(x => x.weight); if (w) weight = w.weight; }
+          if (use_history) records = parseFuelRecords(wl);
+        }
+        const rec = fuelingRecommendation({ durationMins: mins, temperatureC: temperature_c, weightKg: weight, intensity });
+        let [carbsLo, carbsHi] = rec.carbsPerHour;
+        const notes = [];
+        const withGi = records.filter(r => r.gi_issues != null);
+        if (withGi.length) {
+          const giMean = mean(withGi.map(r => r.gi_issues));
+          const tolerated = records.filter(r => r.gi_issues != null && r.gi_issues <= 3);
+          notes.push(`histórico: ${records.length} registro(s) de nutrición, molestias GI medias ${fmt1(giMean)}/10` +
+            `${tolerated.length ? `; mayor ingesta tolerada registrada: ${Math.max(...tolerated.map(r => r.carbs_g))} g totales` : ""}`);
+          if (giMean >= 5) { carbsHi = Math.max(carbsLo, carbsHi - 15); notes.push("molestias GI frecuentes en el histórico: se recorta el techo de carbohidratos/h y conviene progresar la ingesta en entrenos, no estrenarla en carrera"); }
+          else if (giMean <= 2 && records.length >= 3) notes.push("buena tolerancia registrada: se puede trabajar en la parte alta del rango si se ha entrenado así");
+        } else if (use_history) notes.push("sin registros log_fueling con molestias GI: recomendación genérica sin ajustar por tolerancia");
+        const heatPct = heatSlowdownPct(temperature_c, humidity_pct);
+        const L = [`⛽ NUTRICIÓN E HIDRATACIÓN — ${fmtDuration(mins * 60)}${distance_km ? ` · ${distance_km} km` : ""}${temperature_c != null ? ` · ${temperature_c}°C` : ""}${humidity_pct != null ? ` · humedad ${humidity_pct}%` : ""} · intensidad ${intensity}${weight ? ` · ${weight} kg` : ""}`,
+          ``,
+          `   Carbohidratos: ${carbsLo}-${carbsHi} g/h · total ${Math.round(carbsLo * rec.hours)}-${Math.round(carbsHi * rec.hours)} g`,
+          `   Líquidos: ${rec.fluidsPerHourMl[0]}-${rec.fluidsPerHourMl[1]} ml/h · total ${(rec.fluidsTotalMl[0] / 1000).toFixed(1)}-${(rec.fluidsTotalMl[1] / 1000).toFixed(1)} L`,
+          `   Sodio: ${rec.sodiumPerHourMg[0]}-${rec.sodiumPerHourMg[1]} mg/h · total ${rec.sodiumTotalMg[0]}-${rec.sodiumTotalMg[1]} mg`,
+          ``,
+          `📋 SUPUESTOS Y LÍMITES`,
+          `   • Rangos genéricos según duración/temperatura/intensidad; la tasa de sudoración y la tolerancia individual varían mucho.`,
+          `   • Empezar a ingerir pronto y repartir en tomas pequeñas frecuentes; entrenar la ingesta progresivamente en sesiones largas.`,
+          `   • Beber según sed dentro del rango; evitar tanto la deshidratación como beber muy por encima de las pérdidas.`,
+          ...(temperature_c == null ? [`   • Sin temperatura indicada se asume templado (~18 °C): con calor, líquidos y sodio suben.`] : []),
+          ...(heatPct > 0 ? [`   • Calor: enlentecimiento orientativo del ritmo ~${fmt1(heatPct)}% frente a ~15 °C (heurística); ajustar objetivo antes que forzar.`] : []),
+          ...notes.map(n => `   • ${n}`),
+          ``, JSON.stringify({ duration_mins: Math.round(mins), intensity, temperature_c: temperature_c ?? null,
+            carbs_g_per_hour: [carbsLo, carbsHi], carbs_total_g: [Math.round(carbsLo * rec.hours), Math.round(carbsHi * rec.hours)],
+            fluids_ml_per_hour: rec.fluidsPerHourMl, sodium_mg_per_hour: rec.sodiumPerHourMg,
+            history_records: records.length })];
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_fueling_plan: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("log_fueling",
+    "Log what was actually taken in a session/race (carbs, fluids, sodium, GI issues 0-10) as a structured parseable line ([fuel] carbs_g=… fluids_ml=… sodium_mg=… gi=… activity=… note=\\\"…\\\") appended to that day's wellness comment, reading first so existing notes are preserved and the exact same record is never duplicated. Same persistence as log_pain; read back via get_fueling_plan history.",
+    {
+      date:        dateStr.optional().describe("YYYY-MM-DD (default: hoy, o la fecha de la actividad si se pasa activity_id)"),
+      activity_id: z.string().optional().describe("ID de la actividad asociada (opcional)"),
+      carbs_g:     z.number().min(0).max(2000).describe("Carbohidratos totales ingeridos (g)"),
+      fluids_ml:   z.number().min(0).max(20000).optional().describe("Líquidos totales (ml)"),
+      sodium_mg:   z.number().min(0).max(20000).optional().describe("Sodio total (mg)"),
+      gi_issues:   z.number().min(0).max(10).optional().describe("Molestias gastrointestinales 0-10 (0 = ninguna)"),
+      note:        z.string().max(200).optional().describe("Nota breve opcional (se sanea y se acota)"),
+    },
+    async ({ date, activity_id, carbs_g, fluids_ml, sodium_mg, gi_issues, note }) => {
+      try {
+        let d = date || null;
+        if (!d && activity_id) {
+          const a = await fetchActivity(activity_id).catch(() => null);
+          if (a?.id) d = actDate(a);
+        }
+        d = d || today();
+        const line = fuelLine({ carbs_g, fluids_ml, sodium_mg, gi_issues, activity_id, note });
+        const { duplicate } = await appendWellnessLine(d, line);
+        if (duplicate) return { content: [{ type: "text", text: `ℹ️ Ese registro ya existía para ${d}, no se duplica:\n   ${line}` }] };
+        return { content: [{ type: "text", text:
+          `✅ Nutrición registrada ${d}: ${carbs_g} g de carbohidratos${fluids_ml != null ? ` · ${fluids_ml} ml` : ""}${sodium_mg != null ? ` · ${sodium_mg} mg de sodio` : ""}${gi_issues != null ? ` · molestias GI ${gi_issues}/10` : ""}${activity_id ? ` · actividad ${activity_id}` : ""}\n` +
+          `   Guardado en el comentario de wellness del día (append, sin borrar lo anterior). get_fueling_plan lo tendrá en cuenta.` }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ log_fueling: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_taper_check",
+    "Taper check for a goal race: planned volume/load reduction week by week versus the recent peak week, whether short quality intensity is maintained, projected TSB on race morning from planned loads, and a traffic light with reasons. Uses planned calendar events; if the plan is missing or too thin it says so instead of inventing one. Race date from race_date or the RACE_DATE env var. Read-only.",
+    {
+      race_date: dateStr.optional().describe("Fecha de la carrera YYYY-MM-DD (default: RACE_DATE del servidor)"),
+      weeks:     z.number().int().min(1).max(6).optional().describe("Semanas de taper a revisar antes de la carrera (default: 3)"),
+      date:      dateStr.optional().describe("Fecha de referencia YYYY-MM-DD (default: hoy)"),
+    },
+    async ({ race_date, weeks = 3, date }) => {
+      try {
+        const race = race_date || RACE_DATE;
+        if (!race) return { content: [{ type: "text", text: "❌ Falta la fecha de la carrera: pasa race_date (YYYY-MM-DD) o define RACE_DATE en el servidor." }] };
+        const ref = date || today();
+        const taperStart = addDays(race, -7 * weeks);
+        const histStart = addDays(taperStart, -56);
+        const [acts, evData, wData] = await Promise.all([
+          listActivities(histStart, ref),
+          callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: taperStart, newest: race })}`),
+          callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: daysAgo(14), newest: ref })}`).catch(() => []),
+        ]);
+        const events = toArray(evData, "events")
+          .filter(e => !String(e.category || "").toUpperCase().startsWith("RACE"))
+          .sort((a, b) => String(a.start_date_local).localeCompare(String(b.start_date_local)));
+        const evDate = (e) => (e.start_date_local || "").split("T")[0];
+        const evKm = (e) => plannedKm(e) || (e.distance ? e.distance / 1000 : 0);
+        const evLoad = (e) => firstDefined(e.icu_training_load, e.load) ?? (e.moving_time ? e.moving_time / 3600 * 60 : 0);
+        // Semana pico reciente (real) como referencia
+        const histWeeks = weeklyTotals(acts.filter(a => actDate(a) < taperStart), addDays(taperStart, -1), 8);
+        const peakKm = Math.max(...histWeeks.map(w => w.km), 0);
+        const peakLoad = Math.max(...histWeeks.map(w => w.load), 0);
+        // Bloques de 7 días terminando la víspera de la carrera
+        const blocks = [];
+        for (let k = weeks; k >= 1; k--) {
+          const from = addDays(race, -7 * k), to = addDays(race, -7 * (k - 1) - 1);
+          const evs = events.filter(e => evDate(e) >= from && evDate(e) <= to);
+          blocks.push({
+            label: k === 1 ? "última semana" : `semana -${k}`, from, to, evs,
+            km: evs.reduce((s, e) => s + evKm(e), 0),
+            load: evs.reduce((s, e) => s + evLoad(e), 0),
+            quality: evs.filter(e => classifySession(e) === "quality").length,
+            long: evs.filter(e => classifySession(e) === "long").length,
+            strength: evs.filter(e => classifySession(e) === "strength").length,
+            plannedDays: new Set(evs.map(evDate)).size,
+          });
+        }
+        const plannedTotal = blocks.reduce((s, b) => s + b.evs.length, 0);
+        // TSB proyectado la mañana de la carrera con cargas planificadas
+        const wl = toArray(wData, "wellness").filter(w => w.ctl != null && w.id <= ref)
+          .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        let tsbRace = null, ctlRace = null;
+        if (wl.length && race > ref) {
+          let { ctl, atl } = wl[wl.length - 1];
+          const dailyLoad = {};
+          acts.forEach(a => { dailyLoad[actDate(a)] = (dailyLoad[actDate(a)] || 0) + loadOf(a); });
+          events.forEach(e => { if (evDate(e) >= ref) dailyLoad[evDate(e)] = (dailyLoad[evDate(e)] || 0) + evLoad(e); });
+          const kc = 1 - Math.exp(-1 / 42), ka = 1 - Math.exp(-1 / 7);
+          for (let ds = addDays(wl[wl.length - 1].id, 1); ds < race; ds = addDays(ds, 1)) {
+            const ld = dailyLoad[ds] || 0;
+            ctl += (ld - ctl) * kc; atl += (ld - atl) * ka;
+          }
+          ctlRace = ctl; tsbRace = ctl - atl;
+        }
+        const reasons = []; let score = 0;
+        const last = blocks[blocks.length - 1];
+        const reduction = (v, peak) => peak > 0 ? (1 - v / peak) * 100 : null;
+        const lastKmRed = reduction(last.km, peakKm), lastLoadRed = reduction(last.load, peakLoad);
+        if (!plannedTotal) { score += 2; reasons.push("no hay sesiones planificadas en el periodo de taper: no se puede comprobar la descarga"); }
+        else {
+          if (lastKmRed != null && lastKmRed < 25) { score += 1.5; reasons.push(`la última semana solo reduce el volumen un ${Math.round(lastKmRed)}% frente a la semana pico (orientativo: 40-70%)`); }
+          else if (lastKmRed != null && lastKmRed > 80) { score += 0.5; reasons.push(`reducción de volumen muy profunda la última semana (${Math.round(lastKmRed)}%): vigilar no perder ritmo/sensaciones`); }
+          if (blocks.length >= 2) {
+            const prev = blocks[blocks.length - 2];
+            if (prev.km > 0 && last.km > prev.km * 1.05) { score += 1; reasons.push("la última semana planifica más km que la anterior: la descarga no es progresiva"); }
+          }
+          const qualityInTaper = blocks.reduce((s, b) => s + b.quality, 0);
+          if (!qualityInTaper) { score += 0.5; reasons.push("sin sesiones de calidad cortas en el taper: se suele mantener algo de intensidad breve para no perder chispa"); }
+          if (last.long > 0) { score += 1; reasons.push("hay una tirada larga planificada en la última semana"); }
+          if (last.strength > 0 && daysBetween(ref, race) <= 14) { score += 0.5; reasons.push("fuerza planificada en la última semana: que sea muy ligera/movilidad, sin pierna pesada"); }
+        }
+        if (tsbRace != null) {
+          if (tsbRace < 0) { score += 1; reasons.push(`TSB proyectado la mañana de la carrera ${fmt1(tsbRace)} (llegaría con fatiga)`); }
+          else if (tsbRace > 25) { score += 0.5; reasons.push(`TSB proyectado ${fmt1(tsbRace)} (muy fresco; posible pérdida de forma si la descarga es excesiva)`); }
+        } else reasons.push("sin CTL/ATL recientes o carrera no futura: no se proyecta el TSB");
+        const level = score >= 2 ? "red" : score >= 0.5 ? "amber" : "green";
+        const L = [`📉 TAPER — carrera el ${race} (en ${daysBetween(ref, race)} días) · revisión de ${weeks} semana(s)`,
+          `🚦 ${LEVEL[level]}${reasons.length ? ` — ${reasons.join(" · ")}` : " — descarga e intensidad según lo orientativo"}`,
+          ``, `📊 REFERENCIA: semana pico reciente ${peakKm.toFixed(1)} km · carga ${fmt0(peakLoad)}`,
+          `   bloque | fechas | km plan | reducción km | carga | reducción carga | calidad | larga | fuerza`];
+        blocks.forEach(b => L.push(`   ${b.label} | ${b.from}→${b.to} | ${b.km.toFixed(1)} | ${reduction(b.km, peakKm) != null ? Math.round(reduction(b.km, peakKm)) + "%" : "-"} | ${fmt0(b.load)} | ${reduction(b.load, peakLoad) != null ? Math.round(reduction(b.load, peakLoad)) + "%" : "-"} | ${b.quality} | ${b.long} | ${b.strength}`));
+        if (tsbRace != null) L.push(``, `🏁 Mañana de la carrera (proyectado con el plan): CTL ${fmt1(ctlRace)} · TSB ${fmt1(tsbRace)}`);
+        if (!plannedTotal) L.push(``, `⚠️ Plan insuficiente: carga las sesiones del taper en el calendario y repite la comprobación.`);
+        L.push(``, `ℹ️ Orientativo: reducción progresiva de volumen/carga manteniendo intensidad breve; el TSB objetivo varía por atleta y distancia.`,
+          ``, JSON.stringify({ race_date: race, weeks, level, peak_km: Math.round(peakKm * 10) / 10,
+            blocks: blocks.map(b => ({ label: b.label, from: b.from, to: b.to, km: Math.round(b.km * 10) / 10, load: Math.round(b.load), quality: b.quality, long: b.long })),
+            tsb_race_morning: tsbRace != null ? Math.round(tsbRace * 10) / 10 : null }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_taper_check: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_race_day_plan",
+    "Race-day plan from a target time or pace: segment splits with a controlled start (negative-split oriented), documented heat adjustment if a forecast is passed, generic fueling points from a carbs-per-hour target, elevation adjustment if a simplified profile is passed, and a plan B if HR/feel run hot. Read-only unless create_event=true with race_date, in which case it creates the race event with the plan in its description.",
+    {
+      distance_km:    z.number().positive().max(300).describe("Distancia en km"),
+      target_time:    z.string().optional().describe("Tiempo objetivo h:mm:ss o mm:ss (o usa target_pace)"),
+      target_pace:    z.string().optional().describe("Ritmo objetivo m:ss/km (o usa target_time)"),
+      race_date:      dateStr.optional().describe("Fecha de la carrera YYYY-MM-DD (necesaria solo si create_event)"),
+      temperature_c:  z.number().min(-20).max(50).optional().describe("Temperatura prevista °C"),
+      humidity_pct:   z.number().min(0).max(100).optional().describe("Humedad prevista %"),
+      elevation_profile: z.array(z.object({
+        distance_km: z.number().positive().max(300),
+        grade_pct:   z.number().min(-30).max(30).optional().describe("Pendiente media del tramo %"),
+        gain_m:      z.number().min(-5000).max(5000).optional().describe("Desnivel neto del tramo en m (alternativa a grade_pct)"),
+      })).max(50).optional().describe("Perfil simplificado por tramos que suman la distancia"),
+      carbs_per_hour: z.number().min(0).max(150).optional().describe("Carbohidratos objetivo g/h (default según duración, ver get_fueling_plan)"),
+      dose_carbs_g:   z.number().positive().max(100).optional().describe("Gramos por toma para espaciar avituallamientos (default: 25)"),
+      create_event:   z.boolean().optional().describe("Crear el evento de carrera con el plan (default: false, solo lectura)"),
+      race_name:      z.string().max(80).optional().describe("Nombre del evento si create_event (default genérico)"),
+    },
+    async ({ distance_km, target_time, target_pace, race_date, temperature_c, humidity_pct,
+             elevation_profile, carbs_per_hour, dose_carbs_g = 25, create_event = false, race_name }) => {
+      try {
+        const parseTime = (s) => {
+          const m = String(s || "").trim().match(/^(?:(\d+):)?([0-5]?\d):([0-5]\d)$/);
+          return m ? (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]) : null;
+        };
+        let totalSecs = target_time ? parseTime(target_time) : null;
+        if (!totalSecs && target_pace && paceToSecs(target_pace)) totalSecs = paceToSecs(target_pace) * distance_km;
+        if (!totalSecs) return { content: [{ type: "text", text: "❌ Falta el objetivo: pasa target_time (h:mm:ss) o target_pace (m:ss/km)." }] };
+        if (create_event && !race_date) return { content: [{ type: "text", text: "❌ Para crear el evento hace falta race_date." }] };
+        const heatPct = heatSlowdownPct(temperature_c, humidity_pct);
+        const adjustedSecs = totalSecs * (1 + heatPct / 100);
+        // Tramos: 5 km si la distancia lo permite; si no, cuartos
+        const segKm = distance_km >= 20 ? 5 : distance_km / 4;
+        const segs = [];
+        for (let from = 0; from < distance_km - 1e-9; from += segKm)
+          segs.push({ from, to: Math.min(distance_km, from + segKm) });
+        // Estrategia: salida controlada (+2% primer tramo, +1% segundo), cierre a objetivo o algo más rápido
+        const strategyFactor = (i, n) => i === 0 ? 1.02 : i === 1 && n > 2 ? 1.01 : i === n - 1 && n > 2 ? 0.99 : 1.0;
+        // Perfil: factor por pendiente media de cada tramo (mismo modelo GAP del servidor)
+        const gradeAt = (fromKm, toKm) => {
+          if (!elevation_profile?.length) return 0;
+          let acc = 0, weighted = 0, covered = 0;
+          for (const p of elevation_profile) {
+            const pFrom = acc, pTo = acc + p.distance_km; acc = pTo;
+            const overlap = Math.max(0, Math.min(toKm, pTo) - Math.max(fromKm, pFrom));
+            if (!overlap) continue;
+            const grade = p.grade_pct ?? (p.gain_m != null ? p.gain_m / (p.distance_km * 10) : 0);
+            weighted += grade * overlap; covered += overlap;
+          }
+          return covered ? weighted / covered : 0;
+        };
+        const raw = segs.map((s, i) => {
+          const grade = clampNum(gradeAt(s.from, s.to), -15, 15);
+          const gradeFactor = grade >= 0 ? 1 + 0.033 * grade : 1 + 0.018 * grade;
+          return { ...s, km: s.to - s.from, grade, factor: strategyFactor(i, segs.length) * gradeFactor };
+        });
+        const norm = adjustedSecs / raw.reduce((sum, s) => sum + s.km * s.factor, 0); // s/km base
+        let cum = 0;
+        raw.forEach(s => { s.pace = norm * s.factor; s.secs = s.pace * s.km; cum += s.secs; s.cum = cum; });
+        const durationMins = adjustedSecs / 60;
+        const fuel = fuelingRecommendation({ durationMins, temperatureC: temperature_c, intensity: "high" });
+        const carbsH = carbs_per_hour ?? Math.round(mean(fuel.carbsPerHour));
+        const doseEveryMins = carbsH > 0 ? dose_carbs_g / carbsH * 60 : null;
+        const fuelPoints = [];
+        if (doseEveryMins && durationMins > 45) {
+          for (let t = doseEveryMins; t < durationMins - 10; t += doseEveryMins) {
+            // km aproximado a ese tiempo según los parciales
+            let accT = 0, kmAt = distance_km;
+            for (const s of raw) { if (t * 60 <= accT + s.secs) { kmAt = s.from + (t * 60 - accT) / s.pace; break; } accT += s.secs; }
+            fuelPoints.push({ mins: Math.round(t), km: Math.round(kmAt * 10) / 10 });
+          }
+        }
+        const L = [`🏁 PLAN DE CARRERA — ${distance_km} km · objetivo ${fmtSecs(totalSecs)} (${fmtSecs(totalSecs / distance_km)}/km)` +
+          `${heatPct > 0 ? ` · con calor (${temperature_c}°C${humidity_pct != null ? `, humedad ${humidity_pct}%` : ""}) ajuste orientativo +${fmt1(heatPct)}% → ${fmtSecs(adjustedSecs)} (${fmtSecs(adjustedSecs / distance_km)}/km)` : ""}`,
+          ``, `   tramo km | ritmo | parcial | acumulado${elevation_profile?.length ? " | pendiente" : ""}`];
+        raw.forEach(s => L.push(`   ${s.from.toFixed(1)}-${s.to.toFixed(1)} | ${fmtSecs(s.pace)} | ${fmtSecs(s.secs)} | ${fmtSecs(s.cum)}${elevation_profile?.length ? ` | ${s.grade >= 0 ? "+" : ""}${fmt1(s.grade)}%` : ""}`));
+        L.push(``, `⛽ AVITUALLAMIENTO (genérico, sin productos concretos)`,
+          `   Carbohidratos: ~${carbsH} g/h · total ~${Math.round(carbsH * durationMins / 60)} g · líquidos orientativos ${fuel.fluidsPerHourMl[0]}-${fuel.fluidsPerHourMl[1]} ml/h · sodio ${fuel.sodiumPerHourMg[0]}-${fuel.sodiumPerHourMg[1]} mg/h`);
+        if (fuelPoints.length) L.push(`   Tomas de ~${dose_carbs_g} g cada ~${Math.round(doseEveryMins)} min: ${fuelPoints.map(p => `min ${p.mins} (km ${p.km})`).join(" · ")} · agua en cada toma y según sed`);
+        else if (durationMins > 45) L.push(`   Repartir la ingesta en tomas pequeñas frecuentes desde temprano.`);
+        else L.push(`   Duración corta: la ingesta durante la carrera es opcional según sensaciones.`);
+        L.push(``, `🅱️ PLAN B`,
+          `   • Si en el primer tercio la FC o el RPE van claramente por encima de lo previsto para ese ritmo, bajar 2-3% el ritmo objetivo y proteger el final: es más barato que explotar.`,
+          `   • Con calor, priorizar líquidos/sodio y sombra/refresco en avituallamientos antes que defender el parcial.`,
+          `   • Molestia que altera la zancada, mareo, confusión o dolor en el pecho: parar y pedir asistencia.`,
+          `   • Si se llega sobrado al último cuarto, acelerar progresivamente; no antes.`);
+        L.push(``, `ℹ️ Parciales con salida controlada y modelo de pendiente/calor orientativos; el objetivo manda sobre el parcial si las sensaciones dicen otra cosa.`);
+        if (create_event) {
+          const body = [{
+            start_date_local: `${race_date}T09:00:00`,
+            name: race_name || `Carrera ${distance_km} km`,
+            type: "Run", category: "RACE_A",
+            description: L.join("\n"),
+            moving_time: Math.round(adjustedSecs),
+            distance: Math.round(distance_km * 1000),
+          }];
+          const res = await callIntervals(`/athlete/${ATHLETE_ID}/events/bulk`, "POST", body);
+          const created = (Array.isArray(res) ? res : toArray(res, "events"))[0];
+          L.push(``, `✅ Evento de carrera creado el ${race_date}${created?.id ? ` [ID:${created.id}]` : ""} con este plan en la descripción.`);
+        }
+        L.push(``, JSON.stringify({ distance_km, target_secs: Math.round(totalSecs),
+          adjusted_secs: Math.round(adjustedSecs), heat_slowdown_pct: Math.round(heatPct * 10) / 10,
+          splits: raw.map(s => ({ from_km: Math.round(s.from * 10) / 10, to_km: Math.round(s.to * 10) / 10,
+            pace_secs_km: Math.round(s.pace), cumulative_secs: Math.round(s.cum) })),
+          carbs_g_per_hour: carbsH, fuel_points: fuelPoints, event_created: !!create_event }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_race_day_plan: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_gear_alerts",
+    "Gear mileage and alerts from intervals: distance per item, parameterisable limits by type (shoes/bike/other), warnings when approaching or passing the limit, and a generic rotation suggestion. If intervals returns no reliable mileage it says so instead of inventing numbers. Read-only.",
+    {
+      shoe_limit_km:  z.number().positive().max(5000).optional().describe("Límite orientativo para calzado en km (default: 700)"),
+      bike_limit_km:  z.number().positive().max(50000).optional().describe("Límite orientativo para componentes de bici en km (default: 3000)"),
+      other_limit_km: z.number().positive().max(50000).optional().describe("Límite orientativo para otro material en km (default: 1000)"),
+      warn_pct:       z.number().min(1).max(100).optional().describe("Avisar al superar este % del límite (default: 85)"),
+      include_retired: z.boolean().optional().describe("Incluir material retirado (default: false)"),
+    },
+    async ({ shoe_limit_km = 700, bike_limit_km = 3000, other_limit_km = 1000, warn_pct = 85, include_retired = false }) => {
+      try {
+        const data = await callIntervals(`/athlete/${ATHLETE_ID}/gear`).catch(() => null);
+        const all = toArray(data, "gear");
+        const gear = all.filter(g => include_retired || !g.retired);
+        if (!gear.length)
+          return { content: [{ type: "text", text: "👟 Sin material registrado en intervals (o todo retirado): no hay kilometraje que vigilar. Si el material se registra en otra plataforma, intervals puede no recibirlo." }] };
+        const limits = { calzado: shoe_limit_km, bici: bike_limit_km, otro: other_limit_km };
+        const items = gear.map(g => {
+          const kind = gearKind(g);
+          // distance viene en metros en la API; si un campo alternativo ya viene en km se respeta
+          const km = g.distance != null ? g.distance / 1000
+            : g.distance_km != null ? g.distance_km
+            : g.total_distance != null ? g.total_distance / 1000 : null;
+          const limit = limits[kind];
+          const pct = km != null && limit ? km / limit * 100 : null;
+          const status = km == null ? "sin kilometraje fiable"
+            : pct >= 100 ? "🔴 límite superado"
+            : pct >= warn_pct ? "🟠 cerca del límite"
+            : "🟢 dentro de vida útil orientativa";
+          return { name: g.name || g.id || "material", kind, km, limit, pct, status, retired: !!g.retired };
+        }).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+        const alerts = items.filter(i => i.pct != null && i.pct >= warn_pct);
+        const shoes = items.filter(i => i.kind === "calzado" && i.km != null && !i.retired)
+          .sort((a, b) => a.km - b.km);
+        const L = [`👟 MATERIAL — ${items.length} pieza(s)${include_retired ? " (incluye retiradas)" : ""}`,
+          `   Límites orientativos: calzado ${shoe_limit_km} km · bici ${bike_limit_km} km · otro ${other_limit_km} km · aviso al ${warn_pct}%`, ``];
+        items.forEach(i => L.push(`   ${i.status} · ${i.name} (${i.kind}${i.retired ? ", retirado" : ""}): ${i.km != null ? `${Math.round(i.km)} km de ${i.limit} (${Math.round(i.pct)}%)` : "sin kilometraje fiable en intervals"}`));
+        if (alerts.length) L.push(``, `⚠️ ALERTAS`, ...alerts.map(i =>
+          `   • ${i.name}: ${Math.round(i.km)} km (${Math.round(i.pct)}% del límite orientativo de ${i.limit} km)${i.pct >= 100 ? " — valorar sustitución; el desgaste real depende de uso, peso y superficie" : " — planificar sustitución/rotación"}`));
+        if (shoes.length >= 2)
+          L.push(``, `🔁 ROTACIÓN: alternar entre ${shoes.map(s => `${s.name} (${Math.round(s.km)} km)`).join(" y ")} reparte el desgaste; reservar el par con menos km o el específico para sesiones clave/carrera según criterio del atleta.`);
+        else if (shoes.length === 1)
+          L.push(``, `🔁 ROTACIÓN: solo un par de calzado activo registrado (${shoes[0].name}); rotar dos pares suele alargar la vida de ambos y variar la carga.`);
+        if (items.some(i => i.km == null))
+          L.push(``, `ℹ️ Hay material sin kilometraje fiable en intervals: no se inventa ningún número para esas piezas.`);
+        L.push(``, JSON.stringify({ items: items.map(i => ({ name: i.name, kind: i.kind,
+          km: i.km != null ? Math.round(i.km) : null, limit_km: i.limit,
+          pct: i.pct != null ? Math.round(i.pct) : null, retired: i.retired })),
+          alerts: alerts.map(i => i.name) }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_gear_alerts: ${err.message}` }] };
       }
     }
   );
