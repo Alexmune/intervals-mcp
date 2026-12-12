@@ -57,6 +57,15 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.5.0
+- **Cuatro herramientas nuevas (25 en total)**, genéricas:
+  - `log_pain`: registro estructurado de molestias (fecha, zona corporal genérica o texto libre acotado, intensidad 0-10, momento y nota). Persiste entre chats sin base de datos propia: añade una línea parseable `[pain] zone=… intensity=… moment=… note="…"` al comentario de wellness del día en intervals, leyendo antes de escribir para no borrar notas existentes y sin duplicar el mismo registro exacto. Límite conocido: si dos escrituras simultáneas tocaran el mismo día, la última ganaría; en uso normal (un registro cada vez) no ocurre.
+  - `get_injury_risk`: panel de riesgo y seguimiento de molestias. Lee los registros de `log_pain` de los últimos N días y los cruza con monotonía/strain de Foster, salto de tirada larga semana a semana, proporción de la tirada larga sobre el volumen semanal, días consecutivos sin descanso, tendencias subjetivas de wellness (fatigue/soreness/mood/motivation) y ramp rate/TSB. Semáforo de riesgo con motivos, evolución por zona (mejora/estable/empeora) y recomendaciones genéricas prudentes, sin diagnosticar. Funciona también sin registros de dolor.
+  - `get_long_run_analysis`: durabilidad en tirada larga por tercios (ritmo, GAP, FC, cadencia), caída de cadencia, deriva de FC/ritmo, desacoplamiento, bloque final a ritmo objetivo si está configurado y temperatura. Por defecto la tirada larga más reciente que cumpla el mínimo (km o minutos, configurable; cinta excluida) y comparación con 2-3 tiradas anteriores comparables.
+  - `get_consistency_report`: adherencia planificado vs hecho por tipo de sesión (calidad, tirada larga, rodaje, fuerza, descanso) con completadas/modificadas/perdidas, rachas y qué tipo se cae más; distribución de intensidad por zonas de FC agregada desde streams, por semana y total, con aviso parametrizable de exceso de zona intermedia («gris»); volumen y carga por semana con variación.
+- **Integración aditiva:** el briefing diario muestra las molestias registradas en los últimos 7 días y alerta si alguna llega a 5/10; la propuesta de adaptación propone mover/sustituir/recortar la sesión exigente de hoy si hay molestias recientes de intensidad alta, aunque el semáforo no sea rojo. Sin registros, ambas salidas son idénticas a las de v7.4.0.
+- **Tests:** la suite crece a 25 tests de integración, incluido el ciclo completo `log_pain` → `get_injury_risk` leyendo lo registrado, casos sin datos y la integración con briefing/adaptación.
+
 ## Novedades v7.4.0
 - **Tres herramientas nuevas (21 en total)**, genéricas y sin escritura en intervals:
   - `get_macrocycle`: vista de macrociclo desde los objetivos que pasa el cliente (`goals` con nombre, fecha y prioridad; el servidor no guarda ninguno). Semanas hasta cada objetivo, fase sugerida según umbrales genéricos (recuperación post-carrera ≤14 días; taper ≤3 semanas; específico ≤8; construcción ≤16; base ≤26; general más allá), volumen/carga recientes reales frente a lo esperable en la fase, CTL/ATL/TSB e hitos genéricos.
@@ -158,7 +167,7 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
-## Tools disponibles (21)
+## Tools disponibles (25)
 
 | Uso | Herramienta |
 |---|---|
@@ -169,6 +178,7 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 | Datos | `get_athlete` · `get_activities` · `get_activity_data` · `get_wellness` · `get_fitness` · `update_wellness` |
 | Controles y umbrales | `get_best_efforts` · `update_sport_settings` · `analyze_threshold_test` |
 | Planificación del ciclo | `get_macrocycle` · `get_adaptation_proposal` |
+| Salud y consistencia | `log_pain` · `get_injury_risk` · `get_long_run_analysis` · `get_consistency_report` |
 
 ## Formato de workout estructurado
 
