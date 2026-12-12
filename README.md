@@ -2,15 +2,17 @@
 
 Servidor MCP (Model Context Protocol) para conectar Claude con la API de [Intervals.icu](https://intervals.icu). Desplegado en Railway con transporte Streamable HTTP, permite a Claude leer y escribir datos de entrenamiento, wellness, calendario y configuración del atleta en tiempo real.
 
+**Principio de diseño:** el repositorio contiene solo herramientas genéricas. Ningún dato del atleta (ritmo objetivo, carrera objetivo, zona horaria, ID, URL del despliegue) está en el código: todo eso se configura con variables de entorno en el despliegue. El contexto personal del atleta vive fuera del repo, en las instrucciones privadas de su asistente.
+
 ---
 
 ## Infraestructura
 
 - **Plataforma:** Railway
-- **URL:** `https://intervals-mcp-production-2be3.up.railway.app/sse`
+- **URL:** `https://<host-de-tu-despliegue>/sse`
 - **Protocolo:** Streamable HTTP (POST /sse) — requerido por Claude.ai
 - **Runtime:** Node.js 18, Express
-- **Variables de entorno:** `INTERVALS_API_KEY`, `INTERVALS_ATHLETE_ID`, `MCP_AUTH_TOKEN` (recomendada), `TIMEZONE` (opcional)
+- **Variables de entorno:** ver tabla siguiente
 
 ---
 
@@ -19,25 +21,47 @@ Servidor MCP (Model Context Protocol) para conectar Claude con la API de [Interv
 En Claude.ai → Settings → Connectors → Add MCP Server:
 
 ```
-URL (con token):  https://intervals-mcp-production-2be3.up.railway.app/mcp/<MCP_AUTH_TOKEN>
-URL (sin token):  https://intervals-mcp-production-2be3.up.railway.app/sse
+URL (con token):  https://<host-de-tu-despliegue>/mcp/<MCP_AUTH_TOKEN>
+URL (sin token):  https://<host-de-tu-despliegue>/sse
 ```
 
 Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se acepta `/sse?token=<TOKEN>` o la cabecera `Authorization: Bearer <TOKEN>`.
 
 ---
 
-## Variables de entorno requeridas
+## Variables de entorno
 
-| Variable | Descripción |
-|---|---|
-| `INTERVALS_API_KEY` | API key de intervals.icu (Settings → Developer) |
-| `INTERVALS_ATHLETE_ID` | ID del atleta (e.g. `i553313`) |
-| `PORT` | Puerto (Railway lo asigna automáticamente) |
-| `MCP_AUTH_TOKEN` | Secreto largo (32+ caracteres, solo letras y números) que protege el endpoint. Sin él, cualquiera con la URL puede leer y escribir en el calendario |
-| `TIMEZONE` | Zona horaria del atleta (default `Europe/Madrid`) |
+| Variable | Obligatoria | Descripción |
+|---|---|---|
+| `INTERVALS_API_KEY` | Sí | API key de intervals.icu (Settings → Developer) |
+| `INTERVALS_ATHLETE_ID` | Sí | ID del atleta (p. ej. `i123456`) |
+| `TIMEZONE` | Recomendada | Zona horaria IANA del atleta (p. ej. `Europe/Paris`). Si falta se usa UTC y el "hoy" de las herramientas puede ir desfasado respecto al día local: fíjala siempre |
+| `MCP_AUTH_TOKEN` | Recomendada | Secreto largo (32+ caracteres, solo letras y números) que protege el endpoint. Sin él, cualquiera con la URL puede leer y escribir en el calendario |
+| `TARGET_PACE` | No | Ritmo objetivo en formato `m:ss` por km, para los análisis de bloque a ritmo objetivo (`get_mp_trend`, informe post-entreno y revisión semanal). El parámetro `target_pace` de cada herramienta tiene prioridad sobre esta variable. Si no hay ni variable ni parámetro, no se detectan bloques a ritmo objetivo y `get_mp_trend` pide el ritmo en vez de inventarlo. La banda de detección se deriva del objetivo (−11 s/km por el lado rápido, +9 s/km por el lento) salvo que se pasen `pace_fast`/`pace_slow` |
+| `RACE_DATE` | No | Fecha de la carrera objetivo (`YYYY-MM-DD`). Se usa para la cuenta atrás de la revisión semanal y como fecha final por defecto de `project_fitness`. Sin ella no hay cuenta atrás y `project_fitness` exige el parámetro `until` |
+| `RACE_NAME` | No | Nombre de la carrera objetivo para la cuenta atrás (p. ej. `Maratón de Ejemplo`). Sin él se dice "Carrera objetivo" |
+| `PORT` | No | Puerto (Railway lo asigna automáticamente) |
+| `STREAM_CACHE_MAX` | No | Máximo de streams en caché (default 50) |
+| `INTERVALS_BASE_URL` | No | URL base alternativa de la API (pruebas) |
+
+### Migración a v7.3.0
+
+Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horaria estaban incrustados en el código como valores por defecto. Desde v7.3.0 viven solo en variables de entorno. **Antes de desplegar esta versión**, fija en tu despliegue (Railway → Variables) los valores que antes eran los defaults de tu instalación:
+
+- `TIMEZONE` con tu zona horaria IANA (si no, el servidor trabajará en UTC).
+- `TARGET_PACE` con tu ritmo objetivo en `m:ss` (si no, desaparecen los bloques a ritmo objetivo del informe post-entreno y de la revisión semanal, y `get_mp_trend` pedirá el ritmo como parámetro).
+- `RACE_DATE` con la fecha de tu carrera objetivo y, si quieres, `RACE_NAME` con su nombre (si no, no habrá cuenta atrás y `project_fitness` pedirá `until`).
+
+Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.3.0
+- **Despersonalización:** ningún dato del atleta queda en el código ni en este README. Ritmo objetivo, fecha y nombre de la carrera objetivo y zona horaria se configuran solo con variables de entorno (`TARGET_PACE`, `RACE_DATE`, `RACE_NAME`, `TIMEZONE`); ver la nota de migración. Sin ritmo objetivo configurado ni pasado como parámetro, los análisis de bloque a ritmo objetivo se omiten y `get_mp_trend` lo pide en vez de asumir uno.
+- La banda de detección de tramos a ritmo objetivo se deriva del ritmo objetivo (−11/+9 s/km) si no se pasan `pace_fast`/`pace_slow`.
+- `get_post_workout_report` y `get_weekly_review` aceptan un parámetro opcional `target_pace` que tiene prioridad sobre `TARGET_PACE`.
+- `project_fitness` usa `RACE_DATE` como fecha final por defecto (antes tenía una fecha escrita en el código).
+- Versión unificada en `package.json`, el servidor MCP, `/health` y el log de arranque.
 
 ## Novedades v7.1.0
 - Cumplimiento por repetición: alineación secuencial paso a paso por duración/distancia; tolera vueltas extra y fragmentos de Garmin (modo "exacto" en fartleks reales).
@@ -47,13 +71,13 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 
 ## Novedades v7.0.0
 - **Ahorro de cuota**: 18 herramientas (antes 29) y análisis completos en una sola llamada.
-- `get_post_workout_report`: análisis post-entreno completo (métricas, GAP, plan vs hecho, zonas, cumplimiento repetición a repetición contra los ritmos del entreno planificado, bloque a ritmo maratón con FC@4:16 y desacoplamiento, splits compactos, RPE/sensaciones).
+- `get_post_workout_report`: análisis post-entreno completo (métricas, GAP, plan vs hecho, zonas, cumplimiento repetición a repetición contra los ritmos del entreno planificado, bloque a ritmo objetivo con FC normalizada al objetivo y desacoplamiento, splits compactos, RPE/sensaciones).
 - `get_weekly_review`: revisión dominical en una llamada (plan vs hecho día a día, volumen vs 4 semanas, HRV/sueño/FC reposo vs baseline, CTL/ATL/TSB, sesiones clave, RPE pendientes, semana siguiente, cuenta atrás y tendencia de ritmo maratón).
 - Semáforo 🟢🟠🔴 dentro de `get_daily_briefing`, con acción concreta según la sesión del día.
 - Caché en memoria: streams (24 h), intervalos (6 h) y tramos a ritmo maratón por actividad (7 días). `get_mp_trend` solo procesa las carreras nuevas; menos errores 429. `/health` muestra el estado de la caché.
 - Fusiones: `get_athlete` (perfil + ajustes + zonas + material), `get_activities` (+ `by_week`), `get_activity_data` (splits / intervalos / desacoplamiento / zonas), `get_wellness` (+ `raw_date`), `get_fitness` (+ `weeks`), `get_events` (+ `event_id`), `create_events` (una o varias, con `category` para carreras).
 - Eliminadas: `get_records` (no disponible en el plan gratuito) y las herramientas sustituidas por las anteriores.
-- Nuevas variables opcionales: `RACE_DATE` (default 2026-12-06), `STREAM_CACHE_MAX` (default 50), `INTERVALS_BASE_URL` (pruebas).
+- Nuevas variables opcionales: `RACE_DATE`, `STREAM_CACHE_MAX` (default 50), `INTERVALS_BASE_URL` (pruebas).
 
 ## Novedades v6.5.0
 
@@ -75,7 +99,7 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 
 ## Novedades v6.1.0
 
-- `get_mp_trend`: detección por ritmo ajustado a pendiente (GAP aproximado), media móvil de 60 s, banda por defecto 4:05-4:25/km y tolerancia de 45 s fuera de banda → los tramos con cuestas ya no se cortan. Desacoplamiento calculado también con GAP. La tendencia solo se calcula con ≥3 sesiones en ≥21 días
+- `get_mp_trend`: detección por ritmo ajustado a pendiente (GAP aproximado), media móvil de 60 s, banda derivada del ritmo objetivo y tolerancia de 45 s fuera de banda → los tramos con cuestas ya no se cortan. Desacoplamiento calculado también con GAP. La tendencia solo se calcula con ≥3 sesiones en ≥21 días
 
 ## Novedades v6.0.0
 
@@ -83,7 +107,7 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 
 | Tool | Qué hace |
 |---|---|
-| `get_mp_trend` | Indicador de preparación para el ritmo maratón: localiza todos los tramos continuos dentro de una banda de ritmo (por defecto 4:10-4:22/km) y da, por tramo, ritmo, FC, FC normalizada al ritmo objetivo, desacoplamiento, desnivel y km de inicio (fatiga). Calcula la tendencia del coste cardíaco del ritmo maratón |
+| `get_mp_trend` | Indicador de preparación para el ritmo maratón: localiza todos los tramos continuos dentro de una banda de ritmo alrededor del ritmo objetivo y da, por tramo, ritmo, FC, FC normalizada al ritmo objetivo, desacoplamiento, desnivel y km de inicio (fatiga). Calcula la tendencia del coste cardíaco del ritmo maratón |
 | `project_fitness` | Proyecta CTL/ATL/TSB día a día hasta una fecha usando cargas reales, entrenos planificados (con carga estimada por duración si no la traen) y cargas semanales supuestas. Incluye las 8 últimas semanas reales para calibrar y la forma la mañana de las fechas clave |
 
 ## Novedades v5.2.0
@@ -120,7 +144,7 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 - `get_wellness`: sueño en formato Xh XXmin
 - `get_performance_data`: corregida la conversión de la CS (m/s → min/km)
 - `create_event`: corrige automáticamente la duración de las sesiones de fuerza
-- Fechas calculadas en hora de Madrid (antes UTC: entre las 00:00 y 02:00 "hoy" era ayer)
+- Fechas calculadas en la zona horaria local del atleta (antes UTC: de madrugada "hoy" podía ser ayer)
 - Autenticación opcional por token
 
 ---
@@ -146,7 +170,7 @@ Intervals.icu interpreta la descripción del evento si sigue este formato:
 
 **Distancia/tiempo:** `4km`, `800m`, `90s`, `15m`
 
-**Ritmo:** `4:20-4:25 Pace` (rango). Todos los pasos deben usar el mismo tipo.
+**Ritmo:** `5:00-5:10 Pace` (rango). Todos los pasos deben usar el mismo tipo.
 
 **Intensidades disponibles:**
 
