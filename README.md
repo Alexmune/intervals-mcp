@@ -57,6 +57,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.9.1
+- Rediseño del panel: gráficas con ejes etiquetados y unidades, rejilla,
+  leyendas, tooltip al pasar el dedo/ratón y zoom arrastrando (doble toque
+  restablece); barras semanales con valores; detalle de actividad con campos
+  humanizados en español, con unidades, agrupados y sin nulos (el resto
+  técnico queda plegado).
+
 ## Novedades v7.9.0
 - Panel con detalle máximo: cada entrenamiento pulsable abre su detalle con
   gráficas de ritmo/FC/cadencia/altitud desde los streams, tabla de
