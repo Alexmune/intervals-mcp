@@ -15,7 +15,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.6.4";
+const VERSION    = "7.7.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -2256,12 +2256,16 @@ function createServer() {
             if (dPrime < 0) warnings.push(`D' negativo (${fmt0(dPrime)} m): el esfuerzo corto probablemente no fue máximo o el largo fue demasiado bueno`);
             if (dPrime > 400) warnings.push(`D' muy alto (${fmt0(dPrime)} m): típico si el esfuerzo corto fue desproporcionadamente bueno o el largo flojo`);
             const vam = a.secs >= 180 && a.secs <= 480 ? a.speed : null;
-            const lthr = b.secs >= 600 && b.hrAvg ? Math.round(b.hrAvg) : null;
+            // LTHR solo desde esfuerzos máximos de 20-30 min: la FC media de un esfuerzo
+            // más largo (media maratón, maratón) queda muy por debajo del umbral y
+            // aplicarla hundiría las zonas de FC.
+            const lthr = b.secs >= 1200 && b.secs <= 1800 && b.hrAvg ? Math.round(b.hrAvg) : null;
             L.push(``, `🎯 RESULTADO`);
             L.push(`   Critical Speed: ${fmtSecs(csSecs)}/km (${cs.toFixed(2)} m/s) · D': ${fmt0(dPrime)} m`);
             if (vam) L.push(`   VAM estimada (esfuerzo corto máximo): ${fmtSecs(1000 / vam)}/km — aproximación; un test VAM dedicado la afina`);
-            if (lthr) L.push(`   LTHR sugerida: ~${lthr} bpm (FC media del esfuerzo largo; validar con sensaciones y series conocidas)`);
-            else L.push(`   LTHR: sin propuesta (el esfuerzo largo no llega a 10 min o no hay FC)`);
+            if (lthr) L.push(`   LTHR sugerida: ~${lthr} bpm (FC media de un esfuerzo máximo de 20-30 min; validar con sensaciones y series conocidas)`);
+            else if (b.secs > 1800) L.push(`   LTHR: sin propuesta (el esfuerzo largo dura ${fmtSecs(b.secs)}; la FC media de esfuerzos de más de 30 min subestima el umbral y no debe usarse como LTHR)`);
+            else L.push(`   LTHR: sin propuesta (hace falta un esfuerzo máximo de 20-30 min con FC para estimarla)`);
             L.push(`   Zonas de ritmo desde la CS: ${paceZonesFromCs(csSecs)}`);
             if (cfg?.threshold_pace) L.push(`   CS configurada ahora: ${fmtSecs(1000 / cfg.threshold_pace)}/km → propuesta ${fmtSecs(csSecs)}/km`);
             proposal = { threshold_pace: fmtSecs(csSecs), d_prime: Math.max(0, Math.round(dPrime)), ...(lthr ? { lthr } : {}) };
@@ -2684,12 +2688,18 @@ function createServer() {
         // Distribución de intensidad: segundos por zona desde streams de carrera
         const names = zoneNames(u.length);
         const zoneSecs = new Array(u.length).fill(0);
+        const zoneSecsNoRace = new Array(u.length).fill(0);
+        let raceRuns = 0;
         const zoneByWeek = {};
         const runs = acts.filter(isRun);
         for (let i = 0; i < runs.length; i += 3) {
           await Promise.all(runs.slice(i, i + 3).map(async (a) => {
             const st = await fetchStreams(a.id).catch(() => null);
             if (!st?.hr.length) return;
+            const paired = pairedEvent(a, events);
+            const isRace = paired ? classifySession(paired) === "race"
+              : classifySession({ name: a.name, type: a.type, category: a.category }) === "race";
+            if (isRace) raceRuns++;
             const wk = mondayOf(actDate(a));
             const zw = zoneByWeek[wk] = zoneByWeek[wk] || new Array(u.length).fill(0);
             for (let k = 0; k < st.hr.length; k++) {
@@ -2697,6 +2707,7 @@ function createServer() {
               const dt = st.time.length > k + 1 ? Math.min(10, Math.max(0, st.time[k + 1] - st.time[k])) : 1;
               const z = zoneOf(st.hr[k], u);
               zoneSecs[z] += dt; zw[z] += dt;
+              if (!isRace) zoneSecsNoRace[z] += dt;
             }
           }));
         }
@@ -2705,6 +2716,8 @@ function createServer() {
         const lowPct = totalZone ? (zoneSecs[0] + (zoneSecs[1] || 0)) / totalZone * 100 : null;
         const greyIdx = Math.min(2, u.length - 1);
         const greyPct = totalZone ? zoneSecs[greyIdx] / totalZone * 100 : null;
+        const totalNoRace = zoneSecsNoRace.reduce((a, b) => a + b, 0);
+        const greyPctNoRace = totalNoRace ? zoneSecsNoRace[greyIdx] / totalNoRace * 100 : null;
         const highPct = totalZone ? zoneSecs.slice(greyIdx + 1).reduce((a, b) => a + b, 0) / totalZone * 100 : null;
 
         const wkTotals = weeklyTotals(acts, ref, weeks);
@@ -2722,7 +2735,9 @@ function createServer() {
         if (totalZone) {
           L.push(`   Total: ${names.map((n, i) => `${n} ${Math.round(pct(zoneSecs, i))}%`).join(" · ")}`);
           L.push(`   Baja (Z1-Z2) ${Math.round(lowPct)}% · intermedia/gris (${names[greyIdx]}) ${Math.round(greyPct)}% · alta (${names.slice(greyIdx + 1).join("+") || "-"}) ${Math.round(highPct)}%`);
-          if (greyPct > grey_zone_pct) L.push(`   ⚠️ Zona gris por encima del umbral (${Math.round(greyPct)}% > ${grey_zone_pct}%): mucho tiempo en intensidad intermedia; en modelos polarizados/piramidales se busca que domine la zona baja y la alta sea deliberada.`);
+          if (raceRuns) L.push(`   Sin carreras (${raceRuns} excluidas, intensidad deliberada): zona gris ${Math.round(greyPctNoRace)}% del tiempo restante. Los bloques planificados a ritmo dentro de tiradas siguen contando.`);
+          const greyForWarning = greyPctNoRace ?? greyPct;
+          if (greyForWarning > grey_zone_pct) L.push(`   ⚠️ Zona gris por encima del umbral (${Math.round(greyForWarning)}% > ${grey_zone_pct}%${raceRuns ? ", sin carreras" : ""}): mucho tiempo en intensidad intermedia; en modelos polarizados/piramidales se busca que domine la zona baja y la alta sea deliberada.`);
           Object.entries(zoneByWeek).sort((a, b) => a[0].localeCompare(b[0])).forEach(([wk, arr]) => {
             const t = arr.reduce((a, b) => a + b, 0);
             if (t) L.push(`   sem ${wk}: ${names.map((n, i) => `${n} ${Math.round(arr[i] / t * 100)}%`).join(" · ")}`);
@@ -2739,7 +2754,7 @@ function createServer() {
           adherence: byType, rest: { days: restDays, kept: restKept },
           streak: { current: runStreak, longest: longestStreak },
           intensity_pct: totalZone ? Object.fromEntries(names.map((n, i) => [n, Math.round(pct(zoneSecs, i))])) : null,
-          grey_pct: greyPct != null ? Math.round(greyPct) : null }));
+          grey_pct: greyPct != null ? Math.round(greyPct) : null, grey_pct_no_races: greyPctNoRace != null ? Math.round(greyPctNoRace) : null, race_runs_excluded: raceRuns }));
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ get_consistency_report: ${err.message}` }] };

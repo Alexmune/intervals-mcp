@@ -57,6 +57,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.7.0
+
+- `analyze_threshold_test` ya no sugiere LTHR desde esfuerzos de más de 30 min (la FC media de una media maratón subestima el umbral); solo desde esfuerzos máximos de 20-30 min.
+- `get_consistency_report`: la zona gris se calcula también excluyendo carreras y el aviso usa ese valor.
+
 ## Novedades v7.6.4
 
 - Arreglo crítico: en Node 18 el SDK MCP fallaba al inicializar sesión (`crypto is not defined`, HTTP 400) y Claude no podía conectar. Se expone `webcrypto` como `crypto` global.
