@@ -6,6 +6,7 @@ globalThis.crypto ??= webcrypto;
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { readFileSync } from "fs";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 const API_KEY    = process.env.INTERVALS_API_KEY;
@@ -15,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.7.0";
+const VERSION    = "7.8.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3478,6 +3479,61 @@ app.delete(MCP_PATHS, requireAuth, async (req, res) => {
     console.log(`Session deleted: ${sessionId}`);
   }
   res.status(200).end();
+});
+
+
+// ── Panel web (fase 1: solo lectura) ─────────────────────────────────────────
+// La página es pública pero no contiene datos: pide el token y lo guarda en el
+// dispositivo; la API exige el mismo token que el MCP. El MCP no se toca.
+let dashboardHtml = null;
+try { dashboardHtml = readFileSync(new URL("./dashboard.html", import.meta.url), "utf8"); } catch (_) {}
+app.get("/app", (_, res) => {
+  if (!dashboardHtml) return res.status(503).send("Panel no disponible");
+  res.type("html").send(dashboardHtml);
+});
+app.get("/api/dashboard", requireAuth, async (req, res) => {
+  try {
+    const d = today();
+    const days = Math.min(90, Math.max(7, Number(req.query.days) || 28));
+    const oldest = addDays(d, -(days + 30));
+    const mon = mondayOf(d), sun = addDays(mon, 6);
+    const [wData, acts, eData, cfg] = await Promise.all([
+      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest, newest: d })}`),
+      listActivities(addDays(d, -56), d),
+      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: mon, newest: sun })}`).catch(() => []),
+      getRunConfig().catch(() => null),
+    ]);
+    const wl = toArray(wData, "wellness").sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const recent = wl.filter(w => w.id > addDays(d, -days));
+    const todayW = wl.find(w => w.id === d) || recent[recent.length - 1] || {};
+    const hrvHist = wl.filter(w => w.id < d && w.id >= addDays(d, -30)).map(w => w.hrv).filter(v => v > 0);
+    const fit = [...wl].reverse().find(w => w.ctl != null) || {};
+    const events = toArray(eData, "events")
+      .map(e => ({ date: (e.start_date_local || "").split("T")[0], name: e.name || "Sesión", type: e.type || e.category || "" }))
+      .filter(e => e.date).sort((a, b) => a.date.localeCompare(b.date));
+    const todayEv = events.find(e => e.date === d);
+    const readiness = assessReadiness({ d, wl, sessionType: classifySession(todayEv || {}), yRpe: null });
+    const weeks = weeklyTotals(acts, d, 8);
+    const cur = weeks[weeks.length - 1] || { km: 0, runs: 0 };
+    res.json({
+      version: VERSION, date: d, readiness,
+      today: { hrv: todayW.hrv ?? null, restingHR: todayW.restingHR ?? null, sleepSecs: todayW.sleepSecs ?? null, weight: todayW.weight ?? null },
+      hrv_baseline: hrvHist.length ? { mean: mean(hrvHist), sd: stdev(hrvHist) || 0 } : null,
+      fitness: { ctl: fit.ctl ?? null, atl: fit.atl ?? null, tsb: fit.ctl != null && fit.atl != null ? fit.ctl - fit.atl : null },
+      week_km: cur.km, week_runs: cur.runs, weekly: weeks,
+      wellness: recent.map(w => ({ date: w.id, hrv: w.hrv ?? null, restingHR: w.restingHR ?? null, sleepSecs: w.sleepSecs ?? null, ctl: w.ctl ?? null, atl: w.atl ?? null, weight: w.weight ?? null })),
+      events,
+      activities: acts.slice().sort((a, b) => actDate(b).localeCompare(actDate(a))).slice(0, 15).map(a => ({
+        date: actDate(a), name: a.name || a.type || "Actividad", type: a.type || "",
+        km: a.distance ? a.distance / 1000 : null, pace: fmtPace(a.average_speed),
+        hr: a.average_heartrate ?? null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null,
+      })),
+      pain: parsePainRecords(wl).filter(p => p.date > addDays(d, -days)),
+      profile: cfg ? { max_hr: cfg.max_hr ?? null, lthr: cfg.lthr ?? null, cs_pace: cfg.threshold_pace ? fmtPace(cfg.threshold_pace) : null } : null,
+    });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
 });
 
 // ── Health check ──────────────────────────────────────────────────────────────

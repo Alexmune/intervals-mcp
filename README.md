@@ -57,6 +57,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.8.0
+- Panel web privado de solo lectura en `/app`: semáforo del día, HRV/sueño,
+  CTL/ATL/TSB, volumen semanal, plan de la semana, entrenamientos recientes,
+  molestias y perfil, con gráficas. Datos vía `/api/dashboard`, protegido con
+  el mismo token que el MCP (se introduce en la página y se guarda solo en el
+  dispositivo). El MCP y sus herramientas no cambian.
+
 ## Novedades v7.7.0
 
 - `analyze_threshold_test` ya no sugiere LTHR desde esfuerzos de más de 30 min (la FC media de una media maratón subestima el umbral); solo desde esfuerzos máximos de 20-30 min.
