@@ -72,8 +72,10 @@ export function createState() {
     const w = {
       id: day(off), hrv: 70 + ((off * 7) % 5) - 2, restingHR: 50 + ((off * 3) % 3) - 1,
       sleepSecs: 27000, sleepScore: 82, vo2max: 50, weight: 70,
+      fatigue: off > -7 ? 6 : 4, soreness: off > -7 ? 5 : 3, mood: 7, motivation: 8,
       ctl: 40 + (off + 44) * 0.08, atl: 46 + (off + 44) * 0.05, rampRate: 2,
     };
+    if (off === -1) w.comments = "Nota previa de ejemplo"; // para probar append de log_pain
     if (off === 0) Object.assign(w, { hrv: 45, restingHR: 62, sleepSecs: 18000, sleepScore: 55 }); // hoy: rojo
     wellness.push(w);
   }

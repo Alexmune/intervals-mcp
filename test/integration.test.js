@@ -73,17 +73,17 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.4.0");
+  assert.equal(h.version, "7.5.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
 });
 
-test("tools/list expone 21 herramientas", async () => {
+test("tools/list expone 25 herramientas", async () => {
   const { body } = await rpc("tools/list");
   const names = body.result.tools.map(t => t.name);
-  assert.equal(names.length, 21);
-  for (const n of ["get_macrocycle", "analyze_threshold_test", "get_adaptation_proposal"])
+  assert.equal(names.length, 25);
+  for (const n of ["get_macrocycle", "analyze_threshold_test", "get_adaptation_proposal", "log_pain", "get_injury_risk", "get_long_run_analysis", "get_consistency_report"])
     assert.ok(names.includes(n), `falta ${n}`);
 });
 
@@ -235,4 +235,91 @@ test("validación de entradas: fecha imposible y límite absurdo", async () => {
   assert.ok(badDate.error || badDate.isError || /Fecha no válida|Invalid/.test(badDate.text));
   const badLimit = await callTool("get_activities", { limit: 0 });
   assert.ok(badLimit.error || badLimit.isError || /Invalid|too_small|greater/.test(badLimit.text));
+});
+
+test("get_injury_risk sin registros de dolor: panel de carga igualmente", async () => {
+  const { text } = await callTool("get_injury_risk", { days: 7, date: day(-20) });
+  assert.match(text, /RIESGO DE LESIÓN/);
+  assert.match(text, /Sin registros de dolor/);
+  assert.match(text, /monotonía/);
+  assert.match(text, /Días consecutivos sin descanso/);
+});
+
+test("log_pain: append sin borrar la nota previa y sin duplicar", async () => {
+  const r1 = await callTool("log_pain", { date: day(-2), zone: "Rodilla", intensity: 2, moment: "al_levantarse" });
+  assert.match(r1.text, /Molestia registrada/);
+  const r2 = await callTool("log_pain", { date: day(-1), zone: "rodilla", intensity: 4, moment: "despues", note: "tras la sesión" });
+  assert.match(r2.text, /rodilla 4\/10/);
+  const w = mock.state.wellness.find(x => x.id === day(-1));
+  assert.match(w.comments, /Nota previa de ejemplo/, "no debe borrar el comentario existente");
+  assert.match(w.comments, /\[pain\] zone=rodilla intensity=4 moment=despues note="tras la sesión"/);
+  const dup = await callTool("log_pain", { date: day(-1), zone: "rodilla", intensity: 4, moment: "despues", note: "tras la sesión" });
+  assert.match(dup.text, /ya existía|no se duplica/);
+  assert.equal(w.comments.split("[pain]").length - 1, 1, "sin duplicados exactos");
+  const r3 = await callTool("log_pain", { date: day(0), zone: "rodilla", intensity: 6, moment: "al_levantarse" });
+  assert.match(r3.text, /rodilla 6\/10/);
+});
+
+test("log_pain valida intensidad y momento", async () => {
+  const bad = await callTool("log_pain", { zone: "rodilla", intensity: 11 });
+  assert.ok(bad.error || bad.isError || /Invalid|too_big/.test(bad.text));
+  const badMoment = await callTool("log_pain", { zone: "rodilla", intensity: 3, moment: "inventado" });
+  assert.ok(badMoment.error || badMoment.isError || /Invalid|enum/.test(badMoment.text));
+});
+
+test("get_injury_risk lee lo registrado: evolución por zona y motivos", async () => {
+  const { text } = await callTool("get_injury_risk", { days: 28 });
+  assert.match(text, /MOLESTIAS REGISTRADAS/);
+  assert.match(text, /rodilla: 3 registro\(s\) · último 6\/10/);
+  assert.match(text, /tendencia: empeora/);
+  assert.match(text, /Foster/);
+  assert.match(text, /tirada larga/);
+  assert.match(text, /soreness en aumento|fatigue en aumento/);
+  assert.match(text, /"zone":"rodilla"/);
+});
+
+test("briefing y adaptación tienen en cuenta las molestias registradas", async () => {
+  const briefing = await callTool("get_daily_briefing");
+  assert.match(briefing.text, /Molestias \(7 días\): rodilla máx 6\/10/);
+  assert.match(briefing.text, /Molestia en rodilla con intensidad 6\/10/);
+  // Ayer: sesión de calidad con semáforo no rojo y molestia 4/10 registrada ese día
+  // (hoy ya hay 6/10, pero la propuesta con fecha de ayer solo ve hasta ayer: 4/10 < 5, sin propuesta por dolor)
+  const adaptYesterday = await callTool("get_adaptation_proposal", { date: day(-1) });
+  assert.doesNotMatch(adaptYesterday.text, /molestia registrada de [5-9]/);
+  // Con una molestia de 7/10 hoy, la propuesta debe mover/sustituir también por dolor
+  await callTool("log_pain", { date: day(0), zone: "tobillo", intensity: 7, moment: "durante" });
+  const adapt = await callTool("get_adaptation_proposal");
+  assert.match(adapt.text, /\[MOVER\]|\[SUSTITUIR\]/);
+  const risk = await callTool("get_injury_risk", { days: 28 });
+  assert.match(risk.text, /tobillo: 1 registro\(s\) · último 7\/10/);
+  assert.match(risk.text, /valoración profesional/);
+});
+
+test("get_long_run_analysis: tercios, deriva y comparación", async () => {
+  const { text } = await callTool("get_long_run_analysis", { target_pace: "5:00" });
+  assert.match(text, /DURABILIDAD/);
+  assert.match(text, /tercio \| km/);
+  assert.match(text, /Desacoplamiento/);
+  assert.match(text, /Cadencia:/);
+  assert.match(text, /COMPARACIÓN CON TIRADAS ANTERIORES/);
+  assert.match(text, /la durabilidad (mejora|se mantiene|empeora)/);
+  const explicit = await callTool("get_long_run_analysis", { activity_id: "long10", compare: false });
+  assert.match(explicit.text, /DURABILIDAD/);
+  assert.doesNotMatch(explicit.text, /COMPARACIÓN/);
+  const none = await callTool("get_long_run_analysis", { min_km: 60, min_minutes: 400 });
+  assert.match(none.text, /No hay tiradas/);
+});
+
+test("get_consistency_report: adherencia, zonas y volumen semanal", async () => {
+  const { text } = await callTool("get_consistency_report", { weeks: 4 });
+  assert.match(text, /CONSISTENCIA — 4 semanas/);
+  assert.match(text, /ADHERENCIA/);
+  assert.match(text, /calidad: \d+\/\d+ hechas/);
+  assert.match(text, /descanso: \d+\/\d+ días/);
+  assert.match(text, /DISTRIBUCIÓN DE INTENSIDAD/);
+  assert.match(text, /Baja \(Z1-Z2\) \d+% · intermedia\/gris \(Z3\) \d+%/);
+  assert.match(text, /VOLUMEN Y CARGA POR SEMANA/);
+  assert.match(text, /"adherence"/);
+  const grey = await callTool("get_consistency_report", { weeks: 4, grey_zone_pct: 1 });
+  assert.match(grey.text, /Zona gris por encima del umbral/);
 });

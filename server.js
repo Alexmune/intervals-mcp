@@ -12,7 +12,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.4.0";
+const VERSION    = "7.5.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -879,6 +879,95 @@ function assessReadiness({ d, wl, sessionType, yRpe }) {
 }
 
 
+// ─── Molestias, riesgo, durabilidad y consistencia (tanda 2, genérico) ──────
+// Registro de molestias: línea estructurada y parseable en el comentario de
+// wellness del día en intervals. Persiste entre chats sin base de datos
+// propia. Formato: [pain] zone=<zona> intensity=<0-10> moment=<momento> note="..."
+// Zonas genéricas sugeridas (se acepta texto libre acotado y normalizado):
+const PAIN_ZONES = ["pie", "tobillo", "pantorrilla", "rodilla", "muslo", "cadera", "gluteo",
+  "espalda_baja", "espalda_alta", "hombro", "brazo", "pecho", "abdomen", "cuello", "cabeza", "otro"];
+const PAIN_MOMENTS = ["al_levantarse", "antes", "durante", "despues", "en_reposo", "noche", "otro"];
+const normalizeZone = (z) => String(z || "").trim().toLowerCase()
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\s-]+/g, "_").replace(/[^a-z0-9_]/g, "").slice(0, 40);
+const sanitizeNote = (n) => String(n || "").replace(/[\r\n"[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+function painLine({ zone, intensity, moment, note }) {
+  return `[pain] zone=${normalizeZone(zone)} intensity=${intensity}` +
+    `${moment ? ` moment=${moment}` : ""}${note ? ` note="${sanitizeNote(note)}"` : ""}`;
+}
+function parsePainRecords(wellnessEntries) {
+  const out = [];
+  for (const w of wellnessEntries || []) {
+    const text = w.comments || w.notes || "";
+    const re = /\[pain\]\s+zone=([a-z0-9_]+)\s+intensity=(\d+(?:\.\d+)?)(?:\s+moment=([a-z0-9_]+))?(?:\s+note="([^"]*)")?/g;
+    let m;
+    while ((m = re.exec(text))) out.push({ date: w.id, zone: m[1], intensity: Number(m[2]), moment: m[3] || null, note: m[4] || null });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+// Resumen por zona: evolución y tendencia (últimos 7 días vs anteriores)
+function painByZone(records, ref) {
+  const byZone = {};
+  records.forEach(r => { (byZone[r.zone] = byZone[r.zone] || []).push(r); });
+  return Object.entries(byZone).map(([zone, rs]) => {
+    const recent = rs.filter(r => r.date > addDays(ref, -7));
+    const older = rs.filter(r => r.date <= addDays(ref, -7));
+    const meanRecent = recent.length ? mean(recent.map(r => r.intensity)) : null;
+    const meanOlder = older.length ? mean(older.map(r => r.intensity)) : null;
+    const last = rs[rs.length - 1];
+    let trend = "sin datos suficientes";
+    if (meanRecent != null && meanOlder != null)
+      trend = meanRecent - meanOlder >= 1 ? "empeora" : meanOlder - meanRecent >= 1 ? "mejora" : "estable";
+    else if (rs.length >= 2)
+      trend = last.intensity - rs[0].intensity >= 2 ? "empeora" : rs[0].intensity - last.intensity >= 2 ? "mejora" : "estable";
+    return { zone, count: rs.length, first: rs[0], last, max: Math.max(...rs.map(r => r.intensity)),
+             meanRecent, meanOlder, trend, daysSinceLast: daysBetween(last.date, ref) };
+  }).sort((a, b) => b.max - a.max);
+}
+
+// Monotonía y strain de Foster sobre la carga diaria de una ventana de 7 días
+function fosterMetrics(acts, endDate) {
+  const daily = [];
+  for (let k = 6; k >= 0; k--) {
+    const ds = addDays(endDate, -k);
+    daily.push(acts.filter(a => actDate(a) === ds).reduce((s, a) => s + loadOf(a), 0));
+  }
+  const total = daily.reduce((a, b) => a + b, 0);
+  const mu = mean(daily);
+  const sd = Math.sqrt(mean(daily.map(x => (x - mu) ** 2))); // SD poblacional
+  const monotony = sd > 0 ? mu / sd : null;
+  return { daily, total, monotony, strain: monotony != null ? total * monotony : null };
+}
+
+// Estadísticas de un tramo de streams [i0..i1] para análisis de durabilidad
+function streamSegmentStats(st, gv, i0, i1) {
+  const tOf = (i) => st.time.length ? st.time[i] : i;
+  const secs = tOf(i1) - tOf(i0);
+  const distM = st.dist.length ? (st.dist[i1] || 0) - (st.dist[i0] || 0) : null;
+  const pick = (arr, min) => { const v = []; for (let i = i0; i <= i1; i++) if (arr[i] > min) v.push(arr[i]); return v.length ? mean(v) : null; };
+  const hr = pick(st.hr, 60), cad = pick(st.cad, 30);
+  const gapV = gv ? pick(gv, 0.5) : null;
+  return {
+    secs, km: distM != null ? distM / 1000 : null,
+    pace: distM > 0 && secs > 0 ? secs / (distM / 1000) : null,
+    gap: gapV ? 1000 / gapV : null, hr, cad,
+    ef: hr && distM > 0 && secs > 0 ? (distM / secs) / hr : null,
+  };
+}
+// Durabilidad de una actividad: tercios por tiempo + desacoplamiento + caída de cadencia
+async function durabilityOf(a) {
+  const st = await fetchStreams(a.id);
+  const n = Math.min(st.vel.length || Infinity, st.dist.length || Infinity, st.time.length || Infinity);
+  if (!isFinite(n) || n < 900) return null;
+  const gv = gapVelocity(st.vel, st.dist, st.alt);
+  const thirds = [0, 1, 2].map(k => streamSegmentStats(st, gv,
+    Math.floor(n * k / 3), Math.min(n - 1, Math.floor(n * (k + 1) / 3))));
+  const dec = computeDecoupling({ ...st, vel: gv });
+  const cadDrop = thirds[0].cad && thirds[2].cad ? (thirds[0].cad - thirds[2].cad) / thirds[0].cad * 100 : null;
+  const hrDrift = thirds[0].hr && thirds[2].hr ? thirds[2].hr - thirds[0].hr : null;
+  const paceDrift = thirds[0].pace && thirds[2].pace ? thirds[2].pace - thirds[0].pace : null;
+  return { a, st, gv, thirds, decoupling: dec ? dec.decoupling : null, cadDrop, hrDrift, paceDrift };
+}
+
 // ─── MCP Server factory ───────────────────────────────────────────────────────
 function createServer() {
   const srv = new McpServer({ name: "intervals-mcp", version: VERSION });
@@ -943,6 +1032,13 @@ function createServer() {
           L.push(`   Noches ≥7h 30min (últimos 7 días): ${ok}/${nights.length}`);
         }
         ["fatigue","soreness","mood","motivation"].forEach(k => { if (w[k] != null) L.push(`   ${k}: ${w[k]}`); });
+        // Molestias registradas (log_pain) en los últimos 7 días: solo si hay registros
+        const painRecent = parsePainRecords(wl.filter(x => x.id > addDays(d, -7) && x.id <= d));
+        if (painRecent.length) {
+          const pz = painByZone(painRecent, d);
+          L.push(`   🩹 Molestias (7 días): ${pz.map(z => `${z.zone} máx ${z.max}/10, último ${z.last.intensity}/10 el ${z.last.date}`).join(" · ")}`);
+          pz.filter(z => z.max >= 5).forEach(z => alerts.push(`Molestia en ${z.zone} con intensidad ${z.max}/10 esta semana`));
+        }
         const vo2Hist = wl.filter(x => x.vo2max > 0);
         if (vo2Hist.length) {
           const vNow = vo2Hist[vo2Hist.length - 1], vOld = vo2Hist[0];
@@ -2103,6 +2199,23 @@ function createServer() {
           return null;
         };
 
+        // 0) Molestias recientes registradas (log_pain): si hay intensidad alta y
+        // hoy toca sesión exigente, proponer prudencia aunque el semáforo no sea rojo
+        const painRecent = parsePainRecords(wl.filter(x => x.id > addDays(ref, -7) && x.id <= ref));
+        const painMax = painRecent.length ? Math.max(...painRecent.map(r => r.intensity)) : 0;
+        const painZones = [...new Set(painRecent.filter(r => r.intensity >= 5).map(r => r.zone))];
+        if (main && ["quality", "long"].includes(main.t) && painMax >= 7 && rd.level !== "red") {
+          const to = untouchable.has(ref) ? null : freeMoveDay(ref, 1);
+          if (to) add("mover", main.e, `molestia registrada de ${painMax}/10 esta semana (${painZones.join(", ")}) con ${SESSION_NAME[main.t]} hoy: mover 24-48 h y reevaluar con registro diario`,
+            { tool: "update_event", args: { event_id: String(main.e.id), date: to } });
+          else add("sustituir", main.e, `molestia registrada de ${painMax}/10 esta semana (${painZones.join(", ")}) y sin día libre para mover: sustituir hoy por rodaje Z1 30-40 min o descanso`,
+            { tool: "update_event", args: { event_id: String(main.e.id), name: "Rodaje Z1 (sustituye sesión clave)", duration_mins: 40 } });
+        } else if (main && ["quality", "long"].includes(main.t) && painMax >= 5 && rd.level === "green" && !keyIds.has(String(main.e.id))) {
+          const mins = main.e.moving_time ? Math.round(main.e.moving_time / 60 * 0.8) : null;
+          add("recortar", main.e, `molestia registrada de ${painMax}/10 esta semana (${painZones.join(", ")}): mantener la sesión recortando ~20% y parar si la molestia aumenta durante el entreno`,
+            { tool: "update_event", args: { event_id: String(main.e.id), ...(mins ? { duration_mins: mins } : {}), ...(main.e.load ? { load: Math.round(main.e.load * 0.8) } : {}) } });
+        }
+
         // 1) Sesión de hoy según semáforo
         if (main && ["quality", "long"].includes(main.t)) {
           if (rd.level === "red") {
@@ -2111,7 +2224,7 @@ function createServer() {
               { tool: "update_event", args: { event_id: String(main.e.id), date: to } });
             else add("sustituir", main.e, `semáforo rojo y sin día libre/protegido para mover: sustituir hoy por rodaje Z1 30-40 min o descanso`,
               { tool: "update_event", args: { event_id: String(main.e.id), name: "Rodaje Z1 (sustituye sesión clave)", duration_mins: 40 } });
-          } else if (rd.level === "amber" && !keyIds.has(String(main.e.id))) {
+          } else if (rd.level === "amber" && painMax < 7 && !keyIds.has(String(main.e.id))) {
             const mins = main.e.moving_time ? Math.round(main.e.moving_time / 60 * 0.8) : null;
             add("recortar", main.e, `semáforo ámbar (${rd.reasons.join(" · ") || "readiness justa"}): mantener la sesión recortando ~20% el trabajo`,
               { tool: "update_event", args: { event_id: String(main.e.id), ...(mins ? { duration_mins: mins } : {}), ...(main.e.load ? { load: Math.round(main.e.load * 0.8) } : {}) } });
@@ -2164,6 +2277,334 @@ function createServer() {
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ get_adaptation_proposal: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("log_pain",
+    "Log a structured pain/discomfort record for a day so it persists between chats. It appends a parseable line ([pain] zone=… intensity=… moment=… note=\"…\") to that day's wellness comment in intervals, reading first so existing notes are preserved and the exact same record is never duplicated. Generic body zones (pie, tobillo, pantorrilla, rodilla, muslo, cadera, gluteo, espalda_baja, espalda_alta, hombro, brazo, pecho, abdomen, cuello, cabeza, otro) or bounded free text, normalised. Read back with get_injury_risk.",
+    {
+      date:      dateStr.optional().describe("YYYY-MM-DD (default: hoy)"),
+      zone:      z.string().min(2).max(40).describe("Zona corporal genérica o texto libre acotado (se normaliza: minúsculas, sin acentos, espacios→_)"),
+      intensity: z.number().min(0).max(10).describe("Intensidad 0-10 (0 = sin dolor, útil como registro de control)"),
+      moment:    z.enum(PAIN_MOMENTS).optional().describe("Momento: al_levantarse, antes, durante, despues, en_reposo, noche, otro"),
+      note:      z.string().max(200).optional().describe("Nota breve opcional (se sanea y se acota)"),
+    },
+    async ({ date, zone, intensity, moment, note }) => {
+      try {
+        const d = date || today();
+        const zNorm = normalizeZone(zone);
+        if (zNorm.length < 2) return { content: [{ type: "text", text: "❌ Zona no válida: usa una zona corporal genérica o texto libre acotado." }] };
+        const line = painLine({ zone: zNorm, intensity, moment, note });
+        // Leer antes de escribir: append sobre el comentario existente, sin borrar nada
+        const existing = toArray(await callIntervals(
+          `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: d, newest: d })}`), "wellness")[0] || {};
+        const current = existing.comments || existing.notes || "";
+        if (current.split("\n").some(l => l.trim() === line))
+          return { content: [{ type: "text", text: `ℹ️ Ese registro ya existía para ${d}, no se duplica:\n   ${line}` }] };
+        const comments = current ? `${current.replace(/\s+$/, "")}\n${line}` : line;
+        await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${d}`, "PUT", { id: d, comments });
+        return { content: [{ type: "text", text:
+          `✅ Molestia registrada ${d}: ${zNorm} ${intensity}/10${moment ? ` (${moment})` : ""}${note ? ` — ${sanitizeNote(note)}` : ""}\n` +
+          `   Guardado en el comentario de wellness del día (append, sin borrar lo anterior). Seguimiento con get_injury_risk.` }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ log_pain: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_injury_risk",
+    "Injury-risk and discomfort-tracking panel. Reads log_pain records from wellness comments over the last N days and crosses them with Foster monotony/strain (7-day daily load), long-run week-to-week jumps and long-run share of weekly volume, consecutive days without rest, subjective wellness trends (fatigue/soreness/mood/motivation) and ramp rate/TSB. Returns a risk traffic light with concrete reasons, per-zone evolution (improving/stable/worsening) and prudent generic recommendations — it does not diagnose. Works without pain records too (load panel only, and says so).",
+    {
+      days: z.number().int().min(7).max(90).optional().describe("Días hacia atrás para molestias y tendencias (default: 28)"),
+      date: dateStr.optional().describe("Fecha de referencia YYYY-MM-DD (default: hoy)"),
+    },
+    async ({ days = 28, date }) => {
+      try {
+        const ref = date || today();
+        const from = addDays(ref, -Math.max(days, 42));
+        const [acts, wData] = await Promise.all([
+          listActivities(from, ref),
+          callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: from, newest: ref })}`),
+        ]);
+        const wl = toArray(wData, "wellness").sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        const records = parsePainRecords(wl.filter(w => w.id > addDays(ref, -days) && w.id <= ref));
+        const zones = painByZone(records, ref);
+
+        const foster = fosterMetrics(acts, ref);
+        const fosterPrev = fosterMetrics(acts, addDays(ref, -7));
+        // Tirada larga por semana (4 semanas, la actual en curso)
+        const weeks = weeklyTotals(acts, ref, 4).map(w => {
+          const wa = acts.filter(a => isRun(a) && actDate(a) >= w.mon && actDate(a) <= addDays(w.mon, 6) && actDate(a) <= ref);
+          const longest = wa.length ? Math.max(...wa.map(a => (a.distance || 0) / 1000)) : 0;
+          return { ...w, longest, share: w.km > 0 ? longest / w.km * 100 : null };
+        });
+        // Días consecutivos sin descanso (terminando hoy o ayer si hoy aún no hay actividad)
+        const activeDays = new Set(acts.filter(a => loadOf(a) > 0 || (a.moving_time || 0) > 0).map(actDate));
+        let streak = 0, cursor = activeDays.has(ref) ? ref : addDays(ref, -1);
+        while (activeDays.has(cursor)) { streak++; cursor = addDays(cursor, -1); }
+        // Tendencias subjetivas: últimos 7 días vs los 21 anteriores
+        const subj = {};
+        for (const k of ["fatigue", "soreness", "mood", "motivation"]) {
+          const recent = wl.filter(w => w.id > addDays(ref, -7) && w[k] != null).map(w => w[k]);
+          const older = wl.filter(w => w.id <= addDays(ref, -7) && w.id > addDays(ref, -28) && w[k] != null).map(w => w[k]);
+          if (recent.length >= 3 && older.length >= 5) subj[k] = { recent: mean(recent), older: mean(older) };
+        }
+        const fit = [...wl].reverse().find(w => w.ctl != null && w.id <= ref);
+        const tsb = fit && fit.atl != null ? fit.ctl - fit.atl : null;
+
+        let score = 0; const reasons = [], recs = [];
+        for (const z of zones) {
+          if (z.max >= 7) { score += 2; reasons.push(`${z.zone}: intensidad máxima ${z.max}/10 en ${days} días`); }
+          else if (z.max >= 5) { score += 1; reasons.push(`${z.zone}: intensidad máxima ${z.max}/10`); }
+          if (z.trend === "empeora" && z.daysSinceLast <= 7) { score += 1; reasons.push(`${z.zone}: tendencia a empeorar (último registro ${z.last.intensity}/10 el ${z.last.date})`); }
+          if (z.count >= 5 && z.daysSinceLast <= 3 && z.last.intensity >= 3) { score += 0.5; reasons.push(`${z.zone}: molestia persistente (${z.count} registros, sigue presente)`); }
+        }
+        if (foster.monotony != null && foster.monotony > 2) { score += 1; reasons.push(`monotonía de Foster ${fmt1(foster.monotony)} (>2: carga muy uniforme, sin días fáciles reales)`); }
+        else if (foster.monotony != null && foster.monotony > 1.5) { score += 0.5; reasons.push(`monotonía de Foster ${fmt1(foster.monotony)} (1,5-2: vigilar variedad de carga)`); }
+        if (foster.strain != null && fosterPrev.strain > 0 && foster.strain > fosterPrev.strain * 1.3) {
+          score += 1; reasons.push(`strain ${fmt0(foster.strain)} vs ${fmt0(fosterPrev.strain)} la semana anterior (+${Math.round((foster.strain / fosterPrev.strain - 1) * 100)}%)`);
+        }
+        const curW = weeks[weeks.length - 1], prevW = weeks[weeks.length - 2];
+        if (prevW && prevW.longest > 0 && curW.longest > prevW.longest * 1.2) {
+          score += 1; reasons.push(`salto de tirada larga: ${curW.longest.toFixed(1)} km vs ${prevW.longest.toFixed(1)} km la semana anterior (+${Math.round((curW.longest / prevW.longest - 1) * 100)}%)`);
+        }
+        if (curW.share != null && curW.share > 40) { score += 0.5; reasons.push(`la tirada larga es el ${Math.round(curW.share)}% del volumen semanal (>40% orientativo)`); }
+        if (streak >= 10) { score += 1; reasons.push(`${streak} días consecutivos sin descanso`); }
+        else if (streak >= 7) { score += 0.5; reasons.push(`${streak} días consecutivos sin descanso`); }
+        for (const k of ["fatigue", "soreness"]) {
+          if (subj[k] && subj[k].recent - subj[k].older >= 1) { score += 0.5; reasons.push(`${k} en aumento: ${fmt1(subj[k].recent)} (7 días) vs ${fmt1(subj[k].older)} antes`); }
+        }
+        if (tsb != null && tsb < -25) { score += 1; reasons.push(`TSB ${fmt1(tsb)} (fatiga acumulada alta)`); }
+        if (fit?.rampRate != null && fit.rampRate > 7) { score += 0.5; reasons.push(`ramp rate ${Number(fit.rampRate).toFixed(1)}/semana (>7)`); }
+
+        const level = score >= 3 ? "red" : score >= 1.5 ? "amber" : "green";
+        if (zones.some(z => z.max >= 7 || (z.trend === "empeora" && z.last.intensity >= 5)))
+          recs.push("hay señales de alarma genéricas (intensidad alta o empeoramiento): valoración profesional presencial antes de seguir cargando esa zona");
+        if (level !== "green") recs.push("reducir carga e impacto unos días y reevaluar con registros diarios (log_pain) antes de retomar sesiones clave");
+        if (foster.monotony != null && foster.monotony > 1.5) recs.push("introducir variedad real: días muy fáciles o de descanso entre días de carga");
+        if (streak >= 7) recs.push("programar un día completo de descanso esta semana");
+        if (!recs.length) recs.push("sin acciones especiales: mantener progresión gradual y registrar cualquier molestia nueva");
+
+        const L = [`🩹 RIESGO DE LESIÓN Y MOLESTIAS — últimos ${days} días (referencia ${ref})`, ``,
+          `🚦 Riesgo: ${LEVEL[level]} (${score.toFixed(1)} pts)`,
+          `   ${reasons.length ? reasons.join(" · ") : "Sin factores de riesgo destacados en carga ni molestias"}`];
+        L.push(``, `📍 MOLESTIAS REGISTRADAS`);
+        if (!records.length) L.push(`   Sin registros de dolor en ${days} días (registra con log_pain para hacer seguimiento). Panel de carga igualmente calculado.`);
+        else zones.forEach(z => L.push(
+          `   ${z.zone}: ${z.count} registro(s) · último ${z.last.intensity}/10 el ${z.last.date}${z.last.moment ? ` (${z.last.moment})` : ""} · máx ${z.max}/10 · tendencia: ${z.trend}` +
+          `${z.meanRecent != null ? ` · media 7 días ${fmt1(z.meanRecent)}` : ""}${z.meanOlder != null ? ` vs ${fmt1(z.meanOlder)} antes` : ""}`));
+        L.push(``, `📊 CARGA (Foster, últimos 7 días)`);
+        L.push(`   Carga semanal ${fmt0(foster.total)} · monotonía ${foster.monotony != null ? fmt1(foster.monotony) : "N/A"} · strain ${foster.strain != null ? fmt0(foster.strain) : "N/A"}` +
+          `${fosterPrev.strain != null ? ` (semana anterior: monotonía ${fmt1(fosterPrev.monotony)}, strain ${fmt0(fosterPrev.strain)})` : ""}`);
+        L.push(`   Días consecutivos sin descanso: ${streak}`);
+        weeks.forEach(w => L.push(`   sem ${w.mon}: ${w.km.toFixed(1)} km · tirada larga ${w.longest.toFixed(1)} km${w.share != null ? ` (${Math.round(w.share)}% del volumen)` : ""} · carga ${fmt0(w.load)}`));
+        const subjKeys = Object.keys(subj);
+        if (subjKeys.length) L.push(`   Subjetivo 7 días vs antes: ${subjKeys.map(k => `${k} ${fmt1(subj[k].recent)} vs ${fmt1(subj[k].older)}`).join(" · ")}`);
+        if (fit) L.push(`   CTL ${fmt1(fit.ctl)} · ATL ${fmt1(fit.atl)} · TSB ${fmt1(tsb)}${fit.rampRate != null ? ` · ramp ${Number(fit.rampRate).toFixed(2)}/sem` : ""}`);
+        L.push(``, `💡 RECOMENDACIONES (genéricas, sin diagnosticar)`, ...recs.map(r => `   • ${r}`));
+        L.push(``, JSON.stringify({ reference_date: ref, days, risk: level, score,
+          pain: zones.map(z => ({ zone: z.zone, count: z.count, max: z.max, last: z.last.intensity, last_date: z.last.date, trend: z.trend })),
+          foster: { monotony: foster.monotony, strain: foster.strain, weekly_load: foster.total },
+          rest_streak_days: streak, weeks: weeks.map(w => ({ mon: w.mon, km: w.km, longest_km: w.longest, share_pct: w.share })) }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_injury_risk: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_long_run_analysis",
+    "Durability analysis of a long run: thirds by time (pace, grade-adjusted pace, HR, cadence), cadence drop first→last third, HR/pace drift, whole-run decoupling, final target-pace block if a target pace is configured or passed, and temperature if available. Default: most recent run meeting min_km or min_minutes (treadmill excluded); with compare, benchmarks durability against 2-3 previous comparable long runs. Reuses cached streams.",
+    {
+      activity_id: z.string().optional().describe("ID de la actividad (default: tirada larga más reciente que cumpla el mínimo)"),
+      min_km:      z.number().positive().max(100).optional().describe("Distancia mínima para considerar tirada larga (default: 15)"),
+      min_minutes: z.number().positive().max(600).optional().describe("Duración mínima alternativa en minutos (default: 75)"),
+      compare:     z.boolean().optional().describe("Comparar con tiradas anteriores comparables (default: true)"),
+      target_pace: z.string().optional().describe("Ritmo objetivo m:ss/km para el bloque final (default: TARGET_PACE del servidor)"),
+    },
+    async ({ activity_id, min_km = 15, min_minutes = 75, compare = true, target_pace }) => {
+      try {
+        let a = null, candidates = [];
+        const isLong = (x) => (x.distance || 0) >= min_km * 1000 || (x.moving_time || 0) >= min_minutes * 60;
+        if (activity_id) {
+          a = await fetchActivity(activity_id);
+          if (!a?.id) return { content: [{ type: "text", text: `❌ Actividad ${activity_id} no encontrada.` }] };
+        }
+        const acts = (await listActivities(daysAgo(120), today()))
+          .filter(x => isRun(x) && x.type !== "VirtualRun" && !x.trainer && isLong(x))
+          .sort((x, y) => String(y.start_date_local).localeCompare(String(x.start_date_local)));
+        if (!a) {
+          a = acts[0];
+          if (!a) return { content: [{ type: "text", text: `No hay tiradas de ≥${min_km} km o ≥${min_minutes} min en los últimos 120 días.` }] };
+        }
+        candidates = acts.filter(x => String(x.id) !== String(a.id) && actDate(x) < actDate(a)
+          && Math.abs((x.distance || 0) - (a.distance || 0)) <= 0.3 * (a.distance || 1)).slice(0, 3);
+
+        const d = await durabilityOf(a);
+        if (!d) return { content: [{ type: "text", text: `⚠️ Streams insuficientes para analizar la durabilidad de ${a.name || a.id}.` }] };
+        const L = [`🏃 DURABILIDAD — ${actDate(a)} · ${a.name || a.type} [ID:${a.id}]`,
+          `   ${(a.distance / 1000).toFixed(1)} km · ${fmtDuration(a.moving_time)} · ${a.average_speed ? fmtPace(a.average_speed) : ""}` +
+          `${a.average_heartrate ? ` · FC ${fmt0(a.average_heartrate)}` : ""}${firstDefined(a.average_temp, a.temp) != null ? ` · ${fmt0(firstDefined(a.average_temp, a.temp))}°C` : ""}` +
+          `${(a.trainer || a.type === "VirtualRun") ? " · ⚠️ cinta: ritmo/cadencia no comparables con calle" : ""}`, ``,
+          `   tercio | km   | ritmo | GAP  | FC  | cadencia`];
+        d.thirds.forEach((t, i) => L.push(
+          `   ${i + 1}º     | ${t.km != null ? t.km.toFixed(1).padStart(4) : "  - "} | ${t.pace ? fmtSecs(t.pace) : "  -  "} | ${t.gap ? fmtSecs(t.gap) : "  -  "} | ${t.hr ? Math.round(t.hr) : " - "} | ${t.cad ? Math.round(t.cad) : "-"}`));
+        L.push(``, `📉 DERIVA (1º → 3º tercio)`);
+        if (d.decoupling != null) L.push(`   Desacoplamiento (GAP): ${fmt1(d.decoupling)}% ${d.decoupling < 5 ? "🟢 acoplado" : d.decoupling < 8 ? "🟡 deriva moderada" : "🔴 deriva alta"}`);
+        if (d.cadDrop != null) L.push(`   Cadencia: ${Math.round(d.thirds[0].cad)} → ${Math.round(d.thirds[2].cad)} (${d.cadDrop >= 0 ? "caída" : "subida"} ${fmt1(Math.abs(d.cadDrop))}%)`);
+        if (d.hrDrift != null) L.push(`   FC: ${Math.round(d.thirds[0].hr)} → ${Math.round(d.thirds[2].hr)} (${d.hrDrift >= 0 ? "+" : ""}${Math.round(d.hrDrift)} bpm)`);
+        if (d.paceDrift != null) L.push(`   Ritmo: ${fmtSecs(d.thirds[0].pace)} → ${fmtSecs(d.thirds[2].pace)} (${d.paceDrift >= 0 ? "+" : ""}${Math.round(d.paceDrift)} s/km)`);
+
+        const band = mpBand(target_pace, null, null, 2);
+        if (band) {
+          const { segs } = await mpSegmentsFor(a, band).catch(() => ({ segs: [] }));
+          const final = segs.slice().sort((x, y) => (y.endKm ?? 0) - (x.endKm ?? 0))[0];
+          if (final) L.push(``, `🎯 BLOQUE FINAL A RITMO OBJETIVO (${band.target}/km): km ${final.startKm.toFixed(1)}-${(final.endKm ?? final.startKm + final.km).toFixed(1)} · ${final.km.toFixed(1)} km a ${fmtSecs(final.pace)} (GAP ${fmtSecs(final.gap)}) · FC ${Math.round(final.hr)} · FC@${band.target} ${Math.round(final.hrNorm)}${final.dec != null ? ` · desac ${fmt1(final.dec)}%` : ""}`);
+          else L.push(``, `🎯 Sin bloque continuo ≥2 km en la banda del ritmo objetivo (${band.fast}-${band.slow}/km).`);
+        }
+
+        let verdict = null;
+        if (compare && candidates.length) {
+          const prev = [];
+          for (const c of candidates) { const dc = await durabilityOf(c).catch(() => null); if (dc) prev.push(dc); }
+          if (prev.length) {
+            L.push(``, `🔁 COMPARACIÓN CON TIRADAS ANTERIORES COMPARABLES`);
+            prev.forEach(p => L.push(`   ${actDate(p.a)} · ${(p.a.distance / 1000).toFixed(1)} km · desac ${p.decoupling != null ? fmt1(p.decoupling) + "%" : "-"} · caída cadencia ${p.cadDrop != null ? fmt1(p.cadDrop) + "%" : "-"} · deriva FC ${p.hrDrift != null ? Math.round(p.hrDrift) + " bpm" : "-"}`));
+            const prevDec = mean(prev.map(p => p.decoupling).filter(v => v != null));
+            if (d.decoupling != null && prevDec != null) {
+              const diff = d.decoupling - prevDec;
+              verdict = diff <= -2 ? "mejora" : diff >= 2 ? "empeora" : "se mantiene";
+              L.push(`   Lectura: la durabilidad ${verdict} (desacoplamiento ${fmt1(d.decoupling)}% vs media previa ${fmt1(prevDec)}%). Contrastar con temperatura, recorrido y fatiga previa.`);
+            }
+          }
+        } else if (compare) L.push(``, `🔁 Sin tiradas anteriores comparables en 120 días para contrastar.`);
+        L.push(``, JSON.stringify({ activity_id: String(a.id), date: actDate(a), km: (a.distance || 0) / 1000,
+          decoupling_pct: d.decoupling, cadence_drop_pct: d.cadDrop, hr_drift_bpm: d.hrDrift,
+          pace_drift_s_km: d.paceDrift, verdict }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_long_run_analysis: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_consistency_report",
+    "Consistency and intensity-distribution report over N weeks: planned vs done adherence by session type (quality, long run, easy, strength, rest) with completed/modified/missed, streaks and the session type dropped most; HR-zone time distribution aggregated from run streams, per week and total, with a generic warning if the middle ('grey') zone exceeds a parameterisable threshold; weekly volume/load with % change.",
+    {
+      weeks:        z.number().int().min(1).max(26).optional().describe("Semanas hacia atrás, lunes-domingo (default: 8)"),
+      date:         dateStr.optional().describe("Fecha de referencia YYYY-MM-DD (default: hoy)"),
+      grey_zone_pct: z.number().min(0).max(100).optional().describe("Umbral de aviso de zona intermedia/gris en % del tiempo (default: 20)"),
+    },
+    async ({ weeks = 8, date, grey_zone_pct = 20 }) => {
+      try {
+        const ref = date || today();
+        const start = addDays(mondayOf(ref), -7 * (weeks - 1));
+        const [acts, evData, u] = await Promise.all([
+          listActivities(start, ref),
+          callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: start, newest: ref })}`),
+          getHrZoneUpper(),
+        ]);
+        const events = toArray(evData, "events")
+          .filter(e => (!e.category || e.category === "WORKOUT" || String(e.category).startsWith("RACE"))
+            && (e.start_date_local || "").split("T")[0] <= ref)
+          .sort((a, b) => String(a.start_date_local).localeCompare(String(b.start_date_local)));
+        const evDate = (e) => (e.start_date_local || "").split("T")[0];
+
+        // Adherencia por tipo: completada / modificada (>25% de desvío) / perdida
+        const byType = {};
+        const outcomes = [];
+        for (const e of events) {
+          const t = classifySession(e);
+          const match = acts.find(a => actDate(a) === evDate(e) && pairedEvent(a, [e]) === e)
+            || acts.find(a => actDate(a) === evDate(e) && (isRun(a) === /run/i.test(e.type || "Run")));
+          let outcome = "perdida";
+          if (match) {
+            outcome = "completada";
+            const pKm = plannedKm(e), aKm = (match.distance || 0) / 1000;
+            const pMin = e.moving_time ? e.moving_time / 60 : null, aMin = (match.moving_time || 0) / 60;
+            if ((pKm > 0 && aKm > 0 && Math.abs(aKm - pKm) / pKm > 0.25)
+              || (pMin > 0 && aMin > 0 && Math.abs(aMin - pMin) / pMin > 0.25)) outcome = "modificada";
+          }
+          outcomes.push({ e, t, outcome });
+          const s = byType[t] = byType[t] || { planned: 0, completada: 0, modificada: 0, perdida: 0 };
+          s.planned++; s[outcome]++;
+        }
+        // Descanso: días sin sesión planificada y si realmente se descansó
+        const plannedDays = new Set(events.map(evDate));
+        const activeDays = new Set(acts.map(actDate));
+        let restDays = 0, restKept = 0;
+        for (let ds = start; ds <= ref; ds = addDays(ds, 1)) {
+          if (!plannedDays.has(ds)) { restDays++; if (!activeDays.has(ds)) restKept++; }
+        }
+        // Rachas de sesiones planificadas cumplidas (completada o modificada)
+        let longestStreak = 0, runStreak = 0;
+        outcomes.forEach(o => { runStreak = o.outcome === "perdida" ? 0 : runStreak + 1; longestStreak = Math.max(longestStreak, runStreak); });
+        const dropped = Object.entries(byType).filter(([, s]) => s.planned >= 2 && s.perdida > 0)
+          .sort((a, b) => (b[1].perdida / b[1].planned) - (a[1].perdida / a[1].planned))[0];
+
+        // Distribución de intensidad: segundos por zona desde streams de carrera
+        const names = zoneNames(u.length);
+        const zoneSecs = new Array(u.length).fill(0);
+        const zoneByWeek = {};
+        const runs = acts.filter(isRun);
+        for (let i = 0; i < runs.length; i += 3) {
+          await Promise.all(runs.slice(i, i + 3).map(async (a) => {
+            const st = await fetchStreams(a.id).catch(() => null);
+            if (!st?.hr.length) return;
+            const wk = mondayOf(actDate(a));
+            const zw = zoneByWeek[wk] = zoneByWeek[wk] || new Array(u.length).fill(0);
+            for (let k = 0; k < st.hr.length; k++) {
+              if (!(st.hr[k] > 0)) continue;
+              const dt = st.time.length > k + 1 ? Math.min(10, Math.max(0, st.time[k + 1] - st.time[k])) : 1;
+              const z = zoneOf(st.hr[k], u);
+              zoneSecs[z] += dt; zw[z] += dt;
+            }
+          }));
+        }
+        const totalZone = zoneSecs.reduce((a, b) => a + b, 0);
+        const pct = (arr, i) => { const t = arr.reduce((a, b) => a + b, 0); return t ? arr[i] / t * 100 : 0; };
+        const lowPct = totalZone ? (zoneSecs[0] + (zoneSecs[1] || 0)) / totalZone * 100 : null;
+        const greyIdx = Math.min(2, u.length - 1);
+        const greyPct = totalZone ? zoneSecs[greyIdx] / totalZone * 100 : null;
+        const highPct = totalZone ? zoneSecs.slice(greyIdx + 1).reduce((a, b) => a + b, 0) / totalZone * 100 : null;
+
+        const wkTotals = weeklyTotals(acts, ref, weeks);
+        const L = [`📋 CONSISTENCIA — ${weeks} semanas (${start} → ${ref})`, ``, `✅ ADHERENCIA (planificado vs hecho)`];
+        if (!events.length) L.push(`   Sin sesiones planificadas en el periodo.`);
+        Object.entries(byType).sort((a, b) => SESSION_RANK[b[0]] - SESSION_RANK[a[0]]).forEach(([t, s]) => {
+          const done = s.completada + s.modificada;
+          L.push(`   ${SESSION_NAME[t]}: ${done}/${s.planned} hechas (${Math.round(done / s.planned * 100)}%) · ${s.completada} completadas · ${s.modificada} modificadas · ${s.perdida} perdidas`);
+        });
+        L.push(`   descanso: ${restKept}/${restDays} días sin plan realmente descansados`);
+        if (outcomes.length) L.push(`   Racha actual de sesiones cumplidas: ${runStreak} · racha más larga: ${longestStreak}`);
+        if (dropped) L.push(`   ⚠️ Lo que más se cae: ${SESSION_NAME[dropped[0]]} (${dropped[1].perdida}/${dropped[1].planned} perdidas)`);
+
+        L.push(``, `❤️ DISTRIBUCIÓN DE INTENSIDAD (tiempo en zonas FC, carreras)`);
+        if (totalZone) {
+          L.push(`   Total: ${names.map((n, i) => `${n} ${Math.round(pct(zoneSecs, i))}%`).join(" · ")}`);
+          L.push(`   Baja (Z1-Z2) ${Math.round(lowPct)}% · intermedia/gris (${names[greyIdx]}) ${Math.round(greyPct)}% · alta (${names.slice(greyIdx + 1).join("+") || "-"}) ${Math.round(highPct)}%`);
+          if (greyPct > grey_zone_pct) L.push(`   ⚠️ Zona gris por encima del umbral (${Math.round(greyPct)}% > ${grey_zone_pct}%): mucho tiempo en intensidad intermedia; en modelos polarizados/piramidales se busca que domine la zona baja y la alta sea deliberada.`);
+          Object.entries(zoneByWeek).sort((a, b) => a[0].localeCompare(b[0])).forEach(([wk, arr]) => {
+            const t = arr.reduce((a, b) => a + b, 0);
+            if (t) L.push(`   sem ${wk}: ${names.map((n, i) => `${n} ${Math.round(arr[i] / t * 100)}%`).join(" · ")}`);
+          });
+        } else L.push(`   Sin datos de FC en streams para el periodo.`);
+
+        L.push(``, `📊 VOLUMEN Y CARGA POR SEMANA`);
+        wkTotals.forEach((w, i) => {
+          const prev = wkTotals[i - 1];
+          const chg = prev && prev.load > 0 ? ` · carga ${w.load >= prev.load ? "+" : ""}${Math.round((w.load / prev.load - 1) * 100)}% vs anterior` : "";
+          L.push(`   sem ${w.mon}: ${w.km.toFixed(1)} km · carga ${fmt0(w.load)} · ${w.runs} carreras${chg}${i === wkTotals.length - 1 ? " (en curso)" : ""}`);
+        });
+        L.push(``, JSON.stringify({ weeks, from: start, reference_date: ref,
+          adherence: byType, rest: { days: restDays, kept: restKept },
+          streak: { current: runStreak, longest: longestStreak },
+          intensity_pct: totalZone ? Object.fromEntries(names.map((n, i) => [n, Math.round(pct(zoneSecs, i))])) : null,
+          grey_pct: greyPct != null ? Math.round(greyPct) : null }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_consistency_report: ${err.message}` }] };
       }
     }
   );
@@ -2293,5 +2734,5 @@ app.get("/health", (_, res) => res.json({
 }));
 
 app.listen(PORT, () => {
-  console.log(`✅ Intervals MCP v${VERSION} (Streamable HTTP, 21 herramientas) — port ${PORT} — athlete ${ATHLETE_ID} — ${AUTH_TOKEN ? "🔒 token activo" : "⚠️ SIN token: endpoint abierto"}`);
+  console.log(`✅ Intervals MCP v${VERSION} (Streamable HTTP, 25 herramientas) — port ${PORT} — athlete ${ATHLETE_ID} — ${AUTH_TOKEN ? "🔒 token activo" : "⚠️ SIN token: endpoint abierto"}`);
 });
