@@ -74,7 +74,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.6.4");
+  assert.equal(h.version, "7.7.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -188,6 +188,17 @@ test("analyze_threshold_test con dos esfuerzos: CS y D' esperados", async () => 
   assert.match(text, /D': 200 m/);
   assert.match(text, /"threshold_pace":"4:00"/);
   assert.match(text, /no se ha escrito nada/);
+});
+
+test("analyze_threshold_test no sugiere LTHR desde un esfuerzo largo de más de 30 min", async () => {
+  const { text } = await callTool("analyze_threshold_test", {
+    efforts: [
+      { activity_id: "test-short", duration_secs: 360, distance_m: 1700 },
+      { activity_id: "test-long", duration_secs: 5400, distance_m: 21097 },
+    ],
+  });
+  assert.match(text, /LTHR: sin propuesta/);
+  assert.doesNotMatch(text, /"lthr":/);
 });
 
 test("analyze_threshold_test con un esfuerzo dice qué falta", async () => {
