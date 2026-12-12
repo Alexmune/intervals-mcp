@@ -57,6 +57,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.11.0
+- Panel en formato app con pestañas (Hoy, Gráficas, Entrenos, Calendario,
+  Perfil): navegación inferior fija en móvil y superior en pantalla grande,
+  cada vista a ancho completo sin necesidad de zoom; las gráficas se
+  redibujan al cambiar de pestaña.
+
 ## Novedades v7.10.0
 - Formulario rápido post-entreno en el panel: al abrirlo tras completar una
   actividad (últimos 3 días, sin revisar) pregunta RPE, sensaciones, cómo

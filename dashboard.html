@@ -25,7 +25,18 @@ button.ghost{background:#162231;color:var(--txt);border:1px solid var(--line)}
 .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px 22px}
 .kv div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #1d2a3a;font-size:14px}
 .kv span{color:var(--mut)}details{margin-top:12px}summary{cursor:pointer;color:var(--mut);font-size:13px}
+nav{position:sticky;top:0;z-index:10;background:#0b0f14e8;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav .inner{max-width:1120px;margin:auto;display:flex;gap:6px;padding:10px 16px;overflow-x:auto}
+nav button{background:transparent;color:var(--mut);border:1px solid transparent;padding:9px 16px;border-radius:999px;white-space:nowrap}
+nav button.on{background:var(--acc);color:#04101f}
+.view{display:none;gap:16px}.view.on{display:grid}
 @media(max-width:640px){
+ nav{position:fixed;bottom:0;top:auto;left:0;right:0;border-top:1px solid var(--line);border-bottom:0}
+ nav .inner{justify-content:space-around;padding:8px 6px calc(8px + env(safe-area-inset-bottom))}
+ nav button{padding:8px 10px;font-size:13px}
+ main{padding-bottom:96px}
+ .chart canvas{height:260px}
+
  header{padding:16px 14px 4px}h1{font-size:22px}main{padding:0 10px 28px;gap:12px}
  .card{padding:13px;border-radius:14px}.big{font-size:23px}
  .grid{grid-template-columns:repeat(2,1fr);gap:10px}
@@ -43,21 +54,35 @@ button.ghost{background:#162231;color:var(--txt);border:1px solid var(--line)}
 <p id="lerr" class="err"></p></div>
 <div id="app" hidden>
 <header><div><h1>Panel de entrenamiento</h1><div class="sub">Intervals + Garmin/Strava sincronizado + tu herramienta</div></div><span class="sub" id="when"></span></header>
+<nav><div class="inner">
+<button data-view="hoy" class="on">Hoy</button><button data-view="graficas">Gráficas</button>
+<button data-view="entrenos">Entrenos</button><button data-view="calendario">Calendario</button><button data-view="perfil">Perfil</button>
+</div></nav>
 <main>
+<div class="view on" id="view-hoy">
 <section class="grid" id="cards"></section>
 <section class="card" id="review" hidden style="border-color:var(--acc)"></section>
+</div>
+<div class="view" id="view-graficas">
 <section class="card"><h2>HRV y sueño · 28 días</h2><div id="ch1"></div></section>
 <section class="card"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
 <section class="card"><h2>Volumen semanal</h2><div id="ch3"></div></section>
+</div>
+<div class="view" id="view-entrenos">
 <section class="card"><h2>Esta semana · planificado</h2><div id="week"></div></section>
 <section class="card"><h2>Entrenamientos recientes</h2><div id="acts"></div></section>
-<section class="card"><h2>Molestias registradas</h2><div id="pain"></div></section>
-<section class="card"><h2>Perfil</h2><div id="profile"></div></section>
 <section class="card" id="detail" hidden><h2 id="dtitle">Detalle</h2><div id="dbody"></div></section>
+<section class="card"><h2>Molestias registradas</h2><div id="pain"></div></section>
+</div>
+<div class="view" id="view-perfil">
+<section class="card"><h2>Perfil</h2><div id="profile"></div></section>
+</div>
+<div class="view" id="view-calendario">
 <section class="card"><h2>Calendario del año</h2>
 <div class="row"><button class="ghost" id="yprev">‹</button><b id="ylabel"></b><button class="ghost" id="ynext">›</button></div>
 <div id="cal" style="overflow-x:auto;margin-top:12px"></div>
 <p class="sub">Cada cuadro es un día; el color marca la carga. Pulsa un día con actividad para abrirla.</p></section>
+</div>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -228,7 +253,7 @@ function showReview(d){
 
 async function detail(id){
  const d=await api('/api/activity/'+encodeURIComponent(id));
- $('detail').hidden=false;$('dtitle').textContent='Detalle · '+(d.fields.name||id);
+ showView('entrenos');$('detail').hidden=false;$('dtitle').textContent='Detalle · '+(d.fields.name||id);
  let h='';
  if(d.streams)h+='<div id="dch1"></div><div id="dch2"></div>';
  if(d.intervals?.length>1)h+='<h3>Intervalos / vueltas</h3>'+table(['Tipo','Distancia','Tiempo','Ritmo','FC media','FC máx','Cadencia'],
@@ -267,5 +292,9 @@ async function loadCal(year){
 $('yprev').onclick=()=>loadCal(window._year-1);$('ynext').onclick=()=>loadCal(window._year+1);
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
+function showView(v){document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});
+ setTimeout(()=>dispatchEvent(new Event('resize')),50)}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
 load();
 </script></body></html>
