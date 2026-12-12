@@ -6,7 +6,7 @@
 *{box-sizing:border-box;min-width:0}html,body{overflow-x:hidden;max-width:100vw}canvas,table,div{max-width:100%}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#17365c55,transparent),var(--bg);color:var(--txt)}
 header{padding:76px 20px 20px;max-width:1120px;margin:auto;display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:6px}
 h1{margin:0;font-size:26px;letter-spacing:-.02em}.sub{color:var(--mut);font-size:13px}
-main{max-width:1120px;margin:auto;padding:0 16px 32px;display:grid;gap:16px}
+main{max-width:1120px;margin:auto;padding:0 16px 110px;display:grid;gap:16px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
 .card{background:linear-gradient(180deg,#141e2a,#101722);border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 8px 24px #0006}
 .card h2{font-size:12px;color:var(--mut);margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em}
@@ -34,7 +34,7 @@ nav button.on{background:var(--acc);color:#04101f}
  nav{position:fixed;bottom:0;top:auto;left:0;right:0;border-top:1px solid var(--line);border-bottom:0}
  nav .inner{justify-content:space-around;padding:8px 6px calc(8px + env(safe-area-inset-bottom))}
  nav button{padding:8px 10px;font-size:13px}
- main{padding-bottom:96px}
+ main{padding-bottom:130px}
  .chart canvas{height:260px}
 
  header{padding:16px 14px 4px}h1{font-size:22px}main{padding:0 10px 28px;gap:12px}
@@ -196,7 +196,9 @@ async function load(){
  document.querySelectorAll('[data-act]').forEach(el=>el.onclick=()=>detail(el.dataset.act));
  $('pain').innerHTML=d.pain.length?table(['Fecha','Zona','Intensidad','Momento'],d.pain.slice(-10).reverse().map(p=>[p.date,p.zone.replaceAll('_',' '),p.intensity+'/10',p.moment?.replaceAll('_',' ')||'—'])):'<p class="sub">Sin registros recientes.</p>';
  const p=d.profile||{};
- $('profile').innerHTML='<div class="kv"><div><span>FC máxima</span><b>'+(p.max_hr??'—')+' ppm</b></div><div><span>LTHR</span><b>'+(p.lthr??'—')+' ppm</b></div><div><span>Velocidad crítica</span><b>'+(p.cs_pace||'—')+'</b></div></div>';
+ $('profile').innerHTML='<div class="kv"><div><span>FC máxima</span><b>'+(p.max_hr??'—')+' ppm</b></div><div><span>LTHR</span><b>'+(p.lthr??'—')+' ppm</b></div><div><span>Velocidad crítica</span><b>'+(p.cs_pace||'—')+'</b></div></div>'
+ +(p.hr_zones?'<h3>Zonas de FC</h3><div class="kv">'+p.hr_zones.map((u,i)=>'<div><span>Z'+(i+1)+'</span><b>'+(i?'≤':'≤')+u+' ppm</b></div>').join('')+'</div>':'')
+ +(p.pace_zones?'<h3>Zonas de ritmo (desde CS)</h3><div class="kv">'+String(p.pace_zones).split(' · ').map(z=>{const[a,...b]=z.split(' ');return '<div><span>'+a+'</span><b>'+b.join(' ')+' /km</b></div>'}).join('')+'</div>':'');
  showReview(d);loadCal();loadProfile();loadInsights();
 }
 
@@ -314,6 +316,8 @@ async function detail(id){
  showView('entrenos');$('detail').hidden=false;$('dtitle').textContent='Detalle · '+(d.fields.name||id);
  let h='';
  if(d.streams)h+='<div id="dch1"></div><div id="dch2"></div>';
+ if(d.zones?.some(z=>z.secs>0)){const zt=d.zones.reduce((a,z)=>a+z.secs,0);
+  h+='<h3>Tiempo en zonas de FC</h3>'+d.zones.filter(z=>z.secs>0).map(z=>'<div style="margin:6px 0"><div style="display:flex;justify-content:space-between" class="sub"><span>Z'+z.zone+' (≤'+z.upper+' ppm)</span><span>'+Math.floor(z.secs/60)+' min '+String(z.secs%60).padStart(2,'0')+' s · '+Math.round(z.secs/zt*100)+'%</span></div><div style="height:12px;background:#1a2432;border-radius:6px"><div style="height:12px;border-radius:6px;width:'+Math.round(z.secs/zt*100)+'%;background:'+['#41c77d','#7dd87d','#e0d13c','#e0a83c','#f26d6d','#c94df2','#4da3ff'][z.zone-1]+'"></div></div></div>').join('')}
  if(d.intervals?.length>1)h+='<h3>Intervalos / vueltas</h3>'+table(['Tipo','Distancia','Tiempo','Ritmo','FC media','FC máx','Cadencia'],
   d.intervals.map(x=>[x.type,x.distance?(x.distance/1000).toFixed(2)+' km':'—',x.moving_time?Math.round(x.moving_time/60)+' min':'—',
    x.average_speed?paceFmt(1000/x.average_speed):'—',x.average_heartrate?Math.round(x.average_heartrate):'—',

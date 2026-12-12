@@ -57,6 +57,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.14.0
+- Tiempo en zonas de FC dentro del detalle de cada entrenamiento (barras
+  con minutos y porcentaje, calculadas desde los streams).
+- Zonas de FC y zonas de ritmo (desde la CS) en la pestaña Perfil.
+- Corregido el solape del menú flotante con el final de cada pestaña.
+
 ## Novedades v7.13.0
 - Predicciones de 5K, 10K, media maratón y maratón en la pestaña Hoy
   (forma actual, con rango y ritmo) desde mejores esfuerzos + CS.
