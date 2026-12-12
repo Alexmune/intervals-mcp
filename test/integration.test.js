@@ -74,7 +74,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.8.0");
+  assert.equal(h.version, "7.9.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -502,4 +502,16 @@ test("panel: /app sirve la página y /api/dashboard exige token y devuelve datos
   assert.ok(Array.isArray(d.wellness) && d.wellness.length > 0);
   assert.ok(Array.isArray(d.activities) && d.activities.length > 0);
   assert.ok(Array.isArray(d.weekly) && d.weekly.length === 8);
+});
+
+test("detalle y calendario: actividad completa y año", async () => {
+  const noAuth = await fetch(`${base}/api/calendar`);
+  assert.equal(noAuth.status, 401);
+  const cal = await (await fetch(`${base}/api/calendar?year=${new Date().getFullYear()}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.ok(cal.activities.length > 0);
+  const id = cal.activities[0].id;
+  const d = await (await fetch(`${base}/api/activity/${id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.ok(d.fields.name);
+  assert.ok(d.streams.points.length > 10);
+  assert.ok(d.streams.points.some(p => p.hr && p.pace));
 });
