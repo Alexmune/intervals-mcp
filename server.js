@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.15.0";
+const VERSION    = "7.15.1";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3688,7 +3688,7 @@ app.get("/api/insights", requireAuth, async (req, res) => {
       computeBestEfforts(180, 60), getRunConfig().catch(() => null),
       listActivities(addDays(d, -56), d),
       callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`).catch(() => []),
-      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`).catch(() => []),
+      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -180), newest: d })}`).catch(() => []),
     ]);
     const entries = Object.entries(be.best).map(([m, b]) => ({ m: Number(m), t: b.t, date: b.date })).sort((a, b) => a.m - b.m);
     const csMps = cfg?.threshold_pace ? parseFloat(cfg.threshold_pace) : null;
@@ -3723,8 +3723,9 @@ app.get("/api/insights", requireAuth, async (req, res) => {
     }
     const preds = [5000, 10000, 21097.5, 42195].map(m => ({ distance_m: m, ...predict(m) }));
     const v5 = preds[0]?.secs ? 5000 / preds[0].secs * 60 : null; // m/min
-    const vo2max = v5 ? +((-4.60 + 0.182258 * v5 + 0.000104 * v5 * v5) /
-      (0.8 + 0.1894393 * Math.exp(-0.012778 * (preds[0].secs / 60)) + 0.2989558 * Math.exp(-0.1932605 * (preds[0].secs / 60)))).toFixed(1) : null;
+    const garminVo2 = [...toArray(wData, "wellness")].reverse().find(w => w.vo2max > 0)?.vo2max ?? null;
+    const vo2max = garminVo2 ?? (v5 ? +((-4.60 + 0.182258 * v5 + 0.000104 * v5 * v5) /
+      (0.8 + 0.1894393 * Math.exp(-0.012778 * (preds[0].secs / 60)) + 0.2989558 * Math.exp(-0.1932605 * (preds[0].secs / 60)))).toFixed(1) : null);
     // Snapshot diario para la gráfica de evolución (una línea [pred] por día)
     try {
       const snap = `[pred] date=${d} p5=${preds[0]?.secs ?? ""} p10=${preds[1]?.secs ?? ""} phm=${preds[2]?.secs ?? ""} pm=${preds[3]?.secs ?? ""} vo2=${vo2max ?? ""}`;
@@ -3735,7 +3736,7 @@ app.get("/api/insights", requireAuth, async (req, res) => {
       .map(m => ({ date: m[1], p5: +m[2] || null, p10: +m[3] || null, phm: +m[4] || null, pm: +m[5] || null, vo2: +m[6] || null })));
     if (!history.some(h => h.date === d)) history.push({ date: d, p5: preds[0]?.secs ?? null, p10: preds[1]?.secs ?? null, phm: preds[2]?.secs ?? null, pm: preds[3]?.secs ?? null, vo2: vo2max });
     res.json({
-      vo2max, history: history.sort((a, b) => a.date.localeCompare(b.date)),
+      vo2max, vo2_source: garminVo2 ? "Garmin" : "estimado", vo2_history: toArray(wData, "wellness").filter(w => w.vo2max > 0).map(w => ({ date: w.id, vo2: w.vo2max })), history: history.sort((a, b) => a.date.localeCompare(b.date)),
       predictions: preds,
       best_efforts: entries.map(e => ({ distance_m: e.m, secs: Math.round(e.t), date: e.date })),
       zones_secs: zoneSecs,

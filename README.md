@@ -57,6 +57,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.15.1
+- El VO2máx sale de Garmin (wellness de intervals) cuando existe, con su
+  historial real de 180 días; la estimación solo se usa como respaldo.
+
 ## Novedades v7.15.0
 - Corregido de verdad el solape inferior con el menú flotante y el scroll
   vertical sobre las gráficas (touch-action pan-y).

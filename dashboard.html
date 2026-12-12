@@ -69,7 +69,7 @@ nav button.on{background:var(--acc);color:#04101f}
 <section class="card"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
 <section class="card"><h2>Volumen semanal</h2><div id="ch3"></div></section>
 <section class="card"><h2>Evolución de predicciones</h2><div id="predHist"></div></section>
-<section class="card"><h2>VO2máx estimado</h2><div id="vo2"></div></section>
+<section class="card"><h2>VO2máx</h2><div id="vo2"></div></section>
 <section class="card"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
 <section class="card"><h2>Tiempo en zonas de FC · 8 semanas</h2><div id="zones"></div></section>
 <section class="card"><h2>Consistencia y riesgo · 8 semanas</h2><div id="insights"></div></section>
@@ -295,7 +295,7 @@ async function loadInsights(){
   const names={5000:'5K',10000:'10K',21097.5:'Media maratón',42195:'Maratón'};
   $('preds').innerHTML='<div class="grid">'+d.predictions.map(p=>'<div class="card" style="padding:12px"><h2>'+names[p.distance_m]+'</h2>'
    +(p.secs?'<div class="big" style="font-size:24px">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · rango '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
-   +'</div><p class="sub">VO2máx estimado: <b>'+(d.vo2max??'—')+' ml/kg/min</b> · Estimación de forma actual desde tus mejores esfuerzos y velocidad crítica; no es el objetivo de carrera.</p>';
+   +'</div><p class="sub">VO2máx ('+(d.vo2_source||'estimado')+'): <b>'+(d.vo2max??'—')+' ml/kg/min</b> · Estimación de forma actual desde tus mejores esfuerzos y velocidad crítica; no es el objetivo de carrera.</p>';
   $('best').innerHTML=d.best_efforts.length?table(['Distancia','Marca','Ritmo','Fecha'],
    d.best_efforts.map(b=>[(b.distance_m/1000).toFixed(b.distance_m%1000?1:0)+' km',hms(b.secs),paceFmt(b.secs/(b.distance_m/1000)),b.date]))
    :'<p class="sub">Sin marcas en la ventana.</p>';
@@ -306,8 +306,9 @@ async function loadInsights(){
   if(hist.length)chart($('predHist'),{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'Tiempo (min)',format:v=>Math.round(v/60),
    series:[{name:'5K',color:'#41c77d',data:hist.map(h=>h.p5),format:hms},{name:'10K',color:'#4da3ff',data:hist.map(h=>h.p10),format:hms},
    {name:'Media',color:'#e0a83c',data:hist.map(h=>h.phm),format:hms},{name:'Maratón',color:'#f26d6d',data:hist.map(h=>h.pm),format:hms}]});
-  if(hist.length)chart($('vo2'),{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'ml/kg/min',
-   series:[{name:'VO2máx',color:'#c94df2',data:hist.map(h=>h.vo2)}]});
+  const vh=(d.vo2_history&&d.vo2_history.length)?d.vo2_history:hist;
+  if(vh.length)chart($('vo2'),{xlabels:vh.map(h=>h.date.slice(5)),ylabel:'ml/kg/min',
+   series:[{name:'VO2máx '+(d.vo2_source||''),color:'#c94df2',data:vh.map(h=>h.vo2)}]});
   const c=d.consistency,r=d.risk;
   $('insights').innerHTML='<div class="kv">'
    +'<div><span>Km corriendo (8 sem)</span><b>'+c.km_8w+' km</b></div>'
