@@ -74,7 +74,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.11.0");
+  assert.equal(h.version, "7.12.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -93,10 +93,10 @@ test("health y autenticación", async () => {
   await probe.text();
 });
 
-test("tools/list expone 32 herramientas y el conteo anunciado coincide", async () => {
+test("tools/list expone 33 herramientas y el conteo anunciado coincide", async () => {
   const { body } = await rpc("tools/list");
   const names = body.result.tools.map(t => t.name);
-  assert.equal(names.length, 32);
+  assert.equal(names.length, 33);
   // El log de arranque y /health anuncian el conteo dinámico: debe coincidir
   // con tools/list para que no vuelva a desincronizarse al añadir herramientas.
   for (let i = 0; i < 20 && !/herramientas/.test(startupLog); i++)
@@ -527,4 +527,16 @@ test("formulario post-entreno: guarda review, molestia y nutrición", async () =
   const d = await (await fetch(`${base}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   assert.ok(d.reviewed_ids.includes(String(id)));
   assert.ok(d.pain.some(p => p.zone === "tibial" && p.intensity === 2));
+});
+
+test("perfil editable: se guarda, se lee por API y por la herramienta MCP", async () => {
+  const noAuth = await fetch(`${base}/api/profile`);
+  assert.equal(noAuth.status, 401);
+  const r = await fetch(`${base}/api/profile`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ profile: { objetivo_principal: "Mejorar 10K", notas: "Dormir 7h30" } }) });
+  assert.equal(r.status, 200);
+  const d = await (await fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.equal(d.profile.objetivo_principal, "Mejorar 10K");
+  const tool = await callTool("get_app_profile");
+  assert.match(tool.text, /Mejorar 10K/);
 });

@@ -57,6 +57,16 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.12.0
+- Menú de pestañas siempre visible (fijo).
+- Calendario tipo Google Calendar con vistas Mes / Semana / Día, navegación
+  anterior/siguiente/hoy, actividades y planificado por día, y detalle al
+  pulsar (sustituye al mapa de calor).
+- Perfil del atleta editable en la app (objetivos, próxima carrera, peso,
+  umbrales, lesiones, protocolos, disponibilidad y notas), persistido sin
+  base de datos propia ni datos en el repo, y legible por Claude con la
+  nueva herramienta MCP `get_app_profile` (33 herramientas en total).
+
 ## Novedades v7.11.0
 - Panel en formato app con pestañas (Hoy, Gráficas, Entrenos, Calendario,
   Perfil): navegación inferior fija en móvil y superior en pantalla grande,
