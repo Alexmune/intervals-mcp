@@ -57,6 +57,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.9.2
+- Ajustes móviles del panel: tarjetas en dos columnas, tablas con scroll
+  horizontal propio (sin desbordar la página), gráficas y tipografía
+  adaptadas a pantallas pequeñas.
+
 ## Novedades v7.9.1
 - Rediseño del panel: gráficas con ejes etiquetados y unidades, rejilla,
   leyendas, tooltip al pasar el dedo/ratón y zoom arrastrando (doble toque
