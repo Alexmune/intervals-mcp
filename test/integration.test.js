@@ -74,7 +74,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.7.0");
+  assert.equal(h.version, "7.8.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -487,4 +487,19 @@ test("get_gear_alerts: alertas, rotación y material sin kilometraje", async () 
   assert.match(withRetired.text, /límite superado/);
   const custom = await callTool("get_gear_alerts", { shoe_limit_km: 600 });
   assert.match(custom.text, /650 km de 600 \(108%\)/);
+});
+
+test("panel: /app sirve la página y /api/dashboard exige token y devuelve datos", async () => {
+  const page = await fetch(`${base}/app`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Panel de entrenamiento/);
+  const noAuth = await fetch(`${base}/api/dashboard`);
+  assert.equal(noAuth.status, 401);
+  const r = await fetch(`${base}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.ok(d.readiness.level);
+  assert.ok(Array.isArray(d.wellness) && d.wellness.length > 0);
+  assert.ok(Array.isArray(d.activities) && d.activities.length > 0);
+  assert.ok(Array.isArray(d.weekly) && d.weekly.length === 8);
 });
