@@ -84,6 +84,8 @@ nav button.on{background:linear-gradient(90deg,#1d7a4a,#2563eb);color:#fff;borde
 <section class="card"><h2>Sueño (horas)</h2><div id="sleepCh"></div></section>
 <section class="card"><h2>Peso</h2><div id="weightCh"></div></section>
 <section class="card"><h2>HRV · 180 días</h2><div id="hrvCh"></div></section>
+<section class="card"><h2>Eficiencia aeróbica (velocidad/FC)</h2><div id="efCh"></div></section>
+<section class="card"><h2>Cadencia media por carrera</h2><div id="cadCh"></div></section>
 <section class="card"><h2>Totales por mes</h2><div id="months"></div></section>
 <section class="card"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
 </div>
@@ -364,6 +366,9 @@ async function loadInsights(){
   if(ch.sleep?.length)chart($('sleepCh'),{xlabels:ch.sleep.map(m=>m.date.slice(5)),ylabel:'horas',area:true,avgLine:true,series:[{name:'Sueño',color:'#7dd87d',data:ch.sleep.map(m=>m.h)}]});
   if(ch.weight?.length)chart($('weightCh'),{xlabels:ch.weight.map(m=>m.date.slice(5)),ylabel:'kg',series:[{name:'Peso',color:'#e0a83c',data:ch.weight.map(m=>m.kg)}]});
   if(ch.hrv?.length)chart($('hrvCh'),{xlabels:ch.hrv.map(m=>m.date.slice(5)),ylabel:'HRV (ms)',area:true,series:[{name:'HRV',color:'#4da3ff',data:ch.hrv.map(m=>m.v)}]});
+  if(ch.efficiency?.length)chart($('efCh'),{xlabels:ch.efficiency.map(m=>m.date.slice(5)),ylabel:'m/min por ppm',format:v=>v.toFixed(2),series:[{name:'EF',color:'#41c77d',data:ch.efficiency.map(m=>m.ef),format:v=>v.toFixed(3)}]});
+  if(ch.efficiency?.some(m=>m.cadence))chart($('cadCh'),{xlabels:ch.efficiency.map(m=>m.date.slice(5)),ylabel:'pasos/min',series:[{name:'Cadencia',color:'#c94df2',data:ch.efficiency.map(m=>m.cadence)}]});
+  if(ch.year)$('months').insertAdjacentHTML('beforebegin','<p class="sub">Este año: <b>'+ch.year.km+' km</b> en '+ch.year.runs+' carreras · '+ch.year.hours+' h de entrenamiento · '+ch.year.climb+' m de desnivel</p>');
   if(ch.months?.length)$('months').innerHTML='<div style="overflow-x:auto"><table><tr><th>Mes</th><th>Ses.</th><th>Km</th><th>Media</th><th>Máx</th><th>Desnivel</th><th>Horas</th><th>Kcal</th><th>%Z1+Z2</th></tr>'+ch.months.map(m=>'<tr><td>'+m.month+'</td><td>'+m.sessions+'</td><td>'+m.km+'</td><td>'+m.avg_km+'</td><td>'+m.max_km+'</td><td>'+m.climb+' m</td><td>'+m.hours+'</td><td>'+m.calories+'</td><td>'+(m.z12_pct??'—')+'%</td></tr>').join('')+'</table></div>';
  }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
 }
