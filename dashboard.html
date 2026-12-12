@@ -68,11 +68,14 @@ nav button.on{background:var(--acc);color:#04101f}
 <section class="card"><h2>HRV y sueño · 28 días</h2><div id="ch1"></div></section>
 <section class="card"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
 <section class="card"><h2>Volumen semanal</h2><div id="ch3"></div></section>
+<section class="card"><h2>Zonas de FC por semana</h2><div id="zoneWeeks"></div></section>
+<section class="card"><h2>Kilometraje (total 7 días)</h2><div id="mileage"></div></section>
+<section class="card"><h2>FC en reposo</h2><div id="resting"></div></section>
+<section class="card"><h2>Calorías por semana</h2><div id="calWeeks"></div></section>
 <section class="card"><h2>Evolución de predicciones</h2><div id="predHist"></div></section>
 <section class="card"><h2>VO2máx</h2><div id="vo2"></div></section>
+<section class="card"><h2>Totales por mes</h2><div id="months"></div></section>
 <section class="card"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
-<section class="card"><h2>Tiempo en zonas de FC · 8 semanas</h2><div id="zones"></div></section>
-<section class="card"><h2>Consistencia y riesgo · 8 semanas</h2><div id="insights"></div></section>
 </div>
 <div class="view" id="view-entrenos">
 <section class="card"><h2>Esta semana · planificado</h2><div id="week"></div></section>
@@ -299,9 +302,6 @@ async function loadInsights(){
   $('best').innerHTML=d.best_efforts.length?table(['Distancia','Marca','Ritmo','Fecha'],
    d.best_efforts.map(b=>[(b.distance_m/1000).toFixed(b.distance_m%1000?1:0)+' km',hms(b.secs),paceFmt(b.secs/(b.distance_m/1000)),b.date]))
    :'<p class="sub">Sin marcas en la ventana.</p>';
-  const z=d.zones_secs,zt=z.reduce((a,b)=>a+b,0);
-  $('zones').innerHTML=zt?z.map((v,i)=>v?'<div style="margin:6px 0"><div style="display:flex;justify-content:space-between" class="sub"><span>Z'+(i+1)+'</span><span>'+Math.round(v/360)/10+' h · '+Math.round(v/zt*100)+'%</span></div><div style="height:12px;background:#1a2432;border-radius:6px"><div style="height:12px;border-radius:6px;width:'+Math.round(v/zt*100)+'%;background:'+['#41c77d','#7dd87d','#e0d13c','#e0a83c','#f26d6d','#c94df2','#4da3ff'][i]+'"></div></div></div>':'').join('')
-   :'<p class="sub">Intervals no ha devuelto tiempo en zonas en esta ventana.</p>';
   const hist=d.history||[];
   if(hist.length)chart($('predHist'),{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'Tiempo (min)',format:v=>Math.round(v/60),
    series:[{name:'5K',color:'#41c77d',data:hist.map(h=>h.p5),format:hms},{name:'10K',color:'#4da3ff',data:hist.map(h=>h.p10),format:hms},
@@ -309,14 +309,13 @@ async function loadInsights(){
   const vh=(d.vo2_history&&d.vo2_history.length)?d.vo2_history:hist;
   if(vh.length)chart($('vo2'),{xlabels:vh.map(h=>h.date.slice(5)),ylabel:'ml/kg/min',
    series:[{name:'VO2máx '+(d.vo2_source||''),color:'#c94df2',data:vh.map(h=>h.vo2)}]});
-  const c=d.consistency,r=d.risk;
-  $('insights').innerHTML='<div class="kv">'
-   +'<div><span>Km corriendo (8 sem)</span><b>'+c.km_8w+' km</b></div>'
-   +'<div><span>Carreras</span><b>'+c.runs+'</b></div>'
-   +'<div><span>Sesiones de fuerza</span><b>'+c.strength_sessions+'</b></div>'
-   +'<div><span>Monotonía (7 días)</span><b>'+(r.monotony?r.monotony.toFixed(2):'—')+'</b></div>'
-   +'<div><span>Strain</span><b>'+(r.strain?Math.round(r.strain):'—')+'</b></div>'
-   +'<div><span>Molestias (14 días)</span><b>'+r.pain_recent.length+'</b></div></div>';
+  const ch=d.charts||{};
+  if(ch.zone_weeks?.length){const mx=Math.max(...ch.zone_weeks.map(w=>w.zones_h.reduce((a,b)=>a+b,0)),1);
+   $('zoneWeeks').innerHTML='<div style="display:flex;align-items:flex-end;gap:3px;height:150px">'+ch.zone_weeks.map(w=>'<div title="'+w.week+'" style="flex:1;display:flex;flex-direction:column-reverse;height:100%">'+w.zones_h.map((v,i)=>'<div style="height:'+(v/mx*100)+'%;background:'+['#5a5a5a','#4da3ff','#41c77d','#e0d13c','#f26d6d'][i]+'"></div>').join('')+'</div>').join('')+'</div><p class="sub">Horas/semana · <span style="color:#888">Z1</span> <span style="color:#4da3ff">Z2</span> <span style="color:#41c77d">Z3</span> <span style="color:#e0d13c">Z4</span> <span style="color:#f26d6d">Z5</span></p>'}
+  if(ch.mileage?.length)chart($('mileage'),{xlabels:ch.mileage.map(m=>m.date.slice(5)),ylabel:'km / 7 días',series:[{name:'Total 7d',color:'#41c77d',data:ch.mileage.map(m=>m.km7)}]});
+  if(ch.resting?.length)chart($('resting'),{xlabels:ch.resting.map(m=>m.date.slice(5)),ylabel:'ppm',series:[{name:'FC reposo',color:'#41c77d',data:ch.resting.map(m=>m.hr)}]});
+  if(ch.cal_weeks?.length)chart($('calWeeks'),{xlabels:ch.cal_weeks.map(m=>m.week.slice(5)),ylabel:'kcal/semana',series:[{name:'Calorías',color:'#c98a6d',data:ch.cal_weeks.map(m=>m.calories)}]});
+  if(ch.months?.length)$('months').innerHTML='<div style="overflow-x:auto"><table><tr><th>Mes</th><th>Ses.</th><th>Km</th><th>Media</th><th>Máx</th><th>Desnivel</th><th>Horas</th><th>Kcal</th><th>%Z1+Z2</th></tr>'+ch.months.map(m=>'<tr><td>'+m.month+'</td><td>'+m.sessions+'</td><td>'+m.km+'</td><td>'+m.avg_km+'</td><td>'+m.max_km+'</td><td>'+m.climb+' m</td><td>'+m.hours+'</td><td>'+m.calories+'</td><td>'+(m.z12_pct??'—')+'%</td></tr>').join('')+'</table></div>';
  }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
 }
 
@@ -324,7 +323,7 @@ async function detail(id){
  const d=await api('/api/activity/'+encodeURIComponent(id));
  showView('entrenos');$('detail').hidden=false;$('dtitle').textContent='Detalle · '+(d.fields.name||id);
  let h='';
- if(d.streams)h+='<div id="dch1"></div><div id="dch2"></div>';
+ if(d.streams)h+='<div id="dch1"></div><div id="dch1b"></div><div id="dch2"></div><div id="dch3"></div>';
  if(d.zones?.some(z=>z.secs>0)){const zt=d.zones.reduce((a,z)=>a+z.secs,0);
   h+='<h3>Tiempo en zonas de FC</h3>'+d.zones.filter(z=>z.secs>0).map(z=>'<div style="margin:6px 0"><div style="display:flex;justify-content:space-between" class="sub"><span>Z'+z.zone+' (≤'+z.upper+' ppm)</span><span>'+Math.floor(z.secs/60)+' min '+String(z.secs%60).padStart(2,'0')+' s · '+Math.round(z.secs/zt*100)+'%</span></div><div style="height:12px;background:#1a2432;border-radius:6px"><div style="height:12px;border-radius:6px;width:'+Math.round(z.secs/zt*100)+'%;background:'+['#41c77d','#7dd87d','#e0d13c','#e0a83c','#f26d6d','#c94df2','#4da3ff'][z.zone-1]+'"></div></div></div>').join('')}
  if(d.intervals?.length>1)h+='<h3>Intervalos / vueltas</h3>'+table(['Tipo','Distancia','Tiempo','Ritmo','FC media','FC máx','Cadencia'],
@@ -337,12 +336,10 @@ async function detail(id){
  if(rest.length)h+='<details><summary>Ver resto de campos técnicos ('+rest.length+')</summary>'+table(['Campo','Valor'],rest.map(([k,v])=>[k,Array.isArray(v)?v.join(', '):v]))+'</details>';
  $('dbody').innerHTML=h;$('detail').scrollIntoView({behavior:'smooth'});
  if(d.streams){const pts=d.streams.points,xl=pts.map(p=>p.km!=null?p.km.toFixed(1)+' km':Math.round(p.t/60)+' min');
-  chart($('dch1'),{xlabels:xl,ylabel:'Ritmo y FC',format:v=>Math.round(v),series:[
-   {name:'Ritmo',color:'#4da3ff',data:pts.map(p=>p.pace),format:paceFmt},
-   {name:'FC (ppm)',color:'#f26d6d',data:pts.map(p=>p.hr)}]});
-  chart($('dch2'),{xlabels:xl,ylabel:'Cadencia y altitud',series:[
-   {name:'Cadencia (pasos/min)',color:'#41c77d',data:pts.map(p=>p.cad?p.cad*2:null)},
-   {name:'Altitud (m)',color:'#e0a83c',data:pts.map(p=>p.alt)}]});}
+  chart($('dch1'),{xlabels:xl,ylabel:'Ritmo',format:paceFmt,series:[{name:'Ritmo',color:'#4da3ff',data:pts.map(p=>p.pace),format:paceFmt}]});
+  chart($('dch1b'),{xlabels:xl,ylabel:'FC (ppm)',series:[{name:'FC',color:'#f26d6d',data:pts.map(p=>p.hr)}]});
+  chart($('dch2'),{xlabels:xl,ylabel:'Cadencia (pasos/min)',series:[{name:'Cadencia',color:'#41c77d',data:pts.map(p=>p.cad?p.cad*2:null)}]});
+  chart($('dch3'),{xlabels:xl,ylabel:'Altitud (m)',series:[{name:'Altitud',color:'#e0a83c',data:pts.map(p=>p.alt)}]});}
 }
 
 const calState={mode:'month',cursor:new Date(),cache:{}};

@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.15.1";
+const VERSION    = "7.16.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3535,7 +3535,7 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
     const mon = mondayOf(d), sun = addDays(mon, 6);
     const [wData, acts, eData, cfg] = await Promise.all([
       callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest, newest: d })}`),
-      listActivities(addDays(d, -56), d),
+      listActivities(addDays(d, -252), d),
       callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: mon, newest: sun })}`).catch(() => []),
       getRunConfig().catch(() => null),
     ]);
@@ -3686,7 +3686,7 @@ app.get("/api/insights", requireAuth, async (req, res) => {
     const d = today();
     const [be, cfg, acts, eData, wData] = await Promise.all([
       computeBestEfforts(180, 60), getRunConfig().catch(() => null),
-      listActivities(addDays(d, -56), d),
+      listActivities(addDays(d, -252), d),
       callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`).catch(() => []),
       callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -180), newest: d })}`).catch(() => []),
     ]);
@@ -3745,6 +3745,36 @@ app.get("/api/insights", requireAuth, async (req, res) => {
         runs: acts.filter(isRun).length, km_8w: +(acts.filter(isRun).reduce((s, a) => s + (a.distance || 0), 0) / 1000).toFixed(1) },
       risk: { monotony: foster?.monotony ?? null, strain: foster?.strain ?? null,
         pain_recent: pain.filter(p => p.date > addDays(d, -14)).slice(-5) },
+      charts: (() => {
+        const runs = acts.filter(isRun);
+        const wk = (date) => { const x = new Date(date + "T12:00:00Z"); const dow = (x.getUTCDay() + 6) % 7; x.setUTCDate(x.getUTCDate() - dow); return x.toISOString().slice(0, 10); };
+        const weeks = [...new Set(acts.map(a => wk(actDate(a))))].sort().slice(-16);
+        const zoneWeeks = weeks.map(w => { const z = [0,0,0,0,0];
+          for (const a of acts.filter(a => wk(actDate(a)) === w)) { const zt = a.icu_hr_zone_times || a.hr_zone_times;
+            if (Array.isArray(zt)) zt.forEach((v, i) => { z[Math.min(i, 4)] += (Number(v) || 0) / 3600; }); }
+          return { week: w, zones_h: z.map(v => +v.toFixed(2)) }; });
+        const calWeeks = weeks.map(w => { const wa = acts.filter(a => wk(actDate(a)) === w);
+          return { week: w, calories: Math.round(wa.reduce((s2, a) => s2 + (a.calories || 0), 0)),
+            run_hours: +(wa.filter(isRun).reduce((s2, a) => s2 + (a.moving_time || 0), 0) / 3600).toFixed(2) }; });
+        const dailyKm = {}; for (const a of runs) dailyKm[actDate(a)] = (dailyKm[actDate(a)] || 0) + (a.distance || 0) / 1000;
+        const mileage = []; for (let i = 179; i >= 0; i--) { const day = addDays(d, -i);
+          let sum7 = 0; for (let k = 0; k < 7; k++) sum7 += dailyKm[addDays(day, -k)] || 0;
+          mileage.push({ date: day, km: +(dailyKm[day] || 0).toFixed(1), km7: +sum7.toFixed(1) }); }
+        const months = [...new Set(runs.map(a => actDate(a).slice(0, 7)))].sort().slice(-9).map(m => {
+          const ma = runs.filter(a => actDate(a).startsWith(m));
+          const km = ma.reduce((s2, a) => s2 + (a.distance || 0), 0) / 1000;
+          const zt = [0,0,0,0,0]; for (const a of ma) { const z = a.icu_hr_zone_times || a.hr_zone_times;
+            if (Array.isArray(z)) z.forEach((v, i) => { zt[Math.min(i, 4)] += Number(v) || 0; }); }
+          const zTot = zt.reduce((a, b) => a + b, 0);
+          return { month: m, sessions: ma.length, km: +km.toFixed(0), avg_km: +(km / ma.length).toFixed(1),
+            max_km: +(Math.max(...ma.map(a => (a.distance || 0) / 1000))).toFixed(0),
+            climb: Math.round(ma.reduce((s2, a) => s2 + (a.total_elevation_gain || 0), 0)),
+            hours: +(ma.reduce((s2, a) => s2 + (a.moving_time || 0), 0) / 3600).toFixed(1),
+            calories: Math.round(ma.reduce((s2, a) => s2 + (a.calories || 0), 0)),
+            z12_pct: zTot ? Math.round((zt[0] + zt[1]) / zTot * 100) : null }; });
+        return { zone_weeks: zoneWeeks, cal_weeks: calWeeks, mileage, months,
+          resting: wl.filter(w => w.restingHR > 0).map(w => ({ date: w.id, hr: w.restingHR })) };
+      })(),
     });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
