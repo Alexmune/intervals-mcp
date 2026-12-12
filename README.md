@@ -43,6 +43,7 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 | `PORT` | No | Puerto (Railway lo asigna automáticamente) |
 | `STREAM_CACHE_MAX` | No | Máximo de streams en caché (default 50) |
 | `INTERVALS_BASE_URL` | No | URL base alternativa de la API (pruebas) |
+| `INTERVALS_TIMEOUT_MS` | No | Timeout de cada petición a intervals en ms (default 25000) |
 
 ### Migración a v7.3.0
 
@@ -55,6 +56,14 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.4.0
+- **Tres herramientas nuevas (21 en total)**, genéricas y sin escritura en intervals:
+  - `get_macrocycle`: vista de macrociclo desde los objetivos que pasa el cliente (`goals` con nombre, fecha y prioridad; el servidor no guarda ninguno). Semanas hasta cada objetivo, fase sugerida según umbrales genéricos (recuperación post-carrera ≤14 días; taper ≤3 semanas; específico ≤8; construcción ≤16; base ≤26; general más allá), volumen/carga recientes reales frente a lo esperable en la fase, CTL/ATL/TSB e hitos genéricos.
+  - `analyze_threshold_test`: interpreta uno o dos esfuerzos máximos de test y propone CS, D', VAM estimada, LTHR sugerida y zonas, con avisos de calidad del test y los parámetros listos para `update_sport_settings`. No escribe nada.
+  - `get_adaptation_proposal`: cruza semáforo, plan vs hecho de la semana, carga reciente y sesiones restantes, y devuelve cambios concretos (mover/recortar/sustituir/mantener) con motivo y la llamada exacta para aplicarlos tras confirmación. Reglas parametrizables: fechas intocables, eventos clave protegidos y subida máxima de carga. No escribe nada.
+- **Tests automáticos** (`npm test`): mock local de la API de intervals con datos inventados y tests de integración MCP de las herramientas principales, las tres nuevas, reintentos, timeout y validación. Sin credenciales reales.
+- **Robustez:** los reintentos ante 429/5xx/red solo se aplican a lecturas (GET); las escrituras no se reintentan para no duplicar eventos. Timeout configurable en las peticiones a intervals. Validación de entradas endurecida (fechas reales, rangos numéricos). `update_event` conserva la hora original al mover un evento de día. Al actualizar una actividad se invalidan también sus streams/intervalos/tramos en caché.
 
 ## Novedades v7.3.0
 - **Despersonalización:** ningún dato del atleta queda en el código ni en este README. Ritmo objetivo, fecha y nombre de la carrera objetivo y zona horaria se configuran solo con variables de entorno (`TARGET_PACE`, `RACE_DATE`, `RACE_NAME`, `TIMEZONE`); ver la nota de migración. Sin ritmo objetivo configurado ni pasado como parámetro, los análisis de bloque a ritmo objetivo se omiten y `get_mp_trend` lo pide en vez de asumir uno.
@@ -149,7 +158,7 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
-## Tools disponibles (18)
+## Tools disponibles (21)
 
 | Uso | Herramienta |
 |---|---|
@@ -158,7 +167,8 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 | Revisión dominical | `get_weekly_review` · `get_mp_trend` · `project_fitness` |
 | Planificación | `create_events` · `update_event` · `delete_event` · `get_events` |
 | Datos | `get_athlete` · `get_activities` · `get_activity_data` · `get_wellness` · `get_fitness` · `update_wellness` |
-| Controles y umbrales | `get_best_efforts` · `update_sport_settings` |
+| Controles y umbrales | `get_best_efforts` · `update_sport_settings` · `analyze_threshold_test` |
+| Planificación del ciclo | `get_macrocycle` · `get_adaptation_proposal` |
 
 ## Formato de workout estructurado
 

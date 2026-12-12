@@ -12,11 +12,12 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.3.0";
+const VERSION    = "7.4.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
 const RACE_NAME  = (process.env.RACE_NAME || "").trim() || null;
+const INTERVALS_TIMEOUT_MS = Math.max(100, Number(process.env.INTERVALS_TIMEOUT_MS) || 25000);
 
 if (!API_KEY || !ATHLETE_ID) {
   console.error("❌ Missing INTERVALS_API_KEY or INTERVALS_ATHLETE_ID");
@@ -24,7 +25,7 @@ if (!API_KEY || !ATHLETE_ID) {
 }
 
 // ─── Intervals API helper ─────────────────────────────────────────────────────
-// Límite de peticiones simultáneas a intervals + reintentos ante 429/5xx
+// Límite de peticiones simultáneas a intervals + reintentos ante 429/5xx (solo GET) + timeout
 const MAX_CONCURRENT = 3;
 let inFlight = 0; const waiters = [];
 async function acquireSlot() {
@@ -47,16 +48,21 @@ async function callIntervals(path, method = "GET", body = null) {
     },
   };
   if (body) options.body = JSON.stringify(body);
-  const MAX_RETRIES = 4;
+  // Solo se reintentan lecturas: reintentar una escritura tras un fallo de red
+  // podría duplicar eventos si la petición original sí llegó a intervals.
+  const MAX_RETRIES = method === "GET" ? 4 : 0;
   for (let attempt = 0; ; attempt++) {
     await acquireSlot();
     let res;
-    try { res = await fetch(`${BASE_URL}${path}`, options); }
-    catch (e) {
+    try {
+      res = await fetch(`${BASE_URL}${path}`, { ...options, signal: AbortSignal.timeout(INTERVALS_TIMEOUT_MS) });
+    } catch (e) {
       releaseSlot();
       if (attempt < MAX_RETRIES) { await sleep(500 * 2 ** attempt); continue; }
-      console.warn(`⚠️ intervals ${method} ${path.split("?")[0]}: ${e.message}`);
-      throw e;
+      const msg = e.name === "TimeoutError" || e.name === "AbortError"
+        ? `timeout tras ${INTERVALS_TIMEOUT_MS} ms` : e.message;
+      console.warn(`⚠️ intervals ${method} ${path.split("?")[0]}: ${msg}`);
+      throw new Error(`Intervals API: ${msg}`);
     }
     releaseSlot();
     if (res.ok) {
@@ -88,11 +94,20 @@ const addDays  = (ds, n) => { const d = new Date(`${ds}T12:00:00Z`); d.setUTCDat
 const dayOfWeek= (ds) => new Date(`${ds}T12:00:00Z`).getUTCDay(); // 0=Dom, 6=Sáb
 const mondayOf = (ds) => { const d = dayOfWeek(ds); return addDays(ds, d === 0 ? -6 : 1 - d); };
 
+// Validación de entradas: fechas reales YYYY-MM-DD (no solo formato)
+const isValidDateStr = (ds) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ds || "")) return false;
+  const d = new Date(`${ds}T12:00:00Z`);
+  return !isNaN(d) && d.toISOString().split("T")[0] === ds;
+};
+const dateStr = z.string().refine(isValidDateStr, "Fecha no válida: usa YYYY-MM-DD real");
+const daysBetween = (a, b) => Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000);
+
 function safeRange(oldest, newest, maxDays = 60) {
   const end  = newest || today();
   const start= oldest || daysAgo(maxDays);
   const diff = (new Date(end) - new Date(start)) / 86400000;
-  return diff > maxDays ? { oldest: daysAgo(maxDays), newest: end } : { oldest: start, newest: end };
+  return diff > maxDays ? { oldest: addDays(end, -maxDays), newest: end } : { oldest: start, newest: end };
 }
 
 function toArray(data, key) {
@@ -133,11 +148,12 @@ function fmtSleep(secs) {
 // Segundos → m:ss
 function fmtSecs(secs) {
   if (secs == null || isNaN(secs)) return "N/A";
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  const s = Math.round(secs % 60);
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s === 60 ? 59 : s).padStart(2, "0")}`;
-  return `${m}:${String(s === 60 ? 59 : s).padStart(2, "0")}`;
+  const total = Math.round(secs);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 // "5:00" → 3.333 m/s
@@ -285,6 +301,74 @@ function bestEffort(time, rawDist, targetM) {
   return best === Infinity ? null : best;
 }
 
+// ─── Macrociclo, test de umbral y adaptación (herramientas genéricas) ────────
+// Ninguna escribe en intervals: analizan y proponen. Todo parámetro personal
+// (objetivos, fechas, reglas) entra por parámetros de la herramienta.
+
+// Fase genérica según días al objetivo principal. Umbrales orientativos,
+// documentados en la descripción de get_macrocycle y en el README.
+function macrocyclePhase(daysToGoal, daysSinceLastRace = null) {
+  if (daysToGoal < 0) return { key: "recovery", name: "recuperación", focus: "recuperar, sin impacto progresivo hasta estar al 100%" };
+  if (daysSinceLastRace != null && daysSinceLastRace >= 0 && daysSinceLastRace <= 14 && daysToGoal > 21)
+    return { key: "recovery", name: "recuperación post-carrera", focus: "descanso activo y reconstrucción suave antes de construir" };
+  if (daysToGoal <= 21) return { key: "taper", name: "taper / afinamiento", focus: "reducir volumen manteniendo algo de intensidad; llegar fresco" };
+  if (daysToGoal <= 56) return { key: "specific", name: "específico", focus: "sesiones clave a ritmo del objetivo y tiradas específicas" };
+  if (daysToGoal <= 112) return { key: "build", name: "construcción", focus: "progresión de volumen y carga con semanas de descarga" };
+  if (daysToGoal <= 182) return { key: "base", name: "base", focus: "volumen aeróbico, fuerza y consistencia" };
+  return { key: "general", name: "preparación general", focus: "base amplia y objetivos intermedios sin interferir con el principal" };
+}
+
+const loadOf = (a) => firstDefined(a.icu_training_load, a.tss) || 0;
+
+// Volumen/carga semanales de las últimas N semanas completas o en curso
+function weeklyTotals(acts, refDate, nWeeks) {
+  const out = [];
+  for (let k = nWeeks - 1; k >= 0; k--) {
+    const mon = addDays(mondayOf(refDate), -7 * k);
+    const sun = addDays(mon, 6);
+    const wa = acts.filter(a => { const d = actDate(a); return d >= mon && d <= sun && d <= refDate; });
+    out.push({
+      mon, km: wa.filter(isRun).reduce((s, a) => s + (a.distance || 0), 0) / 1000,
+      load: wa.reduce((s, a) => s + loadOf(a), 0),
+      sessions: wa.length, runs: wa.filter(isRun).length,
+    });
+  }
+  return out;
+}
+
+// Esfuerzo de test deducido de una actividad: explícito > intervalo principal > actividad completa
+async function resolveTestEffort(eff) {
+  const a = await fetchActivity(eff.activity_id);
+  if (!a || !a.id) throw new Error(`actividad ${eff.activity_id} no encontrada`);
+  const iv = await fetchIntervals(a.id).catch(() => null);
+  const ivs = usefulIntervals(iv?.icu_intervals);
+  // Intervalo principal: el más rápido de al menos 2 min (o el más largo si ninguno llega)
+  const cand = ivs.filter(x => ivSecs(x) >= 120);
+  const main = (cand.length ? cand : ivs).slice().sort((x, y) =>
+    ((y.distance || 0) / Math.max(1, ivSecs(y))) - ((x.distance || 0) / Math.max(1, ivSecs(x))))[0] || null;
+  let secs = eff.duration_secs ?? (main ? ivSecs(main) : (a.moving_time || a.elapsed_time || null));
+  let dist = eff.distance_m ?? (main ? main.distance : (a.distance || null));
+  const source = (eff.duration_secs != null || eff.distance_m != null) ? "parámetros explícitos"
+    : main ? "intervalo principal de la actividad" : "actividad completa";
+  if (!secs || !dist) throw new Error(`no se puede deducir duración/distancia de la actividad ${eff.activity_id}; pasa duration_secs y distance_m`);
+  const hrAvg = main?.average_heartrate ?? a.average_heartrate ?? null;
+  const hrMax = main?.max_heartrate ?? a.max_heartrate ?? null;
+  return {
+    activity_id: String(a.id), label: eff.label || a.name || String(a.id), date: actDate(a),
+    secs, dist, speed: dist / secs, pace: secs / (dist / 1000), hrAvg, hrMax, source,
+    temp: firstDefined(a.average_temp, a.temp), rpe: firstDefined(a.icu_rpe, a.perceived_exertion),
+  };
+}
+
+// Zonas de ritmo derivadas de una CS (mismos % que get_athlete)
+function paceZonesFromCs(csSecs) {
+  const Z = [["Z1", 0, 77.5], ["Z2", 78.5, 87.7], ["Z3", 88.7, 94.3], ["Z4", 95.3, 100], ["Z5a", 101, 103.4], ["Z5b", 104.4, 111.5], ["Z5c", 112.5, 999]];
+  return Z.map(([n, lo, hi]) => lo === 0 ? `${n} >${fmtSecs(csSecs / (hi / 100))}`
+    : hi >= 999 ? `${n} <${fmtSecs(csSecs / (lo / 100))}`
+    : `${n} ${fmtSecs(csSecs / (hi / 100))}-${fmtSecs(csSecs / (lo / 100))}`).join(" · ");
+}
+
+
 // ─── MCP Server factory ───────────────────────────────────────────────────────
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -375,7 +459,8 @@ async function listActivities(oldest, newest) {
 
 function invalidateActivity(activity_id) {
   const id = cleanId(activity_id);
-  dataCache.del(k => k === `act:${id}` || k.startsWith("acts:"));
+  dataCache.del(k => k === `act:${id}` || k === `iv:${id}` || k.startsWith("acts:") || k.startsWith("mp:"));
+  streamCache.del(k => k === `st:${id}`);
 }
 
 // ─── Utilidades de ritmo ─────────────────────────────────────────────────────
@@ -800,7 +885,7 @@ function createServer() {
 
   srv.tool("get_daily_briefing",
     "ONE-CALL morning report with a readiness traffic light (green/amber/red + concrete action for today's planned session, from HRV vs range, 7-day HRV trend, resting HR, sleep, TSB and yesterday's RPE), plus today's HRV vs 30-day baseline (mean ± SD), resting HR, sleep (Xh XXmin), CTL/ATL/TSB, ramp rate, today's and tomorrow's planned workouts, last activity, week-to-date km, and automatic alerts. Use this instead of calling wellness+fitness+events+activities separately.",
-    { date: z.string().optional().describe("Fecha YYYY-MM-DD (default: hoy, hora local del atleta)") },
+    { date: dateStr.optional().describe("Fecha YYYY-MM-DD (default: hoy, hora local del atleta)") },
     async ({ date }) => {
       try {
         const d = date || today();
@@ -912,8 +997,8 @@ function createServer() {
     "ONE-CALL post-workout analysis (default: latest activity). Returns metrics, GAP, planned-vs-done, HR zones, rep-by-rep compliance against the planned workout's pace targets and HR targets (Z1-Z2 HR, bpm, %LTHR), target-pace block (auto-detected, or from_km/to_km; target pace from the target_pace parameter or the TARGET_PACE env var) with HR normalised to the target pace and decoupling, whole-run decoupling, compact km splits, RPE/feel/notes.",
     {
       activity_id: z.string().optional().describe("ID de la actividad (default: la última registrada)"),
-      mp_from_km:  z.number().optional().describe("Inicio del bloque a ritmo objetivo en km (si no, se detecta solo)"),
-      mp_to_km:    z.number().optional().describe("Fin del bloque a ritmo objetivo en km"),
+      mp_from_km:  z.number().min(0).max(500).optional().describe("Inicio del bloque a ritmo objetivo en km (si no, se detecta solo)"),
+      mp_to_km:    z.number().min(0).max(500).optional().describe("Fin del bloque a ritmo objetivo en km"),
       target_pace: z.string().optional().describe("Ritmo objetivo m:ss/km (default: variable TARGET_PACE del servidor; sin ritmo objetivo no se detecta bloque)"),
       splits:      z.boolean().optional().describe("Incluir splits por km (default: true)"),
     },
@@ -1029,7 +1114,7 @@ function createServer() {
   srv.tool("get_weekly_review",
     "ONE-CALL Sunday review of a Monday–Sunday week: planned vs done day by day, km/load vs the previous 4 weeks (% change), HRV/sleep/resting-HR vs 30-day baseline, CTL/ATL/TSB change, key sessions (rep compliance, target-pace blocks with HR normalised to the target pace and decoupling), missing RPE, next week's plan status, race countdown (if RACE_DATE is configured) and the target-pace trend summary. Replaces ~9 separate calls.",
     {
-      week_start: z.string().optional().describe("Lunes YYYY-MM-DD (default: semana en curso si hoy es sábado o domingo; si no, la anterior)"),
+      week_start: dateStr.optional().describe("Lunes YYYY-MM-DD (default: semana en curso si hoy es sábado o domingo; si no, la anterior)"),
       include_mp_trend: z.boolean().optional().describe("Añadir el resumen de get_mp_trend (default: true; requiere ritmo objetivo)"),
       target_pace: z.string().optional().describe("Ritmo objetivo m:ss/km (default: variable TARGET_PACE del servidor)"),
     },
@@ -1200,11 +1285,11 @@ function createServer() {
   srv.tool("get_activities",
     "List activities (distance, pace, HR, load, RPE, IDs) — or, with by_week, weekly totals (km, sessions, time, load) Monday–Sunday.",
     {
-      oldest:  z.string().optional().describe("YYYY-MM-DD (default: hace 30 días)"),
-      newest:  z.string().optional().describe("YYYY-MM-DD (default: hoy)"),
-      limit:   z.number().optional().describe("Máximo de actividades (default: 20)"),
+      oldest:  dateStr.optional().describe("YYYY-MM-DD (default: hace 30 días)"),
+      newest:  dateStr.optional().describe("YYYY-MM-DD (default: hoy)"),
+      limit:   z.number().int().min(1).max(200).optional().describe("Máximo de actividades (default: 20)"),
       by_week: z.boolean().optional().describe("Totales por semana lunes-domingo en lugar de la lista"),
-      weeks:   z.number().optional().describe("Con by_week: semanas hacia atrás (default: 8, máx: 26)"),
+      weeks:   z.number().int().min(1).max(26).optional().describe("Con by_week: semanas hacia atrás (default: 8, máx: 26)"),
     },
     async ({ oldest, newest, limit = 20, by_week = false, weeks = 8 }) => {
       try {
@@ -1241,8 +1326,8 @@ function createServer() {
     {
       activity_id: z.string().describe("ID de la actividad"),
       view:    z.enum(["splits", "intervals", "decoupling", "zones"]).optional().describe("default: splits"),
-      from_km: z.number().optional().describe("decoupling: inicio del tramo en km"),
-      to_km:   z.number().optional().describe("decoupling: fin del tramo en km"),
+      from_km: z.number().min(0).max(500).optional().describe("decoupling: inicio del tramo en km"),
+      to_km:   z.number().min(0).max(500).optional().describe("decoupling: fin del tramo en km"),
     },
     async ({ activity_id, view = "splits", from_km, to_km }) => {
       try {
@@ -1296,9 +1381,9 @@ function createServer() {
   srv.tool("get_wellness",
     "Wellness by day: HRV, resting HR, sleep, VO2max, weight, subjective scores. With raw_date: dump every raw field for that day (debug).",
     {
-      start_date: z.string().optional().describe("YYYY-MM-DD (default: hace 14 días)"),
-      end_date:   z.string().optional().describe("YYYY-MM-DD (default: hoy)"),
-      raw_date:   z.string().optional().describe("YYYY-MM-DD: volcar todos los campos de ese día"),
+      start_date: dateStr.optional().describe("YYYY-MM-DD (default: hace 14 días)"),
+      end_date:   dateStr.optional().describe("YYYY-MM-DD (default: hoy)"),
+      raw_date:   dateStr.optional().describe("YYYY-MM-DD: volcar todos los campos de ese día"),
     },
     async ({ start_date, end_date, raw_date }) => {
       try {
@@ -1324,9 +1409,9 @@ function createServer() {
   srv.tool("get_fitness",
     "CTL (fitness), ATL (fatigue), TSB (form) and ramp rate: daily for the last 14 days, or with weeks=N the weekly trend (Sunday values) over N weeks.",
     {
-      start_date: z.string().optional().describe("YYYY-MM-DD (default: hace 42 días)"),
-      end_date:   z.string().optional().describe("YYYY-MM-DD (default: hoy)"),
-      weeks:      z.number().optional().describe("Tendencia semanal de N semanas (máx 52)"),
+      start_date: dateStr.optional().describe("YYYY-MM-DD (default: hace 42 días)"),
+      end_date:   dateStr.optional().describe("YYYY-MM-DD (default: hoy)"),
+      weeks:      z.number().int().min(1).max(52).optional().describe("Tendencia semanal de N semanas (máx 52)"),
     },
     async ({ start_date, end_date, weeks }) => {
       try {
@@ -1354,8 +1439,8 @@ function createServer() {
   srv.tool("get_events",
     "Planned workouts/events from the calendar (with their full workout text), or one event by event_id.",
     {
-      start_date: z.string().optional().describe("YYYY-MM-DD (default: hoy)"),
-      end_date:   z.string().optional().describe("YYYY-MM-DD (default: +21 días)"),
+      start_date: dateStr.optional().describe("YYYY-MM-DD (default: hoy)"),
+      end_date:   dateStr.optional().describe("YYYY-MM-DD (default: +21 días)"),
       event_id:   z.string().optional().describe("Un evento concreto por su ID"),
     },
     async ({ start_date, end_date, event_id }) => {
@@ -1381,14 +1466,14 @@ function createServer() {
     "Create one or many calendar events in ONE call (a whole week on Sundays). Each event: date, name, type (Run/WeightTraining/…), description in intervals.icu workout text format, optional duration_mins, distance_km, load, time (HH:MM). Default time: Saturday 09:00, other days 19:00. Strength-session duration is fixed automatically.",
     {
       events: z.array(z.object({
-        date:          z.string().describe("YYYY-MM-DD"),
+        date:          dateStr.describe("YYYY-MM-DD"),
         name:          z.string(),
         type:          z.string().optional().describe("Run (default), WeightTraining, Ride, Swim…"),
         description:   z.string().optional().describe("Estructura del entreno en formato intervals.icu"),
-        duration_mins: z.number().optional(),
-        distance_km:   z.number().optional(),
-        load:          z.number().optional(),
-        time:          z.string().optional().describe("HH:MM para sobrescribir la hora por defecto"),
+        duration_mins: z.number().positive().max(1440).positive().max(1440).optional(),
+        distance_km:   z.number().positive().max(500).optional(),
+        load:          z.number().min(0).max(2000).min(0).max(2000).optional(),
+        time:          z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe("HH:MM para sobrescribir la hora por defecto"),
         category:      z.enum(["WORKOUT", "RACE_A", "RACE_B", "RACE_C", "NOTE"]).optional().describe("default: WORKOUT (carreras: RACE_A/B/C)"),
       })).min(1).max(30),
     },
@@ -1440,7 +1525,7 @@ function createServer() {
       event_id:      z.string().describe("Event ID to update (from get_events [ID:xxx])"),
       name:          z.string().optional().describe("New workout name"),
       description:   z.string().optional().describe("New description (use intervals.icu workout format with - steps)"),
-      date:          z.string().optional().describe("New date YYYY-MM-DD"),
+      date:          dateStr.optional().describe("New date YYYY-MM-DD"),
       load:          z.number().optional().describe("New target TSS/load"),
       duration_mins: z.number().optional().describe("New planned duration in minutes"),
     },
@@ -1453,7 +1538,13 @@ function createServer() {
           ...(duration_mins && { moving_time: duration_mins * 60 }),
         };
         if (date) {
-          const startTime = dayOfWeek(date) === 6 ? "09:00:00" : "19:00:00";
+          // Conservar la hora original del evento si se puede leer; si no, hora por defecto
+          let startTime = dayOfWeek(date) === 6 ? "09:00:00" : "19:00:00";
+          try {
+            const cur = await callIntervals(`/athlete/${ATHLETE_ID}/events/${event_id}`);
+            const m = String(cur?.start_date_local || "").match(/T(\d{2}:\d{2}(?::\d{2})?)/);
+            if (m) startTime = m[1].length === 5 ? `${m[1]}:00` : m[1];
+          } catch (_) {}
           body.start_date_local = `${date}T${startTime}`;
         }
         await callIntervals(`/athlete/${ATHLETE_ID}/events/${event_id}`, "PUT", body);
@@ -1514,16 +1605,16 @@ function createServer() {
   srv.tool("update_wellness",
     "Update wellness for a day: HRV, resting HR, sleep, weight, fatigue, mood, motivation, soreness, notes",
     {
-      date:        z.string().describe("Date YYYY-MM-DD"),
-      hrv:         z.number().optional(),
-      resting_hr:  z.number().optional(),
-      sleep_secs:  z.number().optional().describe("Seconds (7h=25200)"),
-      sleep_score: z.number().optional().describe("0-100"),
-      weight:      z.number().optional().describe("kg"),
-      fatigue:     z.number().optional().describe("1-10"),
-      mood:        z.number().optional().describe("1-10"),
-      motivation:  z.number().optional().describe("1-10"),
-      soreness:    z.number().optional().describe("1-10"),
+      date:        dateStr.describe("Date YYYY-MM-DD"),
+      hrv:         z.number().positive().max(500).optional(),
+      resting_hr:  z.number().positive().max(220).optional(),
+      sleep_secs:  z.number().min(0).max(86400).optional().describe("Seconds (7h=25200)"),
+      sleep_score: z.number().min(0).max(100).optional().describe("0-100"),
+      weight:      z.number().positive().max(500).optional().describe("kg"),
+      fatigue:     z.number().min(1).max(10).optional().describe("1-10"),
+      mood:        z.number().min(1).max(10).optional().describe("1-10"),
+      motivation:  z.number().min(1).max(10).optional().describe("1-10"),
+      soreness:    z.number().min(1).max(10).optional().describe("1-10"),
       notes:       z.string().optional(),
     },
     async ({ date, hrv, resting_hr, sleep_secs, sleep_score, weight, fatigue, mood, motivation, soreness, notes }) => {
@@ -1552,12 +1643,12 @@ function createServer() {
   srv.tool("update_sport_settings",
     "Update running thresholds in intervals.icu after a test or race: LTHR, max HR, threshold pace / Critical Speed (m:ss per km), D'. HR zones are rescaled proportionally to the new LTHR. All analysis tools use the new zones automatically.",
     {
-      lthr:           z.number().optional().describe("Nueva FC umbral (bpm)"),
-      max_hr:         z.number().optional().describe("Nueva FC máxima (bpm)"),
+      lthr:           z.number().positive().max(230).optional().describe("Nueva FC umbral (bpm)"),
+      max_hr:         z.number().positive().max(240).optional().describe("Nueva FC máxima (bpm)"),
       threshold_pace: z.string().optional().describe("Nuevo ritmo umbral / CS en formato m:ss por km (ej: '4:02')"),
-      d_prime:        z.number().optional().describe("Nuevo D' en metros"),
+      d_prime:        z.number().min(0).max(2000).optional().describe("Nuevo D' en metros"),
       rescale_hr_zones: z.boolean().optional().describe("Reescalar zonas FC al nuevo LTHR (default: true)"),
-      hr_zones:       z.array(z.number()).optional().describe("Fijar zonas FC explícitas: límites superiores en bpm, el último = FC máx. Ej: [140,155,170,185,200]"),
+      hr_zones:       z.array(z.number().positive().max(240)).min(3).max(10).optional().describe("Fijar zonas FC explícitas: límites superiores en bpm, el último = FC máx. Ej: [140,155,170,185,200]"),
     },
     async ({ lthr, max_hr, threshold_pace, d_prime, rescale_hr_zones = true, hr_zones }) => {
       try {
@@ -1610,8 +1701,8 @@ function createServer() {
   srv.tool("get_best_efforts",
     "Best efforts over standard distances (1k, 3k, 5k, 10k, 15k, half, 30k) computed from recent run streams, plus Riegel marathon predictions from the 10k and half. Slow (~10-30 s): use for monthly load reviews or after races, not daily.",
     {
-      days:           z.number().optional().describe("Días hacia atrás (default: 90, máx: 180)"),
-      max_activities: z.number().optional().describe("Máximo de actividades a analizar (default: 40, máx: 80)"),
+      days:           z.number().int().min(1).max(180).optional().describe("Días hacia atrás (default: 90, máx: 180)"),
+      max_activities: z.number().int().min(1).max(80).optional().describe("Máximo de actividades a analizar (default: 40, máx: 80)"),
     },
     async ({ days = 90, max_activities = 40 }) => {
       try {
@@ -1664,8 +1755,8 @@ function createServer() {
       target_pace: z.string().optional().describe("Ritmo objetivo m:ss/km (default: variable TARGET_PACE del servidor; obligatorio si no está definida)"),
       pace_fast:   z.string().optional().describe("Límite rápido de la banda m:ss/km, ritmo GAP (default: ritmo objetivo −11 s/km)"),
       pace_slow:   z.string().optional().describe("Límite lento de la banda m:ss/km, ritmo GAP (default: ritmo objetivo +9 s/km)"),
-      days:        z.number().optional().describe("Días hacia atrás (default: 90, máx: 180)"),
-      min_km:      z.number().optional().describe("Longitud mínima del tramo en km (default: 2)"),
+      days:        z.number().int().min(1).max(180).optional().describe("Días hacia atrás (default: 90, máx: 180)"),
+      min_km:      z.number().positive().max(100).optional().describe("Longitud mínima del tramo en km (default: 2)"),
       include_treadmill: z.boolean().optional().describe("Incluir cinta/VirtualRun (default: false)"),
     },
     async (args) => {
@@ -1682,10 +1773,10 @@ function createServer() {
   srv.tool("project_fitness",
     "Project CTL/ATL/TSB day by day until a date (default: next race). Uses actual loads so far, planned calendar events (their load, or estimated from duration with the athlete's own load-per-hour), and for weeks without planned events the weekly loads you pass (weekly_loads) or, by default, the average of the last 4 weeks. Reports the last 8 weeks of real load for calibration, a weekly table and the morning form (CTL/TSB) on key dates.",
     {
-      until:        z.string().optional().describe("Fecha final YYYY-MM-DD (default: variable RACE_DATE del servidor; obligatoria si no está definida)"),
-      weekly_loads: z.array(z.number()).optional().describe("Carga semanal (TSS) para cada semana SIN entrenos planificados, en orden. Si faltan semanas se repite la última"),
-      key_dates:    z.array(z.string()).optional().describe("Fechas clave YYYY-MM-DD para mostrar la forma de esa mañana (carreras)"),
-      day_pattern:  z.array(z.number()).length(7).optional().describe("Reparto de la carga semanal lun→dom (default: [0.13,0.18,0.05,0.17,0.13,0.34,0])"),
+      until:        dateStr.optional().describe("Fecha final YYYY-MM-DD (default: variable RACE_DATE del servidor; obligatoria si no está definida)"),
+      weekly_loads: z.array(z.number().min(0).max(5000)).max(104).optional().describe("Carga semanal (TSS) para cada semana SIN entrenos planificados, en orden. Si faltan semanas se repite la última"),
+      key_dates:    z.array(dateStr).optional().describe("Fechas clave YYYY-MM-DD para mostrar la forma de esa mañana (carreras)"),
+      day_pattern:  z.array(z.number().min(0).max(1)).length(7).optional().describe("Reparto de la carga semanal lun→dom (default: [0.13,0.18,0.05,0.17,0.13,0.34,0])"),
     },
     async ({ until, weekly_loads, key_dates, day_pattern }) => {
       try {
@@ -1818,6 +1909,265 @@ function createServer() {
     }
   );
 
+  srv.tool("get_macrocycle",
+    "Generic macrocycle view from goals you pass in (nothing is stored server-side): weeks to each goal, suggested phase for the main goal (recovery ≤14 d after a race; taper ≤3 weeks out; specific ≤8; build ≤16; base ≤26; general beyond), recent real volume/load from intervals vs what the phase calls for, current CTL/ATL/TSB, and generic milestones (test, B race, peak week, taper start). Pass goals from the athlete's own plan; without goals it asks for them instead of inventing any.",
+    {
+      goals: z.array(z.object({
+        name: z.string().describe("Nombre del objetivo (lo pone el cliente; no se guarda)"),
+        date: dateStr.describe("YYYY-MM-DD"),
+        priority: z.enum(["A", "B", "C"]).optional().describe("A = principal (default: B)"),
+        type: z.string().optional().describe("Tipo libre: maratón, 10k, triatlón…"),
+      })).max(20).optional().describe("Objetivos del atleta, desde su plan privado"),
+      reference_date: dateStr.optional().describe("Fecha de referencia YYYY-MM-DD (default: hoy)"),
+      last_race_date: dateStr.optional().describe("Última carrera disputada, para detectar recuperación post-carrera"),
+    },
+    async ({ goals, reference_date, last_race_date }) => {
+      try {
+        if (!goals?.length) return { content: [{ type: "text", text: "❌ Falta goals: pasa la lista de objetivos [{name, date, priority}] desde el plan del atleta. El servidor no guarda objetivos ni inventa ninguno." }] };
+        const ref = reference_date || today();
+        const sorted = goals.map(g => ({ ...g, priority: g.priority || "B", days: daysBetween(ref, g.date) }))
+          .sort((a, b) => a.date.localeCompare(b.date));
+        const future = sorted.filter(g => g.days >= 0);
+        const main = future.filter(g => g.priority === "A")[0] || future[0] || sorted[sorted.length - 1];
+        const sinceRace = last_race_date ? daysBetween(last_race_date, ref) : null;
+        const phase = macrocyclePhase(main.days, sinceRace);
+
+        const [acts, wData] = await Promise.all([
+          listActivities(addDays(ref, -35), ref),
+          callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(ref, -7), newest: ref })}`).catch(() => []),
+        ]);
+        const weeks = weeklyTotals(acts, ref, 5);
+        const cur = weeks[weeks.length - 1], prev = weeks.slice(0, -1);
+        const avgKm = mean(prev.map(w => w.km)), avgLoad = mean(prev.map(w => w.load));
+        const wl = toArray(wData, "wellness").filter(w => w.ctl != null && w.id <= ref).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        const fit = wl[wl.length - 1];
+
+        const L = [`🗓️ MACROCICLO — referencia ${ref}`, ``, `🎯 OBJETIVOS`];
+        sorted.forEach(g => L.push(`   ${g.date} · ${g.name}${g.type ? ` (${g.type})` : ""} [${g.priority}] — ${g.days < 0 ? `hace ${-g.days} días` : g.days === 0 ? "HOY" : `en ${g.days} días (${(g.days / 7).toFixed(1)} semanas)`}${g === main ? " ← principal" : ""}`));
+        L.push(``, `🧭 FASE SUGERIDA: ${phase.name} — ${phase.focus}`);
+        L.push(`   Umbrales genéricos: taper ≤3 sem · específico ≤8 · construcción ≤16 · base ≤26 · general >26 (al objetivo principal).`);
+
+        L.push(``, `📏 VOLUMEN Y CARGA RECIENTES (reales, intervals)`);
+        weeks.forEach((w, i) => L.push(`   sem ${w.mon}: ${w.km.toFixed(1)} km · carga ${fmt0(w.load)} · ${w.runs} carreras${i === weeks.length - 1 ? " (en curso)" : ""}`));
+        if (fit) L.push(`   CTL ${fmt1(fit.ctl)} · ATL ${fmt1(fit.atl)} · TSB ${fmt1(fit.ctl - fit.atl)} (${fit.id})`);
+
+        // Lectura frente a la fase (reglas genéricas, sin prescribir km concretos)
+        const notes = [];
+        if (avgLoad > 0 && cur.load > avgLoad * 1.15 && phase.key !== "recovery")
+          notes.push(`la carga de la semana en curso ya supera en >15% la media de las 4 anteriores: vigilar progresión`);
+        if (phase.key === "taper" && avgLoad > 0 && cur.load > avgLoad * 0.85)
+          notes.push(`en taper la carga debería bajar con claridad frente a las semanas previas; de momento no se ve esa descarga`);
+        if (phase.key === "recovery" && cur.km > 0)
+          notes.push(`en recuperación el volumen debería ser mínimo o sin impacto hasta cumplir los criterios del plan del atleta`);
+        if ((phase.key === "base" || phase.key === "build") && avgKm > 0 && cur.km < avgKm * 0.6)
+          notes.push(`volumen muy por debajo de la tendencia en fase de ${phase.name}: si no es semana de descarga o interrupción, hay margen de progresión`);
+        if (phase.key === "specific")
+          notes.push(`en específico, las sesiones que mandan son las clave a ritmo del objetivo y la tirada específica; el resto protege esas sesiones`);
+        L.push(``, `🔍 LECTURA`, ...(notes.length ? notes.map(n => `   • ${n}`) : [`   • Sin desvíos evidentes frente a lo esperable en fase de ${phase.name}.`]));
+
+        if (main.days > 0) {
+          const ms = [
+            ["test de recalibración (si el plan lo contempla)", addDays(main.date, -63)],
+            ["carrera B / ensayo", addDays(main.date, -35)],
+            ["semana pico", addDays(main.date, -21)],
+            ["inicio de taper", addDays(main.date, -18)],
+          ].filter(([, d]) => d > ref);
+          if (ms.length) L.push(``, `📌 HITOS GENÉRICOS hacia ${main.name}`, ...ms.map(([n, d]) => `   ${d} · ${n}`));
+        }
+        L.push(``, JSON.stringify({ reference_date: ref, main_goal: { name: main.name, date: main.date, days: main.days }, phase: phase.key, weeks }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_macrocycle: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("analyze_threshold_test",
+    "Analyse one or two maximal test efforts (activity IDs) and PROPOSE thresholds — writes nothing. With two efforts of different duration it computes Critical Speed and D' (CS=(d2-d1)/(t2-t1)), estimates VAM from a short maximal effort, derives pace zones and suggests update_sport_settings parameters, with test-quality warnings (efforts too similar/short/long, implausible D', low HR, heat). Effort duration/distance are taken from explicit parameters, else the main interval of the activity, else the whole activity. With one effort it gives the estimate possible and says which second effort is missing.",
+    {
+      efforts: z.array(z.object({
+        activity_id: z.string().describe("ID de la actividad del test"),
+        duration_secs: z.number().positive().max(7200).optional().describe("Duración del esfuerzo máximo si no se deduce bien"),
+        distance_m: z.number().positive().max(100000).optional().describe("Distancia del esfuerzo máximo en metros si no se deduce bien"),
+        label: z.string().optional().describe("Etiqueta libre, ej. 'corto' / 'largo'"),
+      })).min(1).max(2).describe("Uno o dos esfuerzos máximos de test"),
+    },
+    async ({ efforts }) => {
+      try {
+        const es = [];
+        for (const e of efforts) es.push(await resolveTestEffort(e));
+        es.sort((a, b) => a.secs - b.secs);
+        const cfg = await getRunConfig().catch(() => null);
+        const warnings = [];
+        const L = [`🧪 ANÁLISIS DE TEST — propuesta, no se ha escrito nada en intervals`, ``];
+        es.forEach(e => L.push(`   ${e.label} (${e.date}) [ID:${e.activity_id}]: ${fmtSecs(e.secs)} · ${(e.dist / 1000).toFixed(2)} km · ${fmtSecs(e.pace)}/km${e.hrAvg ? ` · FC ${fmt0(e.hrAvg)}/${fmt0(e.hrMax)}` : ""} · fuente: ${e.source}`));
+        es.forEach(e => {
+          if (e.secs < 180) warnings.push(`${e.label}: esfuerzo de ${fmtSecs(e.secs)} demasiado corto para CS (mínimo orientativo 3 min); sirve como referencia de velocidad, no de umbral`);
+          if (e.secs > 1800) warnings.push(`${e.label}: esfuerzo de ${fmtSecs(e.secs)} demasiado largo para el modelo CS/D' (máximo orientativo 30 min)`);
+          if (e.temp != null && e.temp >= 28) warnings.push(`${e.label}: ${fmt0(e.temp)}°C; el calor deprime el resultado, interpretarlo como suelo, no como techo`);
+          if (cfg?.max_hr && e.hrMax && e.hrMax < cfg.max_hr * 0.85) warnings.push(`${e.label}: FC máxima del esfuerzo (${fmt0(e.hrMax)}) muy por debajo de la FC máx configurada (${cfg.max_hr}); ¿esfuerzo realmente máximo?`);
+        });
+
+        let proposal = null;
+        if (es.length === 2) {
+          const [a, b] = es;
+          if (b.secs / a.secs < 1.4) warnings.push(`esfuerzos demasiado parecidos en duración (${fmtSecs(a.secs)} vs ${fmtSecs(b.secs)}): el cálculo de CS/D' es inestable; mejor ratio ≥1,8 (ej. 4-6 min y 10-15 min)`);
+          if (Math.abs(daysBetween(a.date, b.date)) > 21) warnings.push(`esfuerzos separados ${Math.abs(daysBetween(a.date, b.date))} días: la forma puede haber cambiado entre ambos`);
+          if (b.speed >= a.speed) warnings.push(`el esfuerzo largo no es más lento que el corto: o el corto no fue máximo o hay error de distancia/duración`);
+          const cs = (b.dist - a.dist) / (b.secs - a.secs);
+          const dPrime = a.dist - cs * a.secs;
+          if (cs > 0) {
+            const csSecs = 1000 / cs;
+            if (csSecs < 150 || csSecs > 480) warnings.push(`CS resultante ${fmtSecs(csSecs)}/km fuera de rango plausible: revisar datos del test`);
+            if (dPrime < 0) warnings.push(`D' negativo (${fmt0(dPrime)} m): el esfuerzo corto probablemente no fue máximo o el largo fue demasiado bueno`);
+            if (dPrime > 400) warnings.push(`D' muy alto (${fmt0(dPrime)} m): típico si el esfuerzo corto fue desproporcionadamente bueno o el largo flojo`);
+            const vam = a.secs >= 180 && a.secs <= 480 ? a.speed : null;
+            const lthr = b.secs >= 600 && b.hrAvg ? Math.round(b.hrAvg) : null;
+            L.push(``, `🎯 RESULTADO`);
+            L.push(`   Critical Speed: ${fmtSecs(csSecs)}/km (${cs.toFixed(2)} m/s) · D': ${fmt0(dPrime)} m`);
+            if (vam) L.push(`   VAM estimada (esfuerzo corto máximo): ${fmtSecs(1000 / vam)}/km — aproximación; un test VAM dedicado la afina`);
+            if (lthr) L.push(`   LTHR sugerida: ~${lthr} bpm (FC media del esfuerzo largo; validar con sensaciones y series conocidas)`);
+            else L.push(`   LTHR: sin propuesta (el esfuerzo largo no llega a 10 min o no hay FC)`);
+            L.push(`   Zonas de ritmo desde la CS: ${paceZonesFromCs(csSecs)}`);
+            if (cfg?.threshold_pace) L.push(`   CS configurada ahora: ${fmtSecs(1000 / cfg.threshold_pace)}/km → propuesta ${fmtSecs(csSecs)}/km`);
+            proposal = { threshold_pace: fmtSecs(csSecs), d_prime: Math.max(0, Math.round(dPrime)), ...(lthr ? { lthr } : {}) };
+            L.push(``, `📝 Parámetros propuestos para update_sport_settings (aplicar solo tras confirmación):`, `   ${JSON.stringify(proposal)}`);
+          } else warnings.push(`CS no calculable con estos datos`);
+        } else {
+          const e = es[0];
+          L.push(``, `🎯 ESTIMACIÓN CON UN SOLO ESFUERZO`);
+          if (e.secs <= 480) {
+            L.push(`   Velocidad del esfuerzo: ${fmtSecs(e.pace)}/km ≈ VAM si fue máximo y de 3-8 min.`);
+            L.push(`   CS orientativa: ${fmtSecs(e.pace / 0.92)}-${fmtSecs(e.pace / 0.88)}/km (88-92% de la VAM; rango amplio, no aplicar como umbral sin segundo esfuerzo).`);
+            L.push(`   Falta: un esfuerzo máximo de 10-15 min en los próximos días para cerrar CS y D'.`);
+          } else {
+            L.push(`   Ritmo del esfuerzo: ${fmtSecs(e.pace)}/km. En esfuerzos de 20-30 min máximos, la CS suele estar en ese ritmo o 1-3% más rápida.`);
+            L.push(`   Falta: un esfuerzo máximo corto de 3-6 min para cerrar CS, D' y VAM.`);
+          }
+        }
+        if (warnings.length) L.push(``, `⚠️ CALIDAD DEL TEST`, ...warnings.map(w => `   • ${w}`));
+        else L.push(``, `✅ Sin avisos de calidad del test.`);
+        L.push(``, JSON.stringify({ efforts: es.map(e => ({ activity_id: e.activity_id, secs: e.secs, dist_m: e.dist, pace: fmtSecs(e.pace) })), proposal, warnings }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ analyze_threshold_test: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("get_adaptation_proposal",
+    "Concrete adaptation proposal for the current week — writes nothing. Crosses readiness (same traffic light as the briefing), planned vs done so far this week, recent load trend and the sessions still to come, and returns numbered changes (move / trim / substitute / keep) each with its reason and the exact update_event/create_events call to apply it after the athlete confirms. Generic rules, parameterisable: untouchable dates are never moved to or from, key event IDs are protected from trimming except on red, missed sessions are not stacked on top of equivalent ones already planned.",
+    {
+      date: dateStr.optional().describe("Fecha de referencia YYYY-MM-DD (default: hoy)"),
+      untouchable_dates: z.array(dateStr).max(31).optional().describe("Fechas que no se pueden mover ni recibir sesiones movidas"),
+      key_event_ids: z.array(z.string()).max(31).optional().describe("IDs de eventos clave a proteger de recortes"),
+      max_load_increase_pct: z.number().min(0).max(100).optional().describe("Subida máxima de carga semanal tolerada vs media previa (default: 15)"),
+    },
+    async ({ date, untouchable_dates = [], key_event_ids = [], max_load_increase_pct = 15 }) => {
+      try {
+        const ref = date || today();
+        const mon = mondayOf(ref), sun = addDays(mon, 6);
+        const [acts, evData, wData] = await Promise.all([
+          listActivities(addDays(mon, -28), sun),
+          callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: mon, newest: addDays(sun, 7) })}`),
+          callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(ref, -31), newest: ref })}`),
+        ]);
+        const events = toArray(evData, "events").filter(e => !e.category || e.category === "WORKOUT" || String(e.category).startsWith("RACE"))
+          .sort((a, b) => String(a.start_date_local).localeCompare(String(b.start_date_local)));
+        const wl = toArray(wData, "wellness").sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        const evDate = (e) => (e.start_date_local || "").split("T")[0];
+        const untouchable = new Set(untouchable_dates);
+        const keyIds = new Set(key_event_ids.map(String));
+
+        const todayEvs = events.filter(e => evDate(e) === ref);
+        const main = todayEvs.map(e => ({ e, t: classifySession(e) })).sort((x, y) => SESSION_RANK[y.t] - SESSION_RANK[x.t])[0];
+        const yRpe = Math.max(0, ...acts.filter(a => actDate(a) === addDays(ref, -1)).map(a => firstDefined(a.icu_rpe, a.perceived_exertion) || 0));
+        const rd = assessReadiness({ d: ref, wl, sessionType: main ? main.t : "rest", yRpe });
+
+        const weeks = weeklyTotals(acts, ref, 5);
+        const curLoad = weeks[weeks.length - 1].load;
+        const avgPrevLoad = mean(weeks.slice(0, -1).map(w => w.load));
+        const remaining = events.filter(e => evDate(e) >= ref && evDate(e) <= sun);
+        const pastPlanned = events.filter(e => evDate(e) >= mon && evDate(e) < ref);
+        const missed = pastPlanned.filter(e => !acts.some(a => actDate(a) === evDate(e) && pairedEvent(a, [e]) === e));
+
+        const proposals = [];
+        const add = (action, event, reason, apply) => proposals.push({ action, event_id: event?.id ?? null, event: event?.name ?? null, date: event ? evDate(event) : null, reason, apply });
+        const busyKeyDay = (ds) => events.some(e => evDate(e) === ds && ["race", "long", "quality"].includes(classifySession(e)));
+        const freeMoveDay = (from, minOffset = 1) => {
+          for (let k = minOffset; k <= 4; k++) {
+            const ds = addDays(from, k);
+            if (untouchable.has(ds) || busyKeyDay(ds)) continue;
+            return ds;
+          }
+          return null;
+        };
+
+        // 1) Sesión de hoy según semáforo
+        if (main && ["quality", "long"].includes(main.t)) {
+          if (rd.level === "red") {
+            const to = untouchable.has(ref) ? null : freeMoveDay(ref, 1);
+            if (to) add("mover", main.e, `semáforo rojo (${rd.reasons.join(" · ") || "readiness baja"}) con ${SESSION_NAME[main.t]} hoy: mover 24-48 h y hoy descanso o rodaje corto Z1`,
+              { tool: "update_event", args: { event_id: String(main.e.id), date: to } });
+            else add("sustituir", main.e, `semáforo rojo y sin día libre/protegido para mover: sustituir hoy por rodaje Z1 30-40 min o descanso`,
+              { tool: "update_event", args: { event_id: String(main.e.id), name: "Rodaje Z1 (sustituye sesión clave)", duration_mins: 40 } });
+          } else if (rd.level === "amber" && !keyIds.has(String(main.e.id))) {
+            const mins = main.e.moving_time ? Math.round(main.e.moving_time / 60 * 0.8) : null;
+            add("recortar", main.e, `semáforo ámbar (${rd.reasons.join(" · ") || "readiness justa"}): mantener la sesión recortando ~20% el trabajo`,
+              { tool: "update_event", args: { event_id: String(main.e.id), ...(mins ? { duration_mins: mins } : {}), ...(main.e.load ? { load: Math.round(main.e.load * 0.8) } : {}) } });
+          }
+        } else if (main && main.t === "race" && rd.level === "red") {
+          add("mantener", main.e, `carrera hoy con semáforo rojo (${rd.reasons.join(" · ")}): decisión del entrenador/atleta — rebajar objetivo o no competir; no se propone mover una carrera`, null);
+        }
+
+        // 2) Sesiones perdidas esta semana: recuperar solo si no hay equivalente ya planificada
+        for (const e of missed) {
+          const t = classifySession(e);
+          if (!["quality", "long"].includes(t)) continue;
+          const equivalentLeft = remaining.some(x => classifySession(x) === t && String(x.id) !== String(e.id));
+          if (equivalentLeft) {
+            add("mantener", e, `${SESSION_NAME[t]} del ${evDate(e)} no hecha, pero ya hay otra ${SESSION_NAME[t]} esta semana: no apilar, se da por perdida`, null);
+          } else if (rd.level !== "red" && !untouchable.has(evDate(e))) {
+            const to = freeMoveDay(ref, 1);
+            if (to && to <= sun) add("mover", e, `${SESSION_NAME[t]} del ${evDate(e)} no hecha y sin equivalente el resto de la semana: recuperarla el ${to} si las sensaciones acompañan`,
+              { tool: "update_event", args: { event_id: String(e.id), date: to } });
+            else add("mantener", e, `${SESSION_NAME[t]} del ${evDate(e)} no hecha y sin hueco limpio esta semana: no compensar volumen a la fuerza`, null);
+          } else {
+            add("mantener", e, `${SESSION_NAME[t]} del ${evDate(e)} no hecha con readiness baja: no recuperar, proteger la recuperación`, null);
+          }
+        }
+
+        // 3) Carga semanal disparada: recortar lo accesorio, proteger lo clave
+        if (avgPrevLoad > 0 && curLoad > avgPrevLoad * (1 + max_load_increase_pct / 100)) {
+          const trimmable = remaining.filter(e => ["easy", "strength", "other"].includes(classifySession(e)) && !keyIds.has(String(e.id)));
+          trimmable.slice(0, 2).forEach(e => {
+            const mins = e.moving_time ? Math.round(e.moving_time / 60 * 0.7) : null;
+            add("recortar", e, `carga de la semana (${fmt0(curLoad)}) ya >${max_load_increase_pct}% sobre la media previa (${fmt0(avgPrevLoad)}): recortar lo accesorio ~30% y proteger las sesiones clave`,
+              { tool: "update_event", args: { event_id: String(e.id), ...(mins ? { duration_mins: mins } : {}), ...(e.load ? { load: Math.round(e.load * 0.7) } : {}) } });
+          });
+          if (!trimmable.length) add("mantener", null, `carga semanal alta pero solo quedan sesiones clave: no recortar lo importante; vigilar la semana siguiente`, null);
+        }
+
+        // 4) Sin propuestas de cambio: mantener el plan
+        if (!proposals.length) add("mantener", main?.e || null,
+          `semáforo ${LEVEL[rd.level]} y sin sesiones clave perdidas ni carga disparada: mantener el plan tal cual`, null);
+
+        const L = [`🧭 PROPUESTA DE ADAPTACIÓN — semana ${mon} → ${sun} (referencia ${ref})`, ``,
+          `🚦 Semáforo: ${LEVEL[rd.level]} (${rd.score.toFixed(1)} pts)${rd.reasons.length ? ` — ${rd.reasons.join(" · ")}` : ""}`,
+          `📊 Carga semana en curso: ${fmt0(curLoad)} · media 4 semanas previas: ${fmt0(avgPrevLoad || 0)} · sesiones restantes: ${remaining.length} · perdidas esta semana: ${missed.length}`,
+          ``, `📝 CAMBIOS PROPUESTOS (no se ha escrito nada; aplicar tras confirmación)`];
+        proposals.forEach((p, i) => {
+          L.push(`   ${i + 1}. [${p.action.toUpperCase()}] ${p.event ? `${p.event} (${p.date}) [ID:${p.event_id}]` : "plan general"} — ${p.reason}`);
+          if (p.apply) L.push(`      Aplicar: ${p.apply.tool} ${JSON.stringify(p.apply.args)}`);
+        });
+        L.push(``, JSON.stringify({ reference_date: ref, readiness: rd.level, proposals }));
+        return { content: [{ type: "text", text: L.join("\n") }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ get_adaptation_proposal: ${err.message}` }] };
+      }
+    }
+  );
+
   return srv;
 }
 
@@ -1943,5 +2293,5 @@ app.get("/health", (_, res) => res.json({
 }));
 
 app.listen(PORT, () => {
-  console.log(`✅ Intervals MCP v${VERSION} (Streamable HTTP, 18 herramientas) — port ${PORT} — athlete ${ATHLETE_ID} — ${AUTH_TOKEN ? "🔒 token activo" : "⚠️ SIN token: endpoint abierto"}`);
+  console.log(`✅ Intervals MCP v${VERSION} (Streamable HTTP, 21 herramientas) — port ${PORT} — athlete ${ATHLETE_ID} — ${AUTH_TOKEN ? "🔒 token activo" : "⚠️ SIN token: endpoint abierto"}`);
 });
