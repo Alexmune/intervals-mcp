@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.20.0";
+const VERSION    = "7.21.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3803,25 +3803,57 @@ app.get("/api/insights", requireAuth, async (req, res) => {
 app.post("/api/chat", requireAuth, async (req, res) => {
   try {
     const key = process.env.ANTHROPIC_API_KEY;
-    if (!key) return res.json({ reply: "El chat aún no está activado: falta configurar ANTHROPIC_API_KEY en las variables del servidor (Railway). En cuanto esté, podré responderte aquí con tus datos de entrenamiento." });
-    const msgs = (req.body?.messages || []).slice(-12).map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "").slice(0, 4000) }));
+    if (!key) return res.json({ reply: "El chat aún no está activado: falta configurar ANTHROPIC_API_KEY en las variables del servidor (Railway). En cuanto esté, responderé aquí con tus instrucciones, tu contexto y acceso a tus herramientas." });
     const d = today();
-    const [acts, wl, profile] = await Promise.all([
-      listActivities(addDays(d, -14), d).catch(() => []),
-      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -14), newest: d })}`).catch(() => []),
-      readAppProfile().catch(() => null),
-    ]);
-    const ctx = JSON.stringify({ hoy: d, perfil: profile,
-      ultimos_entrenos: acts.slice(-10).map(a => ({ fecha: actDate(a), nombre: a.name, tipo: a.type, km: a.distance ? +(a.distance / 1000).toFixed(1) : null, carga: a.icu_training_load ?? null, rpe: a.perceived_exertion ?? null })),
-      wellness: toArray(wl, "wellness").slice(-7).map(w => ({ fecha: w.id, hrv: w.hrv ?? null, fc_reposo: w.restingHR ?? null, sueno_h: w.sleepSecs ? +(w.sleepSecs / 3600).toFixed(1) : null, vo2max: w.vo2max ?? null })) });
-    const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
-      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5", max_tokens: 1200,
-        system: "Eres el entrenador personal del atleta dentro de su app de entrenamiento. Responde en español, concreto y breve, usando solo los datos del contexto; si falta un dato, dilo. Contexto actual: " + ctx,
-        messages: msgs }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) return res.status(502).json({ error: j?.error?.message || `Anthropic ${r.status}` });
-    res.json({ reply: (j.content || []).filter(b => b.type === "text").map(b => b.text).join("\n") });
+    const profile = await readAppProfile().catch(() => null);
+    const tools = [
+      { name: "get_activities", description: "Actividades completadas entre dos fechas (YYYY-MM-DD)", input_schema: { type: "object", properties: { oldest: { type: "string" }, newest: { type: "string" } }, required: ["oldest", "newest"] } },
+      { name: "get_wellness", description: "Wellness diario (HRV, sueño, FC reposo, peso, VO2max, notas) entre dos fechas", input_schema: { type: "object", properties: { oldest: { type: "string" }, newest: { type: "string" } }, required: ["oldest", "newest"] } },
+      { name: "get_events", description: "Entrenamientos planificados en el calendario entre dos fechas", input_schema: { type: "object", properties: { oldest: { type: "string" }, newest: { type: "string" } }, required: ["oldest", "newest"] } },
+      { name: "create_event", description: "Crear un entrenamiento planificado. description con la estructura del entreno.", input_schema: { type: "object", properties: { date: { type: "string" }, name: { type: "string" }, type: { type: "string" }, description: { type: "string" }, moving_time: { type: "number" } }, required: ["date", "name"] } },
+      { name: "update_event", description: "Modificar un evento planificado por id", input_schema: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, description: { type: "string" }, start_date_local: { type: "string" } }, required: ["id"] } },
+      { name: "delete_event", description: "Borrar un evento planificado por id", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+      { name: "log_pain", description: "Registrar molestia/dolor (zona, intensidad 0-10, momento)", input_schema: { type: "object", properties: { date: { type: "string" }, zone: { type: "string" }, intensity: { type: "number" }, moment: { type: "string" }, note: { type: "string" } }, required: ["zone", "intensity"] } },
+      { name: "get_profile", description: "Perfil del atleta guardado en la app", input_schema: { type: "object", properties: {} } },
+    ];
+    const runTool = async (name, inp) => {
+      if (name === "get_activities") { const a = await listActivities(inp.oldest, inp.newest);
+        return a.map(x => ({ id: x.id, fecha: actDate(x), nombre: x.name, tipo: x.type, km: x.distance ? +(x.distance / 1000).toFixed(2) : null, tiempo_min: x.moving_time ? Math.round(x.moving_time / 60) : null, fc_media: x.average_heartrate ?? null, carga: x.icu_training_load ?? null, rpe: x.perceived_exertion ?? null })); }
+      if (name === "get_wellness") { const w = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: inp.oldest, newest: inp.newest })}`), "wellness");
+        return w.map(x => ({ fecha: x.id, hrv: x.hrv ?? null, fc_reposo: x.restingHR ?? null, sueno_h: x.sleepSecs ? +(x.sleepSecs / 3600).toFixed(2) : null, peso: x.weight ?? null, vo2max: x.vo2max ?? null, ctl: x.ctl ?? null, atl: x.atl ?? null, notas: x.comments || null })); }
+      if (name === "get_events") { const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: inp.oldest, newest: inp.newest })}`), "events");
+        return e.map(x => ({ id: x.id, fecha: (x.start_date_local || "").slice(0, 10), nombre: x.name, tipo: x.type, descripcion: x.description || null })); }
+      if (name === "create_event") return callIntervals(`/athlete/${ATHLETE_ID}/events`, "POST",
+        { start_date_local: `${inp.date}T08:00:00`, category: "WORKOUT", type: inp.type || "Run", name: inp.name, description: inp.description || "", moving_time: inp.moving_time || null });
+      if (name === "update_event") { const { id, ...rest } = inp; return callIntervals(`/athlete/${ATHLETE_ID}/events/${id}`, "PUT", rest); }
+      if (name === "delete_event") return callIntervals(`/athlete/${ATHLETE_ID}/events/${inp.id}`, "DELETE");
+      if (name === "log_pain") { await appendWellnessLine(inp.date || d, painLine({ zone: inp.zone, intensity: inp.intensity, moment: inp.moment || "despues", note: inp.note || "" })); return { ok: true }; }
+      if (name === "get_profile") return profile;
+      return { error: "herramienta desconocida" };
+    };
+    let messages = (req.body?.messages || []).slice(-16).map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "").slice(0, 6000) }));
+    const system = [{ type: "text", cache_control: { type: "ephemeral" },
+      text: "Eres el entrenador personal del atleta, el mismo que en su proyecto de Claude. Hoy es " + d + ". Usa las herramientas para consultar datos reales antes de afirmar nada; puedes crear/mover/borrar entrenos planificados cuando te lo pida. Responde en español.\n\nINSTRUCCIONES Y CONTEXTO DEL ATLETA:\n" +
+        (profile?.instrucciones || "(sin instrucciones guardadas aún en el perfil de la app)") +
+        "\n\nPERFIL DE LA APP:\n" + JSON.stringify({ ...profile, instrucciones: undefined }) }];
+    for (let round = 0; round < 8; round++) {
+      const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
+        headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5", max_tokens: 2000, system, tools, messages }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return res.status(502).json({ error: j?.error?.message || `Anthropic ${r.status}` });
+      if (j.stop_reason !== "tool_use") {
+        return res.json({ reply: (j.content || []).filter(b => b.type === "text").map(b => b.text).join("\n") });
+      }
+      messages.push({ role: "assistant", content: j.content });
+      const results = [];
+      for (const b of j.content.filter(b => b.type === "tool_use")) {
+        let out; try { out = await runTool(b.name, b.input || {}); } catch (e) { out = { error: e.message }; }
+        results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out).slice(0, 12000) });
+      }
+      messages.push({ role: "user", content: results });
+    }
+    res.json({ reply: "He alcanzado el límite de pasos de herramientas en esta respuesta; pregúntame de nuevo para continuar." });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 

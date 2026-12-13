@@ -57,6 +57,16 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.21.0
+- Chat completo con herramientas (actividades, wellness, calendario,
+  crear/mover/borrar entrenos, registrar molestias, perfil) e
+  instrucciones del entrenador guardadas en el perfil de la app, con
+  prompt caching. Requiere ANTHROPIC_API_KEY.
+- Configuración discreta (⚙ en esquina), gráficas semanales a 8 semanas,
+  fuera kilometraje 7 días y totales por mes, sueño en barras.
+- Carga instantánea con los últimos datos guardados y refresco deslizando
+  hacia abajo.
+
 ## Novedades v7.20.0
 - HRV/sueño/FC en reposo de 7 días; calorías en barras; fuera peso, HRV
   180 días, eficiencia y cadencia; totales por mes como tarjetas.
