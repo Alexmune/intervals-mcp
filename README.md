@@ -57,6 +57,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.28.0
+- El semáforo de readiness suma señales Garmin si hay clave: Body
+  Battery al despertar, estrés medio de ayer, puntuación de sueño y
+  estado HRV de Garmin.
+
 ## Novedades v7.27.0
 - La app web se puede apagar sin tocar las herramientas MCP con la
   variable de entorno APP_ENABLED=false (/app y /api/* devuelven 404).
