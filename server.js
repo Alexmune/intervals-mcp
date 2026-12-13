@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.22.0";
+const VERSION    = "7.23.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3315,59 +3315,42 @@ function createServer() {
     }
   );
 
-  srv.tool("get_gear_alerts",
-    "Gear mileage and alerts from intervals: distance per item, parameterisable limits by type (shoes/bike/other), warnings when approaching or passing the limit, and a generic rotation suggestion. If intervals returns no reliable mileage it says so instead of inventing numbers. Read-only.",
+  srv.tool("get_garmin_health",
+    "Garmin health data that does not reach intervals, via the official Garmin Personal API (own account, read-only): sleep with stages and score (including naps when Garmin reports them), Body Battery, stress, SpO2 and HRV. Requires GARMIN_API_KEY in the server environment (key created by the user in Garmin Connect web, up to 1 year); without it, explains how to enable it. Raw fields are returned trimmed so the coach can see exactly what Garmin provides.",
     {
-      shoe_limit_km:  z.number().positive().max(5000).optional().describe("Límite orientativo para calzado en km (default: 700)"),
-      bike_limit_km:  z.number().positive().max(50000).optional().describe("Límite orientativo para componentes de bici en km (default: 3000)"),
-      other_limit_km: z.number().positive().max(50000).optional().describe("Límite orientativo para otro material en km (default: 1000)"),
-      warn_pct:       z.number().min(1).max(100).optional().describe("Avisar al superar este % del límite (default: 85)"),
-      include_retired: z.boolean().optional().describe("Incluir material retirado (default: false)"),
+      days: z.number().int().min(1).max(28).optional().describe("Días hacia atrás desde hoy (default: 7, máximo 28)"),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Fecha final YYYY-MM-DD (default: hoy)"),
     },
-    async ({ shoe_limit_km = 700, bike_limit_km = 3000, other_limit_km = 1000, warn_pct = 85, include_retired = false }) => {
+    async ({ days = 7, date }) => {
       try {
-        const data = await callIntervals(`/athlete/${ATHLETE_ID}/gear`).catch(() => null);
-        const all = toArray(data, "gear");
-        const gear = all.filter(g => include_retired || !g.retired);
-        if (!gear.length)
-          return { content: [{ type: "text", text: "👟 Sin material registrado en intervals (o todo retirado): no hay kilometraje que vigilar. Si el material se registra en otra plataforma, intervals puede no recibirlo." }] };
-        const limits = { calzado: shoe_limit_km, bici: bike_limit_km, otro: other_limit_km };
-        const items = gear.map(g => {
-          const kind = gearKind(g);
-          // distance viene en metros en la API; si un campo alternativo ya viene en km se respeta
-          const km = g.distance != null ? g.distance / 1000
-            : g.distance_km != null ? g.distance_km
-            : g.total_distance != null ? g.total_distance / 1000 : null;
-          const limit = limits[kind];
-          const pct = km != null && limit ? km / limit * 100 : null;
-          const status = km == null ? "sin kilometraje fiable"
-            : pct >= 100 ? "🔴 límite superado"
-            : pct >= warn_pct ? "🟠 cerca del límite"
-            : "🟢 dentro de vida útil orientativa";
-          return { name: g.name || g.id || "material", kind, km, limit, pct, status, retired: !!g.retired };
-        }).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
-        const alerts = items.filter(i => i.pct != null && i.pct >= warn_pct);
-        const shoes = items.filter(i => i.kind === "calzado" && i.km != null && !i.retired)
-          .sort((a, b) => a.km - b.km);
-        const L = [`👟 MATERIAL — ${items.length} pieza(s)${include_retired ? " (incluye retiradas)" : ""}`,
-          `   Límites orientativos: calzado ${shoe_limit_km} km · bici ${bike_limit_km} km · otro ${other_limit_km} km · aviso al ${warn_pct}%`, ``];
-        items.forEach(i => L.push(`   ${i.status} · ${i.name} (${i.kind}${i.retired ? ", retirado" : ""}): ${i.km != null ? `${Math.round(i.km)} km de ${i.limit} (${Math.round(i.pct)}%)` : "sin kilometraje fiable en intervals"}`));
-        if (alerts.length) L.push(``, `⚠️ ALERTAS`, ...alerts.map(i =>
-          `   • ${i.name}: ${Math.round(i.km)} km (${Math.round(i.pct)}% del límite orientativo de ${i.limit} km)${i.pct >= 100 ? " — valorar sustitución; el desgaste real depende de uso, peso y superficie" : " — planificar sustitución/rotación"}`));
-        if (shoes.length >= 2)
-          L.push(``, `🔁 ROTACIÓN: alternar entre ${shoes.map(s => `${s.name} (${Math.round(s.km)} km)`).join(" y ")} reparte el desgaste; reservar el par con menos km o el específico para sesiones clave/carrera según criterio del atleta.`);
-        else if (shoes.length === 1)
-          L.push(``, `🔁 ROTACIÓN: solo un par de calzado activo registrado (${shoes[0].name}); rotar dos pares suele alargar la vida de ambos y variar la carga.`);
-        if (items.some(i => i.km == null))
-          L.push(``, `ℹ️ Hay material sin kilometraje fiable en intervals: no se inventa ningún número para esas piezas.`);
-        L.push(``, JSON.stringify({ items: items.map(i => ({ name: i.name, kind: i.kind,
-          km: i.km != null ? Math.round(i.km) : null, limit_km: i.limit,
-          pct: i.pct != null ? Math.round(i.pct) : null, retired: i.retired })),
-          alerts: alerts.map(i => i.name) }));
+        const key = process.env.GARMIN_API_KEY;
+        if (!key) return { content: [{ type: "text", text: "Garmin no está activado: falta GARMIN_API_KEY en el servidor. La clave se crea en Garmin Connect web → Ajustes → Personal API Token (elige 1 año; se muestra una sola vez) y se pega como variable de entorno, nunca en el chat ni en el repo." }] };
+        const base = process.env.GARMIN_API_BASE || "https://personal.connectapi.garmin.com";
+        const tokRes = await fetch(`${base}/personalapitoken-service/personal-api/personal-api-key/token`,
+          { method: "POST", headers: { Authorization: `ApiKey ${key}` }, signal: AbortSignal.timeout(20000) });
+        if (!tokRes.ok) throw new Error(`Garmin token ${tokRes.status}: clave rechazada o caducada`);
+        const tokText = (await tokRes.text()).trim();
+        let token = tokText; try { token = JSON.parse(tokText).access_token || tokText; } catch (_) {}
+        const to = date || today(), from = addDays(to, -(days - 1));
+        const get = async (path) => {
+          const r = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
+          if (!r.ok) return { error: `${r.status}` };
+          return r.json().catch(() => ({}));
+        };
+        const [sleep, battery, daily, hrv] = await Promise.all([
+          get(`/sleep-service/sleep/dailySleepSummariesByDate?startDate=${from}&endDate=${to}`),
+          get(`/wellness-service/wellness/bodyBattery/reports/daily?startDate=${from}&endDate=${to}`),
+          get(`/usersummary-service/v2/dailysummaries?startDate=${from}&endDate=${to}`),
+          get(`/hrv-service/hrv/daily/${from}/${to}`),
+        ]);
+        const trim = (v) => JSON.stringify(v).slice(0, 9000);
+        const L = [`⌚ GARMIN (${from} a ${to}) — datos que no llegan a intervals`,
+          ``, `Sueño (fases, puntuación y siestas si Garmin las reporta):`, trim(sleep),
+          ``, `Body Battery:`, trim(battery),
+          ``, `Resumen diario (estrés, SpO2, respiración, pasos):`, trim(daily),
+          ``, `HRV:`, trim(hrv)];
         return { content: [{ type: "text", text: L.join("\n") }] };
-      } catch (err) {
-        return { content: [{ type: "text", text: `❌ get_gear_alerts: ${err.message}` }] };
-      }
+      } catch (err) { return { content: [{ type: "text", text: `❌ get_garmin_health: ${err.message}` }] }; }
     }
   );
 
