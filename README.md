@@ -57,6 +57,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.23.0
+- Nueva herramienta get_garmin_health: sueño con fases y puntuación
+  (siestas incluidas si Garmin las reporta), Body Battery, estrés, SpO2
+  y HRV vía la Personal API oficial de Garmin. Requiere GARMIN_API_KEY
+  en el entorno del servidor; sin clave explica cómo activarla.
+- Retirada get_gear_alerts (sin uso).
+
 ## Novedades v7.22.0
 - Retirado el chat de la app (decisión de separar app y entrenador).
 - Sueño con horas y minutos en las barras, engranaje de configuración
@@ -211,7 +218,6 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
   - `get_fueling_plan` + `log_fueling`: plan genérico de carbohidratos (g/h y total), líquidos y sodio según duración (o distancia + ritmo), temperatura, humedad, peso e intensidad, con supuestos explícitos y sin productos concretos. `log_fueling` registra lo realmente ingerido y las molestias GI (0-10) como línea parseable `[fuel] carbs_g=… fluids_ml=… sodium_mg=… gi=… activity=… note="…"` en el comentario de wellness del día, igual que `log_pain` (append sin borrar ni duplicar exactos); `get_fueling_plan` lee ese histórico y ajusta la recomendación según la tolerancia registrada.
   - `get_taper_check`: comprobación del taper hacia una carrera (fecha por parámetro o `RACE_DATE`): reducción de volumen/carga planificados semana a semana frente a la semana pico reciente, intensidad breve mantenida, TSB proyectado la mañana de la carrera y semáforo con motivos. Si no hay plan suficiente en el calendario, lo dice en vez de inventarlo. Solo lectura.
   - `get_race_day_plan`: plan de día de carrera desde tiempo o ritmo objetivo: parciales por tramos con salida controlada, ajuste por calor documentado si se pasa previsión, ajuste por pendiente si se pasa un perfil simplificado, puntos de avituallamiento genéricos según g/h de carbohidratos y plan B si FC/sensaciones van por encima de lo previsto. Solo lectura salvo `create_event=true` con `race_date`, que crea el evento de carrera con el plan en la descripción.
-  - `get_gear_alerts`: kilometraje por pieza de material desde intervals, límites parametrizables por tipo (calzado/bici/otro), alertas al acercarse o superar el límite y sugerencia genérica de rotación. Si intervals no da kilometraje fiable de una pieza, lo dice sin inventar números. Solo lectura.
 - **Modelos orientativos documentados:** Riegel + CS con penalización de resistencia y ajustes heurísticos (predicción), ajuste por calor frente a ~15 °C y rangos de ingesta por duración/temperatura (nutrición/carrera). Son heurísticas genéricas, no prescripción; el protocolo concreto de cada atleta vive fuera del repo.
 - **Tests:** la suite crece a 33 tests de integración, incluidas las siete herramientas nuevas, el ciclo `log_fueling` → lectura en `get_fueling_plan`, casos sin datos suficientes y predicción con señales parciales.
 - **Trabajo futuro (sin implementar):** explorar una fuente de datos adicional de reloj/plataforma de salud (p. ej. siestas, readiness) si su API oficial lo permite con clave del propio usuario; no se integra nada hasta verificar qué datos devuelve.
@@ -339,7 +345,7 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 | Planificación del ciclo | `get_macrocycle` · `get_adaptation_proposal` |
 | Salud y consistencia | `log_pain` · `get_injury_risk` · `get_long_run_analysis` · `get_consistency_report` |
 | Predicción y carrera | `get_race_prediction` · `get_taper_check` · `get_race_day_plan` |
-| Fuerza, nutrición y material | `get_strength_review` · `get_fueling_plan` · `log_fueling` · `get_gear_alerts` |
+| Fuerza, nutrición y material | `get_strength_review` · `get_fueling_plan` · `log_fueling` · `get_garmin_health` |
 
 ## Formato de workout estructurado
 
