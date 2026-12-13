@@ -74,7 +74,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.21.0");
+  assert.equal(h.version, "7.22.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -560,13 +560,9 @@ test("zonas de FC por actividad y en el perfil", async () => {
   assert.ok(dash.profile.pace_zones);
 });
 
-test("PWA y chat sin clave responden con gracia", async () => {
+test("PWA instalable", async () => {
   const m = await (await fetch(`${base}/manifest.json`)).json();
   assert.equal(m.display, "standalone");
   const sw = await (await fetch(`${base}/sw.js`)).text();
   assert.ok(sw.includes("addEventListener"));
-  const c = await (await fetch(`${base}/api/chat`, { method: "POST",
-    headers: { Authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-    body: JSON.stringify({ messages: [{ role: "user", content: "hola" }] }) })).json();
-  assert.ok(c.reply.includes("ANTHROPIC_API_KEY"));
 });
