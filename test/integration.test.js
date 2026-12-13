@@ -74,7 +74,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.22.0");
+  assert.equal(h.version, "7.23.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -108,7 +108,7 @@ test("tools/list expone 33 herramientas y el conteo anunciado coincide", async (
   assert.equal(h.tools, names.length);
   for (const n of ["get_macrocycle", "analyze_threshold_test", "get_adaptation_proposal", "log_pain", "get_injury_risk", "get_long_run_analysis", "get_consistency_report",
     "get_race_prediction", "get_strength_review", "get_fueling_plan", "log_fueling",
-    "get_taper_check", "get_race_day_plan", "get_gear_alerts"])
+    "get_taper_check", "get_race_day_plan", "get_garmin_health"])
     assert.ok(names.includes(n), `falta ${n}`);
 });
 
@@ -472,23 +472,10 @@ test("get_race_day_plan con create_event crea el evento con el plan", async () =
   assert.match(noDate.text, /hace falta race_date/);
 });
 
-test("get_gear_alerts: alertas, rotación y material sin kilometraje", async () => {
-  const { text } = await callTool("get_gear_alerts");
-  assert.match(text, /MATERIAL — 4 pieza\(s\)/);
-  assert.match(text, /Zapatillas de ejemplo A \(calzado\): 650 km de 700 \(93%\)/);
-  assert.match(text, /cerca del límite/);
-  assert.match(text, /Cadena de bici de ejemplo \(bici\): 2800 km de 3000 \(93%\)/);
-  assert.match(text, /ALERTAS/);
-  assert.match(text, /ROTACIÓN: alternar entre/);
-  assert.match(text, /sin kilometraje fiable/);
-  assert.doesNotMatch(text, /retiradas de ejemplo/);
-  const withRetired = await callTool("get_gear_alerts", { include_retired: true });
-  assert.match(withRetired.text, /Zapatillas retiradas de ejemplo/);
-  assert.match(withRetired.text, /límite superado/);
-  const custom = await callTool("get_gear_alerts", { shoe_limit_km: 600 });
-  assert.match(custom.text, /650 km de 600 \(108%\)/);
+test("get_garmin_health sin clave explica cómo activarlo", async () => {
+  const { text } = await callTool("get_garmin_health", { days: 3 });
+  assert.ok(text.includes("GARMIN_API_KEY"));
 });
-
 test("panel: /app sirve la página y /api/dashboard exige token y devuelve datos", async () => {
   const page = await fetch(`${base}/app`);
   assert.equal(page.status, 200);
