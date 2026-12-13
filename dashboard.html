@@ -34,7 +34,7 @@ nav button.on{background:var(--acc);color:#04101f}
  nav{position:fixed;bottom:0;top:auto;left:0;right:0;border-top:1px solid var(--line);border-bottom:0}
  nav .inner{justify-content:space-around;padding:8px 6px calc(8px + env(safe-area-inset-bottom))}
  nav button{padding:8px 10px;font-size:13px}
- main{padding-bottom:180px}
+ main{padding-bottom:220px}
  .chart canvas{height:260px}
 
  header{padding:16px 14px 4px}h1{font-size:22px}main{padding:0 10px 28px;gap:12px}
@@ -63,7 +63,7 @@ nav button.on{background:linear-gradient(90deg,#1d7a4a,#2563eb);color:#fff;borde
 <header><div><h1>Panel de entrenamiento</h1><div class="sub">Intervals + Garmin/Strava sincronizado + tu herramienta</div></div><span class="sub" id="when"></span></header>
 <nav><div class="inner">
 <button data-view="hoy" class="on">Hoy</button><button data-view="graficas">Gráficas</button>
-<button data-view="entrenos">Entrenos</button><button data-view="calendario">Calendario</button><button data-view="perfil">Perfil</button><button data-view="chat">Chat</button>
+<button data-view="entrenos">Entrenos</button><button data-view="calendario">Calendario</button><button data-view="perfil">Perfil</button>
 </div></nav>
 <main>
 <div class="view on" id="view-hoy">
@@ -72,7 +72,7 @@ nav button.on{background:linear-gradient(90deg,#1d7a4a,#2563eb);color:#fff;borde
 <section class="card" id="review" hidden style="border-color:var(--acc)"></section>
 </div>
 <div class="view" id="view-graficas">
-<div style="text-align:right"><button id="cfgBtn" title="Configurar gráficas" style="padding:4px 10px;font-size:15px;background:transparent;border:1px solid var(--line);border-radius:10px">⚙</button></div>
+<div style="text-align:right"><button id="cfgBtn" title="Configurar gráficas" style="padding:6px 12px;font-size:20px;background:#1a2432;border:1px solid var(--line);border-radius:12px">⚙️</button></div>
 <section class="card" id="cfgCard" hidden><h2>Mostrar gráficas</h2><div id="cfgPanel"></div></section>
 <section class="card"><h2>HRV y sueño · 7 días</h2><div id="ch1"></div></section>
 <section class="card"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
@@ -84,12 +84,6 @@ nav button.on{background:linear-gradient(90deg,#1d7a4a,#2563eb);color:#fff;borde
 <section class="card"><h2>VO2máx</h2><div id="vo2"></div></section>
 <section class="card"><h2>Sueño · 7 días</h2><div id="sleepCh"></div></section>
 <section class="card"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
-</div>
-<div class="view" id="view-chat">
-<section class="card"><h2>Chat con tu entrenador</h2>
-<div id="chatLog"><div class="msg ai">Hola. Pregúntame por tu forma, tu semana o tu próximo entreno.</div></div>
-<div class="row" style="margin-top:10px"><input id="chatIn" placeholder="Escribe tu mensaje…" style="flex:1"><button id="chatGo">Enviar</button></div>
-<p class="sub">Responde con tus datos recientes de Intervals y tu perfil. Solo lectura.</p></section>
 </div>
 <div class="view" id="view-entrenos">
 <section class="card"><h2>Esta semana · planificado</h2><div id="week"></div></section>
@@ -188,7 +182,7 @@ function drawMap(el,gps){
   c.fillStyle='#fff';c.beginPath();c.arc(ex+ox,ey+oy,5,0,7);c.fill()}
  route();
 }
-function barChart(el,{labels,values,ylabel,unit}){
+function barChart(el,{labels,values,ylabel,unit,fmt=null}){
  el.innerHTML='<div class="chart"><canvas></canvas><div class="tip"></div></div>';
  const cv=el.querySelector('canvas'),tip=el.querySelector('.tip');
  function draw(){const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
@@ -200,7 +194,7 @@ function barChart(el,{labels,values,ylabel,unit}){
   values.forEach((v,i)=>{const h=v/max*ph,x=L+i*bw+bw*.18,w=bw*.64;
    const grad=c.createLinearGradient(0,T+ph-h,0,T+ph);grad.addColorStop(0,'#4da3ff');grad.addColorStop(1,'#1d4e89');
    c.fillStyle=i===values.length-1?'#41c77d':grad;c.beginPath();c.roundRect(x,T+ph-h,w,h,[6,6,0,0]);c.fill();
-   c.fillStyle='#e8eef5';c.textAlign='center';c.font='bold 12px system-ui';c.fillText(v.toFixed(0),x+w/2,T+ph-h-5);
+   c.fillStyle='#e8eef5';c.textAlign='center';c.font='bold 12px system-ui';c.fillText(fmt?fmt(v):v.toFixed(0),x+w/2,T+ph-h-5);
    c.fillStyle='#93a4b8';c.font='11px system-ui';c.fillText(labels[i],x+w/2,H-10)});
   cv._geom={L,bw};}
  draw();addEventListener('resize',draw);
@@ -324,7 +318,7 @@ const PROFILE_FIELDS=[
  ['objetivos_temporada','Objetivos de la temporada','textarea'],['peso_kg','Peso (kg)','text'],
  ['fc_max','FC máxima','text'],['lthr','LTHR','text'],['cs','Velocidad crítica (ritmo)','text'],
  ['lesiones','Lesiones / molestias a vigilar','textarea'],['protocolos','Protocolos (nutrición, fuerza, sueño…)','textarea'],
- ['disponibilidad','Disponibilidad semanal','textarea'],['notas','Notas para el entrenador','textarea'],['instrucciones','Instrucciones del entrenador (contexto del chat)','textarea']];
+ ['disponibilidad','Disponibilidad semanal','textarea'],['notas','Notas para el entrenador','textarea'],['instrucciones','Instrucciones del entrenador','textarea']];
 async function loadProfile(){
  const d=await api('/api/profile');const prof=d.profile||{};
  $('profileForm').innerHTML=PROFILE_FIELDS.map(([k,label,t])=>t==='textarea'
@@ -362,7 +356,7 @@ async function loadInsights(){
    $('zoneWeeks').innerHTML='<div style="display:flex;align-items:flex-end;gap:3px;height:150px">'+ch.zone_weeks.slice(-8).map(w=>'<div title="'+w.week+'" style="flex:1;display:flex;flex-direction:column-reverse;height:100%">'+w.zones_h.map((v,i)=>'<div style="height:'+(v/mx*100)+'%;background:'+['#5a5a5a','#4da3ff','#41c77d','#e0d13c','#f26d6d'][i]+'"></div>').join('')+'</div>').join('')+'</div><p class="sub">Horas/semana · <span style="color:#888">Z1</span> <span style="color:#4da3ff">Z2</span> <span style="color:#41c77d">Z3</span> <span style="color:#e0d13c">Z4</span> <span style="color:#f26d6d">Z5</span></p>'}
   if(ch.resting?.length)chart($('resting'),{xlabels:ch.resting.slice(-7).map(m=>m.date.slice(5)),ylabel:'ppm',series:[{name:'FC reposo',color:'#41c77d',data:ch.resting.slice(-7).map(m=>m.hr)}]});
   if(ch.cal_weeks?.length)barChart($('calWeeks'),{labels:ch.cal_weeks.slice(-8).map(m=>m.week.slice(5)),values:ch.cal_weeks.slice(-8).map(m=>m.calories),ylabel:'kcal / semana',unit:'kcal'});
-  if(ch.sleep?.length)barChart($('sleepCh'),{labels:ch.sleep.slice(-7).map(m=>m.date.slice(5)),values:ch.sleep.slice(-7).map(m=>m.h),ylabel:'horas de sueño',unit:'h'});
+  if(ch.sleep?.length)barChart($('sleepCh'),{labels:ch.sleep.slice(-7).map(m=>m.date.slice(5)),values:ch.sleep.slice(-7).map(m=>m.h),ylabel:'horas de sueño',unit:'h',fmt:v=>Math.floor(v)+':'+String(Math.round(v%1*60)).padStart(2,'0')});
  }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
 }
 
@@ -478,16 +472,6 @@ $('editProfile').onclick=()=>{document.querySelectorAll('#profileForm input,#pro
 let ptrY=null;
 addEventListener('touchstart',e=>{ptrY=scrollY===0?e.touches[0].clientY:null},{passive:true});
 addEventListener('touchend',e=>{if(ptrY!=null&&e.changedTouches[0].clientY-ptrY>90)load();ptrY=null},{passive:true});
-const chatMsgs=[];
-async function sendChat(){const inp=$('chatIn'),t=inp.value.trim();if(!t)return;inp.value='';
- chatMsgs.push({role:'user',content:t});
- $('chatLog').insertAdjacentHTML('beforeend','<div class="msg me"></div>');$('chatLog').lastChild.textContent=t;
- $('chatLog').insertAdjacentHTML('beforeend','<div class="msg ai">Pensando…</div>');const wait=$('chatLog').lastChild;
- try{const d=await api('/api/chat',{method:'POST',body:JSON.stringify({messages:chatMsgs})});
-  wait.textContent=d.reply||d.error||'Sin respuesta';chatMsgs.push({role:'assistant',content:wait.textContent});
- }catch(e){wait.textContent='Error: '+e.message}
- wait.scrollIntoView({behavior:'smooth'})}
-$('chatGo').onclick=sendChat;$('chatIn').addEventListener('keydown',e=>{if(e.key==='Enter')sendChat()});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 async function enableNotifs(){if(!('Notification' in window))return alert('Este navegador no soporta notificaciones');
  const p=await Notification.requestPermission();
