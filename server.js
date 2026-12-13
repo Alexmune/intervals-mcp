@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.26.0";
+const VERSION    = "7.27.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3559,18 +3559,20 @@ async function writeAppProfile(profile) {
 // dispositivo; la API exige el mismo token que el MCP. El MCP no se toca.
 let dashboardHtml = null;
 try { dashboardHtml = readFileSync(new URL("./dashboard.html", import.meta.url), "utf8"); } catch (_) {}
-app.get("/manifest.json", (_, res) => res.json({ name: "Mi entrenamiento", short_name: "Entreno",
+const appEnabled = () => process.env.APP_ENABLED !== "false";
+const requireApp = (_, res, next) => appEnabled() ? next() : res.status(404).send("App desactivada (APP_ENABLED=false). Las herramientas MCP siguen activas.");
+app.get("/manifest.json", requireApp, (_, res) => res.json({ name: "Mi entrenamiento", short_name: "Entreno",
   start_url: "/app", display: "standalone", background_color: "#0b1119", theme_color: "#0b1119",
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }] }));
 app.get("/icon.svg", (_, res) => { res.type("image/svg+xml").send(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#0b1119"/><polyline points="8,62 30,62 40,34 52,76 62,50 92,50" fill="none" stroke="#41c77d" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>'); });
-app.get("/sw.js", (_, res) => { res.type("application/javascript").send(
+app.get("/sw.js", requireApp, (_, res) => { res.type("application/javascript").send(
   "self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(clients.claim()));self.addEventListener('fetch',e=>{if(e.request.url.includes('/api/'))return;e.respondWith(fetch(e.request).catch(()=>caches.match(e.request)))})"); });
-app.get("/app", (_, res) => {
+app.get("/app", requireApp, (_, res) => {
   if (!dashboardHtml) return res.status(503).send("Panel no disponible");
   res.type("html").send(dashboardHtml);
 });
-app.get("/api/dashboard", requireAuth, async (req, res) => {
+app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
   try {
     const d = today();
     const days = Math.min(90, Math.max(7, Number(req.query.days) || 28));
@@ -3621,7 +3623,7 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
 
 // Detalle completo de una actividad: TODOS los campos que devuelve intervals
 // (origen Garmin/Strava sincronizado), streams e intervalos/vueltas.
-app.get("/api/activity/:id", requireAuth, async (req, res) => {
+app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
   try {
     const id = String(req.params.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
     const [a, st, iv] = await Promise.all([
@@ -3663,7 +3665,7 @@ app.get("/api/activity/:id", requireAuth, async (req, res) => {
 });
 
 // Calendario de un año completo: actividades, planificado y wellness por día.
-app.get("/api/calendar", requireAuth, async (req, res) => {
+app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
   try {
     const year = Math.min(2100, Math.max(2000, Number(req.query.year) || Number(today().slice(0, 4))));
     const oldest = `${year}-01-01`, newest = `${year}-12-31`;
@@ -3685,7 +3687,7 @@ app.get("/api/calendar", requireAuth, async (req, res) => {
 // Formulario post-entreno: guarda lo que el entrenador necesita saber.
 // Escribe RPE/sensación en la actividad y líneas estructuradas [review]/[pain]/
 // [fuel] en el comentario wellness del día (las mismas que leen las herramientas).
-app.post("/api/review", requireAuth, async (req, res) => {
+app.post("/api/review", requireApp, requireAuth, async (req, res) => {
   try {
     const b = req.body || {};
     const id = String(b.activity_id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
@@ -3713,11 +3715,11 @@ app.post("/api/review", requireAuth, async (req, res) => {
 });
 
 
-app.get("/api/profile", requireAuth, async (req, res) => {
+app.get("/api/profile", requireApp, requireAuth, async (req, res) => {
   try { res.json({ profile: await readAppProfile() }); }
   catch (err) { res.status(502).json({ error: err.message }); }
 });
-app.post("/api/profile", requireAuth, async (req, res) => {
+app.post("/api/profile", requireApp, requireAuth, async (req, res) => {
   try { res.json({ ok: true, profile: await writeAppProfile(req.body?.profile || {}) }); }
   catch (err) { res.status(502).json({ error: err.message }); }
 });
@@ -3725,7 +3727,7 @@ app.post("/api/profile", requireAuth, async (req, res) => {
 
 // Predicciones e insights para el panel: 5K/10K/media/maratón desde mejores
 // esfuerzos (Riegel) + CS, marcas, zonas, consistencia, riesgo y fuerza.
-app.get("/api/insights", requireAuth, async (req, res) => {
+app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
   try {
     const d = today();
     const [be, cfg, acts, eData, wData] = await Promise.all([

@@ -57,6 +57,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.27.0
+- La app web se puede apagar sin tocar las herramientas MCP con la
+  variable de entorno APP_ENABLED=false (/app y /api/* devuelven 404).
+
 ## Novedades v7.25.0
 - El informe matutino (get_daily_briefing) incluye automáticamente la
   sección Garmin si hay clave: sueño con fases y puntuación, siesta de
