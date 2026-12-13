@@ -57,6 +57,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.20.0
+- HRV/sueño/FC en reposo de 7 días; calorías en barras; fuera peso, HRV
+  180 días, eficiencia y cadencia; totales por mes como tarjetas.
+- Configuración para mostrar/ocultar gráficas (guardada en el dispositivo).
+- Perfil en solo lectura con botón Editar; zonas de FC compactas y
+  editables, guardadas en el perfil.
+
 ## Novedades v7.19.0
 - Gráficas de eficiencia aeróbica (velocidad/FC) y cadencia media por
   carrera, y totales del año en curso.
