@@ -57,6 +57,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.22.0
+- Retirado el chat de la app (decisión de separar app y entrenador).
+- Sueño con horas y minutos en las barras, engranaje de configuración
+  visible y más margen inferior en Perfil y Gráficas.
+
 ## Novedades v7.21.0
 - Chat completo con herramientas (actividades, wellness, calendario,
   crear/mover/borrar entrenos, registrar molestias, perfil) e
