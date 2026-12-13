@@ -57,6 +57,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.24.0
+- get_garmin_health devuelve un resumen compacto solo con lo que no llega
+  a intervals (siestas, fases y puntuación de sueño, necesidad de sueño,
+  Body Battery, estrés, pasos, minutos de intensidad y estado HRV de
+  Garmin), sin volcar el JSON crudo.
+
 ## Novedades v7.23.0
 - Nueva herramienta get_garmin_health: sueño con fases y puntuación
   (siestas incluidas si Garmin las reporta), Body Battery, estrés, SpO2
