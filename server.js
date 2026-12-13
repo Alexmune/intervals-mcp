@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.25.0";
+const VERSION    = "7.26.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -1139,11 +1139,16 @@ async function fetchGarminSummary(days, to) {
     body_battery: arr(battery).map(x => ({ fecha: x.date || x.calendarDate, cargado: x.charged ?? null,
       drenado: x.drained ?? null, valores: Array.isArray(x.bodyBatteryValuesArray)
         ? x.bodyBatteryValuesArray.map(v => Array.isArray(v) ? v[1] : v) : null,
+      actual_pct: Array.isArray(x.bodyBatteryValuesArray) && x.bodyBatteryValuesArray.length
+        ? (Array.isArray(x.bodyBatteryValuesArray[x.bodyBatteryValuesArray.length - 1])
+            ? x.bodyBatteryValuesArray[x.bodyBatteryValuesArray.length - 1][1]
+            : x.bodyBatteryValuesArray[x.bodyBatteryValuesArray.length - 1]) : null,
       feedback: x.bodyBatteryDynamicFeedbackEvent?.feedbackShortType ?? null })),
     diario: arr(daily).map(x => ({ fecha: x.calendarDate, pasos: x.steps?.value ?? x.steps ?? null,
       pisos: x.floorsAscended ?? null,
       minutos_intensidad: x.intensityMinutes ? { moderados: x.intensityMinutes.moderateValue ?? x.intensityMinutes.moderate ?? null, vigorosos: x.intensityMinutes.vigorousValue ?? x.intensityMinutes.vigorous ?? null } : null,
       estres_medio: x.stress?.avgLevel ?? null, estres_max: x.stress?.maxLevel ?? null,
+      estres_nivel: x.stress?.avgLevel == null ? null : x.stress.avgLevel < 26 ? "bajo" : x.stress.avgLevel < 51 ? "medio" : x.stress.avgLevel < 76 ? "alto" : "muy alto",
       respiracion: x.respiration?.avgValue ?? x.respiration?.average ?? null })),
     hrv: arr(hrv).map(x => ({ fecha: x.calendarDate, media_semanal: x.weeklyAvg ?? null,
       anoche: x.lastNightAvg ?? null, pico_5min: x.lastNight5MinHigh ?? null,
@@ -1246,8 +1251,10 @@ function createServer() {
             if (hoy) L.push(`   Sueño ${hoy.sueno} · puntuación ${hoy.puntuacion ?? "—"} · profundo ${hoy.profundo} · REM ${hoy.rem} · despertares ${hoy.despertares ?? "—"}`);
             const siestaAyer = g.sleep.find(x => x.fecha === addDays(d, -1))?.siesta;
             if (siestaAyer && siestaAyer !== "0h00") L.push(`   Siesta ayer: ${siestaAyer}`);
-            if (bbAyer) L.push(`   Body Battery ayer: cargado ${bbAyer.cargado} · drenado ${bbAyer.drenado}`);
-            if (ayer?.estres_medio != null) { L.push(`   Estrés ayer: medio ${ayer.estres_medio} · máx ${ayer.estres_max ?? "—"} · pasos ${ayer.pasos ?? "—"}`);
+            const bbHoy = g.body_battery.find(x => x.fecha === d);
+            if (bbHoy?.actual_pct != null) L.push(`   🔋 Body Battery ahora: ${bbHoy.actual_pct}%`);
+            if (bbAyer) L.push(`   Body Battery ayer: cargado +${bbAyer.cargado} · drenado -${bbAyer.drenado}`);
+            if (ayer?.estres_medio != null) { L.push(`   Estrés ayer: nivel ${ayer.estres_nivel} (${ayer.estres_medio}/100, máx ${ayer.estres_max ?? "—"}) · pasos ${ayer.pasos ?? "—"}`);
               if (ayer.estres_medio >= 40) alerts.push(`Estrés medio ayer alto (${ayer.estres_medio})`); }
             if (hrvHoy?.estado) L.push(`   HRV Garmin: ${hrvHoy.anoche} · estado ${hrvHoy.estado} · baseline ${hrvHoy.baseline}`);
           }
