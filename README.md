@@ -57,6 +57,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.25.0
+- El informe matutino (get_daily_briefing) incluye automáticamente la
+  sección Garmin si hay clave: sueño con fases y puntuación, siesta de
+  ayer, Body Battery, estrés y estado HRV de Garmin.
+
 ## Novedades v7.24.0
 - get_garmin_health devuelve un resumen compacto solo con lo que no llega
   a intervals (siestas, fases y puntuación de sueño, necesidad de sueño,

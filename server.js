@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.24.0";
+const VERSION    = "7.25.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -1104,6 +1104,53 @@ async function durabilityOf(a) {
 // Conteo dinámico de herramientas registradas: se actualiza al registrar cada
 // una, para que el log de arranque y /health nunca se desincronicen de tools/list.
 let toolCount = 0;
+
+// Garmin Personal API (opcional): solo datos que no llegan a intervals.
+async function fetchGarminSummary(days, to) {
+  const key = process.env.GARMIN_API_KEY;
+  if (!key) return null;
+  const base = process.env.GARMIN_API_BASE || "https://personal.connectapi.garmin.com";
+  const tokRes = await fetch(`${base}/personalapitoken-service/personal-api/personal-api-key/token`,
+    { method: "POST", headers: { Authorization: `ApiKey ${key}` }, signal: AbortSignal.timeout(20000) });
+  if (!tokRes.ok) throw new Error(`Garmin token ${tokRes.status}`);
+  const tokText = (await tokRes.text()).trim();
+  let token = tokText; try { token = JSON.parse(tokText).access_token || tokText; } catch (_) {}
+  const from = addDays(to, -(days - 1));
+  const get = async (path) => {
+    const r = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
+    return r.ok ? r.json().catch(() => ({})) : { error: `${r.status}` };
+  };
+  const [sleep, battery, daily, hrv] = await Promise.all([
+    get(`/sleep-service/sleep/dailySleepSummariesByDate?startDate=${from}&endDate=${to}`),
+    get(`/wellness-service/wellness/bodyBattery/reports/daily?startDate=${from}&endDate=${to}`),
+    get(`/usersummary-service/v2/dailysummaries?startDate=${from}&endDate=${to}`),
+    get(`/hrv-service/hrv/daily/${from}/${to}`),
+  ]);
+  const arr = (v) => Array.isArray(v) ? v : (v?.dailySleepDTOs || v?.sleepSummaries || v?.hrvSummaries || v?.data || []);
+  const hm = (sec) => sec == null ? null : `${Math.floor(sec / 3600)}h${String(Math.round(sec % 3600 / 60)).padStart(2, "0")}`;
+  return {
+    sleep: arr(sleep).map(x => { const d = x.dailySleepDTO || x; return {
+      fecha: d.calendarDate, sueno: hm(d.sleepTimeSeconds), siesta: hm(d.napTimeSeconds),
+      profundo: hm(d.deepSleepSeconds), ligero: hm(d.lightSleepSeconds), rem: hm(d.remSleepSeconds),
+      despierto: hm(d.awakeSleepSeconds), despertares: d.awakeCount ?? null,
+      puntuacion: d.sleepScores?.overall?.value ?? x.sleepScores?.overall?.value ?? null,
+      respiracion_media: d.averageRespirationValue ?? null, estres_sueno: d.avgSleepStress ?? null,
+      necesidad_sueno: d.sleepNeed?.actual ?? x.sleepNeed?.actual ?? null }; }),
+    body_battery: arr(battery).map(x => ({ fecha: x.date || x.calendarDate, cargado: x.charged ?? null,
+      drenado: x.drained ?? null, valores: Array.isArray(x.bodyBatteryValuesArray)
+        ? x.bodyBatteryValuesArray.map(v => Array.isArray(v) ? v[1] : v) : null,
+      feedback: x.bodyBatteryDynamicFeedbackEvent?.feedbackShortType ?? null })),
+    diario: arr(daily).map(x => ({ fecha: x.calendarDate, pasos: x.steps?.value ?? x.steps ?? null,
+      pisos: x.floorsAscended ?? null,
+      minutos_intensidad: x.intensityMinutes ? { moderados: x.intensityMinutes.moderateValue ?? x.intensityMinutes.moderate ?? null, vigorosos: x.intensityMinutes.vigorousValue ?? x.intensityMinutes.vigorous ?? null } : null,
+      estres_medio: x.stress?.avgLevel ?? null, estres_max: x.stress?.maxLevel ?? null,
+      respiracion: x.respiration?.avgValue ?? x.respiration?.average ?? null })),
+    hrv: arr(hrv).map(x => ({ fecha: x.calendarDate, media_semanal: x.weeklyAvg ?? null,
+      anoche: x.lastNightAvg ?? null, pico_5min: x.lastNight5MinHigh ?? null,
+      estado: x.status ?? null, baseline: x.baseline ? `${x.baseline.balancedLow}-${x.baseline.balancedUpper}` : null })),
+  };
+}
+
 function createServer() {
   const srv = new McpServer({ name: "intervals-mcp", version: VERSION });
   const toolNames = new Set();
@@ -1188,6 +1235,23 @@ function createServer() {
           L.push(`   VO2max (Garmin): ${vNow.vo2max}${vNow.id !== d ? ` (dato del ${vNow.id})` : ""}${vo2Hist.length > 1 && vOld.id !== vNow.id ? ` · ${diff > 0 ? "+" : ""}${diff} desde ${vOld.id}` : ""}`);
         }
 
+        try {
+          const g = await fetchGarminSummary(2, d);
+          if (g) {
+            const hoy = g.sleep.find(x => x.fecha === d) || g.sleep[g.sleep.length - 1];
+            const ayer = g.diario.find(x => x.fecha === addDays(d, -1));
+            const bbAyer = g.body_battery.find(x => x.fecha === addDays(d, -1));
+            const hrvHoy = g.hrv.find(x => x.fecha === d) || g.hrv[g.hrv.length - 1];
+            L.push(``, `⌚ GARMIN (no llega a intervals)`);
+            if (hoy) L.push(`   Sueño ${hoy.sueno} · puntuación ${hoy.puntuacion ?? "—"} · profundo ${hoy.profundo} · REM ${hoy.rem} · despertares ${hoy.despertares ?? "—"}`);
+            const siestaAyer = g.sleep.find(x => x.fecha === addDays(d, -1))?.siesta;
+            if (siestaAyer && siestaAyer !== "0h00") L.push(`   Siesta ayer: ${siestaAyer}`);
+            if (bbAyer) L.push(`   Body Battery ayer: cargado ${bbAyer.cargado} · drenado ${bbAyer.drenado}`);
+            if (ayer?.estres_medio != null) { L.push(`   Estrés ayer: medio ${ayer.estres_medio} · máx ${ayer.estres_max ?? "—"} · pasos ${ayer.pasos ?? "—"}`);
+              if (ayer.estres_medio >= 40) alerts.push(`Estrés medio ayer alto (${ayer.estres_medio})`); }
+            if (hrvHoy?.estado) L.push(`   HRV Garmin: ${hrvHoy.anoche} · estado ${hrvHoy.estado} · baseline ${hrvHoy.baseline}`);
+          }
+        } catch (_) { /* Garmin opcional: el briefing sigue sin él */ }
         L.push(``, `📊 CARGA`);
         if (loadEntry.ctl != null) {
           L.push(`   CTL ${fmt1(loadEntry.ctl)} · ATL ${fmt1(loadEntry.atl)} · TSB ${fmt1(tsb)} ${tsb > 5 ? "🟢" : tsb > -10 ? "🟡" : tsb > -25 ? "🟠" : "🔴"}`);
@@ -3323,52 +3387,14 @@ function createServer() {
     },
     async ({ days = 7, date }) => {
       try {
-        const key = process.env.GARMIN_API_KEY;
-        if (!key) return { content: [{ type: "text", text: "Garmin no está activado: falta GARMIN_API_KEY en el servidor. La clave se crea en Garmin Connect web → Ajustes → Personal API Token (elige 1 año; se muestra una sola vez) y se pega como variable de entorno, nunca en el chat ni en el repo." }] };
-        const base = process.env.GARMIN_API_BASE || "https://personal.connectapi.garmin.com";
-        const tokRes = await fetch(`${base}/personalapitoken-service/personal-api/personal-api-key/token`,
-          { method: "POST", headers: { Authorization: `ApiKey ${key}` }, signal: AbortSignal.timeout(20000) });
-        if (!tokRes.ok) throw new Error(`Garmin token ${tokRes.status}: clave rechazada o caducada`);
-        const tokText = (await tokRes.text()).trim();
-        let token = tokText; try { token = JSON.parse(tokText).access_token || tokText; } catch (_) {}
+        if (!process.env.GARMIN_API_KEY) return { content: [{ type: "text", text: "Garmin no está activado: falta GARMIN_API_KEY en el servidor. La clave se crea en Garmin Connect web → Ajustes → Personal API Token (elige 1 año; se muestra una sola vez) y se pega como variable de entorno, nunca en el chat ni en el repo." }] };
         const to = date || today(), from = addDays(to, -(days - 1));
-        const get = async (path) => {
-          const r = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
-          if (!r.ok) return { error: `${r.status}` };
-          return r.json().catch(() => ({}));
-        };
-        const [sleep, battery, daily, hrv] = await Promise.all([
-          get(`/sleep-service/sleep/dailySleepSummariesByDate?startDate=${from}&endDate=${to}`),
-          get(`/wellness-service/wellness/bodyBattery/reports/daily?startDate=${from}&endDate=${to}`),
-          get(`/usersummary-service/v2/dailysummaries?startDate=${from}&endDate=${to}`),
-          get(`/hrv-service/hrv/daily/${from}/${to}`),
-        ]);
-        const arr = (v) => Array.isArray(v) ? v : (v?.dailySleepDTOs || v?.sleepSummaries || v?.data || []);
-        const hm = (sec) => sec == null ? null : `${Math.floor(sec / 3600)}h${String(Math.round(sec % 3600 / 60)).padStart(2, "0")}`;
-        const sleepRows = arr(sleep).map(x => { const d = x.dailySleepDTO || x; return {
-          fecha: d.calendarDate, sueno: hm(d.sleepTimeSeconds), siesta: hm(d.napTimeSeconds),
-          profundo: hm(d.deepSleepSeconds), ligero: hm(d.lightSleepSeconds), rem: hm(d.remSleepSeconds),
-          despierto: hm(d.awakeSleepSeconds), despertares: d.awakeCount ?? null,
-          puntuacion: d.sleepScores?.overall?.value ?? x.sleepScores?.overall?.value ?? null,
-          respiracion_media: d.averageRespirationValue ?? null, estres_sueno: d.avgSleepStress ?? null,
-          necesidad_sueno: d.sleepNeed?.actual ?? x.sleepNeed?.actual ?? null }; });
-        const bbRows = arr(battery).map(x => ({ fecha: x.date || x.calendarDate, cargado: x.charged ?? null,
-          drenado: x.drained ?? null, valores: Array.isArray(x.bodyBatteryValuesArray)
-            ? x.bodyBatteryValuesArray.map(v => Array.isArray(v) ? v[1] : v) : null,
-          feedback: x.bodyBatteryDynamicFeedbackEvent?.feedbackShortType ?? null }));
-        const dayRows = arr(daily).map(x => ({ fecha: x.calendarDate,
-          pasos: x.steps?.value ?? x.steps ?? null, pisos: x.floorsAscended ?? null,
-          minutos_intensidad: x.intensityMinutes ? { moderados: x.intensityMinutes.moderateValue ?? x.intensityMinutes.moderate ?? null, vigorosos: x.intensityMinutes.vigorousValue ?? x.intensityMinutes.vigorous ?? null } : null,
-          estres_medio: x.stress?.avgLevel ?? null, estres_max: x.stress?.maxLevel ?? null,
-          respiracion: x.respiration?.avgValue ?? x.respiration?.average ?? null }));
-        const hrvRows = arr(hrv).map(x => ({ fecha: x.calendarDate, media_semanal: x.weeklyAvg ?? null,
-          anoche: x.lastNightAvg ?? null, pico_5min: x.lastNight5MinHigh ?? null,
-          estado: x.status ?? null, baseline: x.baseline ? `${x.baseline.balancedLow}-${x.baseline.balancedUpper}` : null }));
+        const g = await fetchGarminSummary(days, to);
         const L = [`⌚ GARMIN (${from} a ${to}) — solo lo que no llega a intervals`,
-          ``, `Sueño, siestas y fases:`, JSON.stringify(sleepRows),
-          ``, `Body Battery:`, JSON.stringify(bbRows),
-          ``, `Estrés, pasos e intensidad:`, JSON.stringify(dayRows),
-          ``, `HRV (estado y baseline Garmin):`, JSON.stringify(hrvRows)];
+          ``, `Sueño, siestas y fases:`, JSON.stringify(g.sleep),
+          ``, `Body Battery:`, JSON.stringify(g.body_battery),
+          ``, `Estrés, pasos e intensidad:`, JSON.stringify(g.diario),
+          ``, `HRV (estado y baseline Garmin):`, JSON.stringify(g.hrv)];
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) { return { content: [{ type: "text", text: `❌ get_garmin_health: ${err.message}` }] }; }
     }
