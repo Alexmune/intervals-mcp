@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.27.0";
+const VERSION    = "7.28.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -970,7 +970,7 @@ const READINESS_ACTIONS = {
 };
 const LEVEL = { green: "🟢 VERDE", amber: "🟠 ÁMBAR", red: "🔴 ROJO" };
 
-function assessReadiness({ d, wl, sessionType, yRpe }) {
+function assessReadiness({ d, wl, sessionType, yRpe, garmin }) {
   const w = wl.find(x => x.id === d) || {};
   const prev = wl.filter(x => x.id < d);
   const reasons = []; let score = 0;
@@ -1006,6 +1006,19 @@ function assessReadiness({ d, wl, sessionType, yRpe }) {
   if (tsb != null && tsb < -25) { score += 2; reasons.push(`TSB ${fmt1(tsb)}`); }
   else if (tsb != null && tsb < -18) { score += 1; reasons.push(`TSB ${fmt1(tsb)}`); }
   if (yRpe >= 9 && ["quality", "long", "race"].includes(sessionType)) { score += 0.5; reasons.push(`RPE ${yRpe}/10 ayer`); }
+  if (garmin) {
+    const bb = garmin.body_battery?.find(x => x.fecha === d)?.actual_pct;
+    if (bb != null && bb < 25) { score += 1.5; reasons.push(`Body Battery al despertar ${bb}%`); }
+    else if (bb != null && bb < 50) { score += 0.5; reasons.push(`Body Battery al despertar ${bb}%`); }
+    const estres = garmin.diario?.find(x => x.fecha === addDays(d, -1));
+    if (estres?.estres_medio >= 51) { score += 1; reasons.push(`estrés de ayer ${estres.estres_nivel} (${estres.estres_medio}/100)`); }
+    else if (estres?.estres_medio >= 40) { score += 0.5; reasons.push(`estrés de ayer ${estres.estres_nivel} (${estres.estres_medio}/100)`); }
+    const scoreSueno = garmin.sleep?.find(x => x.fecha === d)?.puntuacion;
+    if (scoreSueno != null && scoreSueno < 60) { score += 1; reasons.push(`puntuación de sueño ${scoreSueno}/100`); }
+    else if (scoreSueno != null && scoreSueno < 75) { score += 0.5; reasons.push(`puntuación de sueño ${scoreSueno}/100`); }
+    const estadoHrv = garmin.hrv?.find(x => x.fecha === d)?.estado;
+    if (estadoHrv && /UNBALANCED|LOW/i.test(estadoHrv)) { score += 0.5; reasons.push(`HRV Garmin ${estadoHrv.toLowerCase()}`); }
+  }
   const level = score >= 3 ? "red" : score >= 1.5 ? "amber" : "green";
   return { level, score, reasons, action: (READINESS_ACTIONS[sessionType] || READINESS_ACTIONS.other)[level] };
 }
@@ -1200,7 +1213,9 @@ function createServer() {
           .map(e => ({ e, t: classifySession(e) })).sort((x, y) => SESSION_RANK[y.t] - SESSION_RANK[x.t])[0];
         const sessionType = main ? main.t : "rest";
         const yRpe = Math.max(0, ...acts.filter(a => actDate(a) === addDays(d, -1)).map(a => firstDefined(a.icu_rpe, a.perceived_exertion) || 0));
-        const rd = assessReadiness({ d, wl, sessionType, yRpe });
+        let garmin = null;
+        try { garmin = await fetchGarminSummary(2, d); } catch (_) {}
+        const rd = assessReadiness({ d, wl, sessionType, yRpe, garmin });
         const L = [`☀️ INFORME — ${d}`, ``,
           `🚦 SEMÁFORO: ${LEVEL[rd.level]} (${rd.score.toFixed(1)} pts) — ${rd.action}`,
           `   Sesión: ${SESSION_NAME[sessionType]}${main ? ` (${main.e.name})` : ""}`,
@@ -1241,7 +1256,7 @@ function createServer() {
         }
 
         try {
-          const g = await fetchGarminSummary(2, d);
+          const g = garmin;
           if (g) {
             const hoy = g.sleep.find(x => x.fecha === d) || g.sleep[g.sleep.length - 1];
             const ayer = g.diario.find(x => x.fecha === addDays(d, -1));
