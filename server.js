@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.31.0";
+const VERSION    = "7.32.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -124,11 +124,14 @@ function toArray(data, key) {
   return [];
 }
 
-function fmtPace(mps) {
+function fmtPace(mps, type = "") {
   if (!mps || mps <= 0) return null;
-  const total = Math.round(1000 / mps);
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")} min/km`;
+  // Natación: ritmo por 100 m, nunca por km.
+  const swim = /swim/i.test(type || "");
+  const total = Math.round((swim ? 100 : 1000) / mps);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")} ${swim ? "min/100m" : "min/km"}`;
 }
+const isSwimType = (type = "") => /swim/i.test(type || "");
 
 function fmtDuration(secs) {
   if (!secs) return "0min";
@@ -422,8 +425,11 @@ function fuelingRecommendation({ durationMins, temperatureC = null, weightKg = n
 // Registro de nutrición: misma persistencia que log_pain (línea estructurada
 // en el comentario de wellness del día). Formato:
 // [fuel] carbs_g=<g> fluids_ml=<ml> sodium_mg=<mg> gi=<0-10> activity=<id> note="..."
-function fuelLine({ carbs_g, fluids_ml, sodium_mg, gi_issues, activity_id, note }) {
+function fuelLine({ carbs_g, fluids_ml, sodium_mg, gi_issues, activity_id, note, gels, gel_carbs_g, salt_tablets }) {
   return `[fuel] carbs_g=${carbs_g}` +
+    `${gels != null ? ` gels=${gels}` : ""}` +
+    `${gel_carbs_g != null ? ` gel_carbs_g=${gel_carbs_g}` : ""}` +
+    `${salt_tablets != null ? ` salt_tablets=${salt_tablets}` : ""}` +
     `${fluids_ml != null ? ` fluids_ml=${fluids_ml}` : ""}` +
     `${sodium_mg != null ? ` sodium_mg=${sodium_mg}` : ""}` +
     `${gi_issues != null ? ` gi=${gi_issues}` : ""}` +
@@ -434,15 +440,19 @@ function parseFuelRecords(wellnessEntries) {
   const out = [];
   for (const w of wellnessEntries || []) {
     const text = w.comments || w.notes || "";
-    const re = /\[fuel\]\s+carbs_g=(\d+(?:\.\d+)?)(?:\s+fluids_ml=(\d+(?:\.\d+)?))?(?:\s+sodium_mg=(\d+(?:\.\d+)?))?(?:\s+gi=(\d+(?:\.\d+)?))?(?:\s+activity=([a-zA-Z0-9_-]+))?(?:\s+note="([^"]*)")?/g;
-    let m;
-    while ((m = re.exec(text))) out.push({
-      date: w.id, carbs_g: Number(m[1]),
-      fluids_ml: m[2] != null ? Number(m[2]) : null,
-      sodium_mg: m[3] != null ? Number(m[3]) : null,
-      gi_issues: m[4] != null ? Number(m[4]) : null,
-      activity_id: m[5] || null, note: m[6] || null,
-    });
+    for (const line of text.split("\n")) {
+      if (!line.includes("[fuel]")) continue;
+      const num = (k) => { const m = line.match(new RegExp(`\\b${k}=(\\d+(?:\\.\\d+)?)`)); return m ? Number(m[1]) : null; };
+      const carbs = num("carbs_g"); if (carbs == null) continue;
+      const act = line.match(/\bactivity=([a-zA-Z0-9_-]+)/);
+      const note = line.match(/\bnote="([^"]*)"/);
+      out.push({
+        date: w.id, carbs_g: carbs,
+        gels: num("gels"), gel_carbs_g: num("gel_carbs_g"), salt_tablets: num("salt_tablets"),
+        fluids_ml: num("fluids_ml"), sodium_mg: num("sodium_mg"),
+        gi_issues: num("gi"), activity_id: act ? act[1] : null, note: note ? note[1] : null,
+      });
+    }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -3678,7 +3688,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
       events,
       activities: acts.slice().sort((a, b) => actDate(b).localeCompare(actDate(a))).slice(0, 15).map(a => ({
         id: a.id, date: actDate(a), name: a.name || a.type || "Actividad", type: a.type || "",
-        km: a.distance ? a.distance / 1000 : null, pace: fmtPace(a.average_speed),
+        km: a.distance ? a.distance / 1000 : null, pace: fmtPace(a.average_speed, a.type),
         hr: a.average_heartrate ?? null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null, moving_time: a.moving_time ?? null,
       })),
       pain: parsePainRecords(wl).filter(p => p.date > addDays(d, -days)),
@@ -3712,7 +3722,7 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
       const n = st.time.length, step = Math.max(1, Math.floor(n / 800)), pts = [];
       for (let i = 0; i < n; i += step) pts.push({
         t: st.time[i], km: st.dist[i] != null ? +(st.dist[i] / 1000).toFixed(3) : null,
-        pace: st.vel[i] > 0.5 ? Math.round(1000 / st.vel[i]) : null,
+        pace: st.vel[i] > (isSwimType(a.type) ? 0.2 : 0.5) ? Math.round((isSwimType(a.type) ? 100 : 1000) / st.vel[i]) : null,
         hr: st.hr[i] ?? null, cad: st.cad[i] ?? null, alt: st.alt[i] ?? null,
         pwr: st.pwr[i] ?? null, temp: st.temp?.[i] ?? null, grade: st.grade?.[i] ?? null,
         lat: Array.isArray(st.latlng?.[i]) ? st.latlng[i][0] : null, lng: Array.isArray(st.latlng?.[i]) ? st.latlng[i][1] : null,
@@ -3773,16 +3783,40 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     const upd = {};
     if (rpe != null) upd.icu_rpe = rpe;
     if (feel != null) upd.feel = feel;
+    // Formulario personalizado por deporte: respuestas con clave conocida.
+    const sport = ["fuerza", "running", "natacion", "bici", "otro"].includes(b.sport) ? b.sport : "otro";
+    const ANSWER_LABELS = { groups: "grupos", muscle_feel: "sensación muscular", soreness: "agujetas previstas",
+      technique: "técnica", water_feel: "sensaciones en el agua", legs: "piernas", comfort: "comodidad" };
+    const answers = {};
+    for (const k of Object.keys(ANSWER_LABELS)) {
+      const v = sanitizeNote(b.answers?.[k] || "");
+      if (v) answers[k] = v;
+    }
+    const gels = Number(b.gels_count) > 0 ? Math.round(Number(b.gels_count)) : null;
+    const gelCarbs = Number(b.gel_carbs_g) > 0 ? Number(b.gel_carbs_g) : null;
+    const salt = Number(b.salt_tablets) > 0 ? Math.round(Number(b.salt_tablets)) : null;
+    const carbsTotal = gels != null && gelCarbs != null ? Math.round(gels * gelCarbs)
+      : (Number(b.carbs_g) > 0 ? Number(b.carbs_g) : null);
+    const nutrition = sanitizeNote(b.nutrition || "");
     const noteBits = [];
     if (b.series) noteBits.push(`series: ${sanitizeNote(b.series)}`);
+    for (const [k, v] of Object.entries(answers)) noteBits.push(`${ANSWER_LABELS[k]}: ${v}`);
+    if (gels != null) noteBits.push(`geles: ${gels}${gelCarbs != null ? ` x ${gelCarbs} g HC` : ""}${carbsTotal != null ? ` (${carbsTotal} g HC total)` : ""}`);
+    if (salt != null) noteBits.push(`pastillas de sal: ${salt}`);
+    if (nutrition) noteBits.push(`nutrición en carrera: ${nutrition}`);
     if (b.note) noteBits.push(sanitizeNote(b.note));
     if (noteBits.length) upd.description = [a.description, `[diario] ${noteBits.join(" · ")}`].filter(Boolean).join("\n");
     if (Object.keys(upd).length) await callIntervals(`/activity/${id}`, "PUT", upd);
-    await appendWellnessLine(date, `[review] activity=${id}${rpe != null ? ` rpe=${rpe}` : ""}${feel != null ? ` feel=${feel}` : ""}${b.series ? ` series="${sanitizeNote(b.series)}"` : ""}`);
+    const ansStr = Object.entries(answers).map(([k, v]) => ` ${k}="${v}"`).join("");
+    await appendWellnessLine(date, `[review] activity=${id} sport=${sport}${rpe != null ? ` rpe=${rpe}` : ""}${feel != null ? ` feel=${feel}` : ""}${b.series ? ` series="${sanitizeNote(b.series)}"` : ""}${ansStr}`);
     if (b.pain_zone && Number(b.pain_intensity) > 0)
       await appendWellnessLine(date, painLine({ zone: b.pain_zone, intensity: Math.min(10, Number(b.pain_intensity)), moment: "despues", note: b.pain_note || "" }));
-    if (Number(b.carbs_g) > 0)
-      await appendWellnessLine(date, fuelLine({ carbs_g: Number(b.carbs_g), fluids_ml: b.fluids_ml || null, sodium_mg: b.sodium_mg || null, gi_issues: b.gi_issues ?? null, activity_id: id, note: "" }));
+    if (carbsTotal != null && carbsTotal > 0)
+      await appendWellnessLine(date, fuelLine({ carbs_g: carbsTotal, gels, gel_carbs_g: gelCarbs, salt_tablets: salt,
+        fluids_ml: b.fluids_ml || null, sodium_mg: b.sodium_mg || null, gi_issues: b.gi_issues ?? null, activity_id: id,
+        note: nutrition ? `nutrición en carrera: ${nutrition}` : "" }));
+    else if (salt != null || nutrition)
+      await appendWellnessLine(date, `[fuel] carbs_g=0${salt != null ? ` salt_tablets=${salt}` : ""} activity=${id}${nutrition ? ` note="nutrición en carrera: ${nutrition}"` : ""}`);
     invalidateActivity(id);
     res.json({ ok: true, date });
   } catch (err) { res.status(502).json({ error: err.message }); }

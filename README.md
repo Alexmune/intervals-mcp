@@ -57,6 +57,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.32.0
+
+- Panel: predicciones movidas a la pestaña Perfil; sección de molestias retirada de la vista (los datos y herramientas de dolor no cambian); auditoría de alineación/centrado en todas las pestañas.
+- Diseño: tipografía Mona Sans (con fallback del sistema), fondo con degradados sutiles tipo Pattern Craft e iconos de navegación con transición elástica tipo Morphicons, todo con CSS ligero y respeto a `prefers-reduced-motion`.
+- Formulario post-entreno personalizado por deporte (fuerza, running, natación y bici). En tiradas largas de running (≥90 min o ≥15 km) pide geles (número y gramos de carbohidratos por gel, con total calculado), pastillas de sal y cómo fue la nutrición en carrera; se guarda en la línea estructurada `[fuel]` que leen las herramientas de nutrición.
+- Natación: el ritmo se muestra siempre en min/100m (tarjetas, detalle, intervalos y gráfica), nunca en min/km.
+
 ## Novedades v7.31.0
 
 - Body Battery al despertar real: se calcula cruzando la hora de fin del sueño de Garmin con su serie intradía de Body Battery (primera muestra tras despertar). El semáforo y el panel distinguen «al despertar» de «ahora»; si Garmin no da una hora de despertar fiable, no se inventa el valor.
