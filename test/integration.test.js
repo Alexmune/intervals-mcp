@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.31.0");
+  assert.equal(h.version, "7.32.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -612,4 +612,44 @@ test("Garmin: Body Battery al despertar distinto del actual y sueño 7h59m -> 8h
     assert.ok(gtext.includes('"sueno":"8h00"'), `sueño mal formateado: ${gtext.slice(0, 300)}`);
     assert.ok(gtext.includes('"despertado_pct":42') && gtext.includes('"actual_pct":90'));
   } finally { child2.kill(); garminMock.close(); }
+});
+
+test("v7.32: predicciones en Perfil, sin molestias, natación en min/100m y formulario por deporte", async () => {
+  const page = await (await fetch(`${base}/app`)).text();
+  assert.ok(page.indexOf('id="view-perfil"') < page.indexOf('id="preds"'), "predicciones dentro de Perfil");
+  assert.ok(page.indexOf('id="preds"') > page.indexOf('id="view-hoy"'), "predicciones ya no en Hoy");
+  assert.ok(!page.includes("Molestias registradas"), "sección de molestias retirada de la vista");
+  assert.ok(page.includes("Mona Sans"), "tipografía Mona Sans");
+  const d = await (await fetch(`${base}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  const swim = d.activities.find(a => a.type === "Swim");
+  assert.ok(swim, "actividad de natación en el dashboard");
+  assert.equal(swim.pace, "1:52 min/100m", "ritmo de natación por 100 m, nunca por km");
+  const det = await (await fetch(`${base}/api/activity/${swim.id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  const paces = det.streams.points.map(p => p.pace).filter(v => v != null);
+  assert.ok(paces.length && paces.every(v => v > 90 && v < 140), `stream de ritmo en seg/100m: ${paces[0]}`);
+  // Tirada larga: geles x gramos + sal + nutrición -> [fuel] con total calculado
+  const long = d.activities.find(a => a.type === "Run" && a.moving_time >= 5400);
+  assert.ok(long, "tirada larga en el mock");
+  const r = await fetch(`${base}/api/review`, { method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ activity_id: long.id, sport: "running", rpe: 7, feel: 3,
+      series: "Como estaba previsto", gels_count: 4, gel_carbs_g: 40, salt_tablets: 3,
+      nutrition: "Bien", fluids_ml: 900, gi_issues: 1 }) });
+  assert.equal(r.status, 200);
+  // Fuerza: respuestas propias sin nutrición
+  const gym = d.activities.find(a => a.type === "WeightTraining");
+  const r2 = await fetch(`${base}/api/review`, { method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ activity_id: gym.id, sport: "fuerza", rpe: 6, feel: 3,
+      answers: { groups: "Pierna", muscle_feel: "Buena", soreness: "Ligeras" } }) });
+  assert.equal(r2.status, 200);
+  // La nutrición guardada la lee get_fueling_plan (historial) y el diario queda en la actividad
+  const plan = await callTool("get_fueling_plan", { duration_mins: 120, intensity: "moderate" });
+  assert.match(plan.text, /160|geles|tolerad/i);
+  const detLong = await (await fetch(`${base}/api/activity/${long.id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.match(String(detLong.fields.description || ""), /geles: 4 x 40 g HC \(160 g HC total\)/);
+  assert.match(String(detLong.fields.description || ""), /pastillas de sal: 3/);
+  assert.match(String(detLong.fields.description || ""), /nutrición en carrera: Bien/);
+  const detGym = await (await fetch(`${base}/api/activity/${gym.id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.match(String(detGym.fields.description || ""), /grupos: Pierna/);
 });

@@ -73,6 +73,9 @@ export function createState() {
   activities.push(strength("strength-leg-1", -13, "Fuerza de pierna: sentadilla y gemelo", 40, 7));
   activities.push(strength("strength-upper-1", -6, "Fuerza tren superior: press banca y remo", 35, 6));
   activities.push(strength("strength-leg-2", -2, "Fuerza de pierna: peso muerto", 45, 8));
+  // Natación: 1000 m en 1120 s (1:52 min/100m)
+  activities.push(makeActivity("swim1", -2, "Natación en piscina",
+    [{ secs: 1120, speed: 1000 / 1120, hr: 130, type: "WORK" }], { type: "Swim", load: 20, rpe: 4 }));
 
   const wellness = [];
   for (let off = -44; off <= 0; off++) {
