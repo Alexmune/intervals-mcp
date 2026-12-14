@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.29.0";
+const VERSION    = "7.30.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3605,7 +3605,9 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     const hrvHist = wl.filter(w => w.id < d && w.id >= addDays(d, -30)).map(w => w.hrv).filter(v => v > 0);
     const fit = [...wl].reverse().find(w => w.ctl != null) || {};
     const events = toArray(eData, "events")
-      .map(e => ({ date: (e.start_date_local || "").split("T")[0], name: e.name || "Sesión", type: e.type || e.category || "" }))
+      .map(e => ({ id: e.id ?? null, date: (e.start_date_local || "").split("T")[0], time: (e.start_date_local || "").split("T")[1]?.slice(0, 5) || null,
+        name: e.name || "Sesión", type: e.type || e.category || "", description: e.description || "",
+        moving_time: e.moving_time ?? null, distance: e.distance ?? null, load: firstDefined(e.icu_training_load, e.load) ?? null }))
       .filter(e => e.date).sort((a, b) => a.date.localeCompare(b.date));
     const todayEv = events.find(e => e.date === d);
     let garmin = null;
@@ -3700,7 +3702,9 @@ app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
     res.json({ year,
       activities: acts.map(a => ({ id: a.id, date: actDate(a), name: a.name || a.type || "", type: a.type || "",
         km: a.distance ? +(a.distance / 1000).toFixed(2) : null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null })),
-      events: toArray(eData, "events").map(e => ({ date: (e.start_date_local || "").split("T")[0], name: e.name || "", type: e.type || e.category || "" })).filter(e => e.date),
+      events: toArray(eData, "events").map(e => ({ id: e.id ?? null, date: (e.start_date_local || "").split("T")[0], time: (e.start_date_local || "").split("T")[1]?.slice(0, 5) || null,
+        name: e.name || "", type: e.type || e.category || "", description: e.description || "",
+        moving_time: e.moving_time ?? null, distance: e.distance ?? null, load: firstDefined(e.icu_training_load, e.load) ?? null })).filter(e => e.date),
       wellness: toArray(wData, "wellness").map(w => ({ date: w.id, hrv: w.hrv ?? null, sleepSecs: w.sleepSecs ?? null, ctl: w.ctl ?? null })),
     });
   } catch (err) { res.status(502).json({ error: err.message }); }

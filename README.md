@@ -57,6 +57,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.30.0
+
+- Rediseño visual profesional de la app: sistema de diseño oscuro coherente (espaciado 4/8 px, tarjetas, botones y navegación inferior tipo app nativa con iconos), micro-interacciones y respeto a `prefers-reduced-motion`.
+- Detalle de entrenamiento simplificado: cabecera, métricas clave y gráficas; sin listado exhaustivo de campos. En sesiones de fuerza solo se muestra la gráfica de frecuencia cardiaca, y ninguna gráfica vacía se renderiza.
+- Entrenos planificados de la semana y del calendario con descripción detallada por bloques (calentamiento, parte principal, vuelta a la calma) leída de la descripción del evento.
+
 ## Novedades v7.29.0
 - App web mucho más vistosa: anillo animado de readiness con Body
   Battery/HRV/sueño (Garmin si hay clave), fondo según el semáforo del
