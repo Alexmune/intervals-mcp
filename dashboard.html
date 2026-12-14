@@ -223,27 +223,94 @@ nav button:active svg{transform:scale(.88)}
  #clabel{min-width:0}
 }
 
-/* Chat de entrenador */
-.chat-head{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.spend{flex:1 1 200px;min-width:0}
-.spend-bar{height:8px;border-radius:99px;background:#ffffff12;overflow:hidden;margin-top:6px}
+/* Chat de entrenador: mensajería grande, subpestaña memoria/historial */
+body.chat-on header{display:none}
+body.chat-on main{padding-top:86px;padding-bottom:28px}
+.chat-card{position:relative;display:flex;flex-direction:column;gap:0;padding:18px;
+ height:min(920px,calc(100dvh - 118px));min-height:560px}
+.chat-top{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;
+ padding-bottom:12px;border-bottom:1px solid var(--line)}
+.chat-top h2{margin:2px 0 6px}
+.chat-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chat-actions select{padding:9px 11px;border-radius:12px;font-size:13.5px}
+.chat-actions button{min-height:42px;padding:9px 14px;border-radius:12px;font-size:13.5px}
+.spend{min-width:190px}
+.spend-bar{height:7px;border-radius:99px;background:#ffffff12;overflow:hidden;margin-top:6px}
 .spend-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--acc),#2dd4bf);transition:width .6s var(--ease)}
 .spend-bar i.hot{background:linear-gradient(90deg,var(--amb),var(--red))}
-.chat-msgs{display:grid;gap:12px;margin:14px 0;max-height:56vh;overflow-y:auto;padding-right:2px;scroll-behavior:smooth}
-.msg{max-width:88%;padding:13px 15px;border-radius:18px;line-height:1.55;font-size:14.5px;overflow-wrap:anywhere;white-space:pre-wrap}
-.msg.user{justify-self:end;background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;border-bottom-right-radius:6px}
-.msg.assistant{justify-self:start;background:#ffffff08;border:1px solid var(--line);border-bottom-left-radius:6px}
-.msg .tools{display:block;margin-top:9px;font-size:11.5px;color:var(--mut2)}
+.chat-msgs{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;
+ padding:18px 4px 14px;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+.msg-row{display:flex;width:100%}
+.msg-row.user{justify-content:flex-end}.msg-row.assistant{justify-content:flex-start}
+.msg{max-width:min(78%,680px);padding:13px 16px;border-radius:20px;line-height:1.58;font-size:15px;
+ overflow-wrap:anywhere;white-space:pre-wrap;animation:rise .35s var(--ease) both}
+.msg.user{background:linear-gradient(135deg,#155e75,#1d4ed8);color:#fff;border-bottom-right-radius:7px;
+ box-shadow:0 10px 26px #1d4ed83d}
+.msg.assistant{background:#ffffff08;border:1px solid var(--line);border-bottom-left-radius:7px}
+.msg .tools{display:block;margin-top:9px;font-size:11.5px;color:var(--mut2);white-space:normal}
+.msg .mtime{display:block;margin-top:7px;font-size:11px;color:#ffffff8c;text-align:right;white-space:normal}
+.msg.assistant .mtime{color:var(--mut2)}
 .msg code{background:#00000055;padding:1px 5px;border-radius:6px;font-size:13px}
-.chat-input{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
-.chat-input textarea{resize:none;min-height:52px;max-height:140px;font-size:16px}
-.ctx-file{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--line)}
-.ctx-file b{overflow-wrap:anywhere}
-.typing{display:inline-flex;gap:5px;align-items:center}
+.msg-imgs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:9px}
+.msg-imgs.single{grid-template-columns:minmax(0,340px)}
+.msg-imgs img{width:100%;height:100%;max-height:320px;object-fit:cover;border-radius:14px;display:block;cursor:zoom-in}
+.msg-imgs img.zoom{max-height:none;object-fit:contain;cursor:zoom-out}
+.msg-photo-note{display:block;font-size:12.5px;opacity:.85;margin-bottom:6px}
+.chat-empty{margin:auto;text-align:center;max-width:430px;padding:24px 10px}
+.chat-empty .big-ico{font-size:42px;line-height:1;margin-bottom:12px}
+.chat-empty h3{margin:0 0 8px;font-size:20px}
+.chat-suggest{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:18px}
+.chat-suggest button{min-height:42px;padding:9px 14px;border-radius:999px;font-size:13.5px}
+.typing{display:inline-flex;gap:5px;align-items:center;padding:4px 2px}
 .typing i{width:7px;height:7px;border-radius:99px;background:var(--mut);animation:blink 1.1s infinite}
 .typing i:nth-child(2){animation-delay:.18s}.typing i:nth-child(3){animation-delay:.36s}
 @keyframes blink{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
-@media(max-width:640px){.msg{max-width:94%}nav button{font-size:10px}}
+.attach-strip{display:flex;gap:10px;flex-wrap:wrap;padding:10px 2px 2px}
+.attach-item{position:relative;width:76px;height:76px}
+.attach-item img{width:76px;height:76px;object-fit:cover;border-radius:14px;border:1px solid var(--line2);display:block}
+.attach-item button{position:absolute;top:-7px;right:-7px;width:26px;height:26px;min-height:26px;padding:0;
+ border-radius:99px;background:#0b1220;color:#fff;border:1px solid var(--line2);box-shadow:0 6px 16px #0009;font-size:14px}
+.chat-composer{display:flex;gap:9px;align-items:flex-end;padding-top:12px;border-top:1px solid var(--line)}
+.chat-composer textarea{flex:1;resize:none;min-height:50px;max-height:150px;font-size:16px;line-height:1.45;
+ border-radius:18px;padding:13px 15px;background:#08111fb8}
+.icon-btn{flex:0 0 auto;width:50px;height:50px;min-height:50px;padding:0;border-radius:99px;font-size:21px}
+.icon-btn svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+#chatAttach{background:#ffffff0a;color:var(--txt);border:1px solid var(--line2);box-shadow:none}
+#chatSend:disabled{opacity:.42;filter:grayscale(.4);cursor:default;transform:none}
+#chatMsg{margin:8px 2px 0;min-height:0}
+#chatMsg:empty{display:none}
+.chat-sheet{position:absolute;inset:76px 12px 12px;z-index:6;display:flex;flex-direction:column;
+ background:linear-gradient(165deg,#16233a,#0d1626 62%);border:1px solid var(--line2);border-radius:22px;
+ box-shadow:0 28px 70px #000c;overflow:hidden;animation:rise .35s var(--ease) both}
+.chat-sheet[hidden]{display:none}
+.sheet-head{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:14px 16px;
+ border-bottom:1px solid var(--line);flex-wrap:wrap}
+.sheet-body{flex:1;min-height:0;overflow-y:auto;padding:16px;-webkit-overflow-scrolling:touch}
+.seg.chat-seg button{min-height:40px}
+.ctx-file,.conv-item{display:flex;gap:12px;align-items:center;justify-content:space-between;
+ padding:13px 14px;border:1px solid var(--line);border-radius:16px;background:#ffffff05;margin:10px 0}
+.ctx-file b,.conv-item b{overflow-wrap:anywhere;line-height:1.35}
+.conv-item{cursor:pointer;text-align:left;width:100%;font:inherit;color:var(--txt)}
+.conv-item.on{border-color:var(--acc);background:#38bdf812}
+.conv-main{flex:1;min-width:0}.conv-preview{color:var(--mut);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv-meta{color:var(--mut2);font-size:12px;white-space:nowrap;text-align:right}
+.mini-btn{min-height:38px;padding:7px 12px;border-radius:11px;font-size:13px}
+.upload-btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:10px 15px;border-radius:13px;
+ background:#ffffff0a;border:1px solid var(--line2);cursor:pointer;font-weight:750;font-size:14px}
+.upload-btn input{display:none}
+@media(max-width:640px){
+ body.chat-on main{padding:10px 10px calc(98px + env(safe-area-inset-bottom))}
+ .chat-card{height:calc(100dvh - 112px - env(safe-area-inset-bottom));min-height:480px;padding:14px;border-radius:22px}
+ .chat-top{gap:8px;padding-bottom:10px}.chat-actions{gap:6px}
+ .chat-actions select{padding:8px 9px;font-size:13px}
+ .chat-actions button{min-height:40px;padding:8px 11px;font-size:13px}
+ .spend{min-width:150px;flex:1}
+ .msg{max-width:88%;font-size:15px;padding:12px 14px}
+ .chat-msgs{padding:14px 2px 10px;gap:12px}
+ .chat-sheet{inset:64px 8px 8px}
+ .ctx-file,.conv-item{align-items:flex-start}
+ nav button{font-size:10px}
+}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
@@ -283,23 +350,59 @@ nav button:active svg{transform:scale(.88)}
 </div>
 
 <div class="view" id="view-chat">
-<section class="card"><h2>Tu entrenador</h2>
-<div id="chatBody"><p class="sub">Cargando…</p></div>
-</section>
-<section class="card"><h2>Archivos de contexto</h2>
-<p class="sub">Sube tu archivo de instrucciones o notas de memoria. Tu entrenador los lee en cada conversación.</p>
-<div id="ctxList" style="margin-top:8px"></div>
-<div class="row" style="margin-top:12px">
-<label class="sub" style="display:inline-flex;gap:8px;align-items:center">Archivo .md o .txt
-<input type="file" id="ctxUpload" accept=".md,.txt,.markdown,text/plain,text/markdown" style="max-width:220px"></label>
+<section class="card chat-card">
+<div class="chat-top">
+<div><h2>Tu entrenador</h2><div id="chatSpend"></div></div>
+<div class="chat-actions">
+<select id="chatModel" aria-label="Modelo">
+<option value="claude-sonnet-5-5">Sonnet</option><option value="claude-opus-5-5">Opus</option></select>
+<button class="ghost" id="chatNew">＋ Nueva</button>
+<button class="ghost" id="chatSheetBtn" aria-haspopup="true">Memoria e historial</button>
 </div>
-<div id="ctxEdit" hidden style="margin-top:12px">
+</div>
+<div class="chat-sheet" id="chatSheet" hidden>
+<div class="sheet-head">
+<div class="seg chat-seg" role="tablist">
+<button id="segMemoria" class="on">Archivos de memoria</button>
+<button id="segHistorial">Historial de chats</button>
+</div>
+<button class="ghost mini-btn" id="chatSheetClose">Cerrar</button>
+</div>
+<div class="sheet-body">
+<div id="paneMemoria">
+<p class="sub">Tu entrenador lee estos archivos en cada conversación. Sube tu archivo de instrucciones o notas de memoria.</p>
+<div id="ctxList" style="margin-top:6px"></div>
+<div class="row" style="margin-top:14px">
+<label class="upload-btn">Subir archivo .md o .txt
+<input type="file" id="ctxUpload" accept=".md,.txt,.markdown,text/plain,text/markdown"></label>
+<button class="ghost" id="ctxNew">Escribir a mano</button>
+</div>
+<div id="ctxEdit" hidden style="margin-top:14px">
 <input id="ctxName" placeholder="Nombre del archivo" style="width:100%;margin-bottom:10px">
-<textarea id="ctxContent" rows="10" style="width:100%;resize:vertical" placeholder="Contenido de contexto…"></textarea>
-<div class="row" style="margin-top:10px"><button id="ctxSave">Guardar contexto</button>
+<textarea id="ctxContent" rows="10" style="width:100%;resize:vertical" placeholder="Contenido de memoria…"></textarea>
+<div class="row" style="margin-top:10px"><button id="ctxSave">Guardar memoria</button>
 <button class="ghost" id="ctxCancel">Cancelar</button><span class="sub" id="ctxMsg"></span></div>
 </div>
-<div class="row" style="margin-top:10px"><button class="ghost" id="ctxNew">Escribir contexto a mano</button></div>
+</div>
+<div id="paneHistorial" hidden>
+<div class="row" style="justify-content:space-between">
+<p class="sub" style="margin:0">Toca una conversación para seguirla donde la dejaste.</p>
+<button id="chatNew2">＋ Nueva conversación</button>
+</div>
+<div id="convList" style="margin-top:8px"></div>
+</div>
+</div>
+</div>
+<div class="chat-msgs" id="chatMsgs"><p class="sub">Cargando…</p></div>
+<div class="attach-strip" id="attachStrip" hidden></div>
+<div class="chat-composer">
+<button class="icon-btn" id="chatAttach" title="Adjuntar foto" aria-label="Adjuntar foto">📎</button>
+<input type="file" id="chatPhoto" accept="image/*" multiple hidden>
+<textarea id="chatText" rows="1" placeholder="Habla con tu entrenador…" aria-label="Mensaje"></textarea>
+<button class="icon-btn" id="chatSend" title="Enviar" aria-label="Enviar" disabled>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+</div>
+<p class="sub" id="chatMsg"></p>
 </section>
 </div>
 <div class="view" id="view-perfil">
@@ -812,12 +915,14 @@ $('cnext').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMon
 $('ctoday').onclick=()=>{calState.cursor=new Date();loadCal()};
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
-function showView(v){document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
+function showView(v){document.body.classList.toggle('chat-on',v==='chat');
+ document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{showView(b.dataset.view);if(b.dataset.view==='chat')loadChat()});
 // ── Chat de entrenador ────────────────────────────────────────────────────────
-let chatState=null,chatConvId=null,chatLoaded=false,ctxEditId=null;
+let chatState=null,chatConvId=null,chatLoaded=false,ctxEditId=null,chatSending=false;
+let pendingPhotos=[]; // {name,media_type,data,thumb:{media_type,data},preview}
 const chatApi=async(path,opts={})=>{const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token'),...(opts.headers||{})}});
  const d=await r.json().catch(()=>({}));return{status:r.status,...d}};
 const mdLite=t=>esc(t).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>')
@@ -827,98 +932,241 @@ function spendHtml(sp){if(!sp)return'';
  return '<div class="spend"><span class="sub">Gasto de este mes: <b style="color:var(--txt)">'+sp.usd.toFixed(2)+' USD</b> de '+sp.cap_usd.toFixed(2)+' USD'
   +(sp.paused?' · <b style="color:var(--red)">Tope alcanzado</b>':'')+'</span>'
   +'<div class="spend-bar"><i class="'+(pct>85?'hot':'')+'" style="width:'+pct+'%"></i></div></div>'}
+const chatTime=ts=>{if(!ts)return'';const d=new Date(ts);return isNaN(d)?'':
+ d.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})};
+const chatDate=ts=>{if(!ts)return'';const d=new Date(ts);if(isNaN(d))return'';
+ const hoy=new Date(),ayer=new Date(Date.now()-864e5);
+ const mismo=(a,b)=>a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();
+ if(mismo(d,hoy))return'Hoy · '+chatTime(ts);
+ if(mismo(d,ayer))return'Ayer · '+chatTime(ts);
+ return cap(d.toLocaleDateString('es-ES',{day:'numeric',month:'short'}))+' · '+chatTime(ts)};
+const sizeFmt=chars=>chars>=1000?(chars/1000).toFixed(chars>=10000?0:1).replace('.',',')+' mil caracteres':chars+' caracteres';
+function msgHtml(m){
+ const imgs=(m.images||[]);
+ const withThumb=imgs.filter(im=>im.thumb?.data);
+ let h='<div class="msg-row '+m.role+'"><div class="msg '+m.role+'">';
+ if(withThumb.length)h+='<div class="msg-imgs'+(withThumb.length===1?' single':'')+'">'
+  +withThumb.map(im=>'<img alt="Foto adjunta" src="data:'+esc(im.thumb.media_type)+';base64,'+im.thumb.data+'">').join('')+'</div>';
+ else if(imgs.length)h+='<span class="msg-photo-note">📷 Foto adjunta</span>';
+ if(m.content)h+=mdLite(m.content);
+ if(m.tools?.length)h+='<span class="tools">Herramientas: '+esc(m.tools.join(', '))+'</span>';
+ if(m.ts)h+='<span class="mtime">'+esc(chatTime(m.ts))+'</span>';
+ return h+'</div></div>';
+}
+function chatEmptyHtml(){
+ return '<div class="chat-empty"><div class="big-ico">💬</div><h3>Habla con tu entrenador</h3>'
+  +'<p class="sub">Pide tu informe de hoy, ajusta la semana o adjunta una foto con el clip.</p>'
+  +'<div class="chat-suggest">'
+  +['Dame el informe de hoy','¿Cómo va mi semana?','¿Qué toca mañana?']
+    .map(t=>'<button class="ghost" data-suggest="'+esc(t)+'">'+esc(t)+'</button>').join('')
+  +'</div></div>';
+}
+function wireSuggest(box){
+ box.querySelectorAll('[data-suggest]').forEach(b=>b.onclick=()=>{
+  $('chatText').value=b.dataset.suggest;syncComposer();sendChat()});
+}
+function scrollChat(){const box=$('chatMsgs');if(box)requestAnimationFrame(()=>{box.scrollTop=box.scrollHeight})}
+function syncComposer(){
+ const ta=$('chatText'),btn=$('chatSend');
+ ta.style.height='auto';ta.style.height=Math.min(150,ta.scrollHeight)+'px';
+ btn.disabled=chatSending||!chatState?.configured||(!ta.value.trim()&&!pendingPhotos.length);
+ const strip=$('attachStrip');
+ strip.hidden=!pendingPhotos.length;
+ strip.innerHTML=pendingPhotos.map((ph,i)=>'<div class="attach-item"><img alt="Foto adjunta" src="'+ph.preview+'">'
+  +'<button data-rm-photo="'+i+'" title="Quitar foto" aria-label="Quitar foto">×</button></div>').join('');
+ strip.querySelectorAll('[data-rm-photo]').forEach(b=>b.onclick=()=>{
+  pendingPhotos.splice(Number(b.dataset.rmPhoto),1);syncComposer()});
+}
 async function loadChat(force){
  if(chatLoaded&&!force)return;chatLoaded=true;
  const d=await chatApi('/api/chat/state');chatState=d;
- renderCtxList();
- const body=$('chatBody');
- if(!d.configured){body.innerHTML='<p class="sub">Falta activar el chat: añade tu clave de Anthropic como variable <b>ANTHROPIC_API_KEY</b> en Railway y redespliega. La clave no se pega nunca en esta app ni en el chat.</p>'
-  +'<p class="sub" style="margin-top:8px">Mientras tanto puedes subir ya tus archivos de contexto aquí abajo.</p>';return}
+ $('chatSpend').innerHTML=spendHtml(d.spend);
+ const sel=$('chatModel');
+ sel.value=localStorage.getItem('chat_model')||d.model||'claude-sonnet-5-5';
+ renderCtxList();renderConvList();
+ if(!d.configured){
+  $('chatMsgs').innerHTML='<div class="chat-empty"><div class="big-ico">🔑</div><h3>Falta activar el chat</h3>'
+   +'<p class="sub">Añade tu clave de Anthropic como variable <b>ANTHROPIC_API_KEY</b> en Railway y redespliega. '
+   +'La clave no se pega nunca en esta app ni en el chat.</p>'
+   +'<p class="sub" style="margin-top:8px">Mientras tanto puedes subir ya tus archivos de memoria en «Memoria e historial».</p></div>';
+  syncComposer();return;
+ }
  const convs=d.conversations||[];
  if(!chatConvId&&convs.length)chatConvId=convs[0].id;
- body.innerHTML='<div class="chat-head">'+spendHtml(d.spend)
-  +'<span class="row"><select id="chatModel" aria-label="Modelo">'
-  +'<option value="claude-sonnet-5-5">Sonnet</option><option value="claude-opus-5-5">Opus</option></select>'
-  +'<button class="ghost" id="chatNew">Nueva</button></span></div>'
-  +(convs.length?'<div class="row" style="margin-top:12px"><select id="chatConvSel" style="flex:1;min-width:0" aria-label="Conversación">'
-    +convs.map(c=>'<option value="'+c.id+'"'+(c.id===chatConvId?' selected':'')+'>'+esc(cap(c.title))+' · '+c.messages+' mensajes</option>').join('')
-    +'</select><button class="ghost" id="chatDel">Borrar</button></div>':'')
-  +'<div class="chat-msgs" id="chatMsgs"></div>'
-  +'<div class="chat-input"><textarea id="chatText" rows="2" placeholder="Habla con tu entrenador…" aria-label="Mensaje"></textarea>'
-  +'<button id="chatSend">Enviar</button></div>'
-  +'<p class="sub" id="chatMsg" style="margin-top:8px"></p>';
- const sel=$('chatModel');sel.value=localStorage.getItem('chat_model')||d.model||'claude-sonnet-5-5';
- sel.onchange=()=>localStorage.setItem('chat_model',sel.value);
- $('chatNew').onclick=async()=>{const r=await chatApi('/api/chat/conversations',{method:'POST',body:'{}'});
-  chatConvId=r.conversation?.id||null;loadChat(true)};
- const cs=$('chatConvSel');if(cs)cs.onchange=()=>{chatConvId=cs.value;renderChatMsgs()};
- const del=$('chatDel');if(del)del.onclick=async()=>{if(!confirm('¿Borrar esta conversación?'))return;
-  await chatApi('/api/chat/conversations/'+chatConvId,{method:'DELETE'});chatConvId=null;loadChat(true)};
- $('chatSend').onclick=sendChat;
- $('chatText').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendChat()}});
- renderChatMsgs();
+ if(chatConvId&&!convs.some(c=>c.id===chatConvId))chatConvId=convs[0]?.id||null;
+ renderConvList();
+ await renderChatMsgs();
+ syncComposer();
+}
+async function refreshChatMeta(){
+ const d=await chatApi('/api/chat/state');
+ if(d&&!d.error){chatState=d;$('chatSpend').innerHTML=spendHtml(d.spend);
+  renderCtxList();renderConvList()}
 }
 async function renderChatMsgs(){
  const box=$('chatMsgs');if(!box)return;
- if(!chatConvId){box.innerHTML='<p class="sub">Empieza la conversación: pide tu informe de hoy o pregúntale por tu semana.</p>';return}
+ if(!chatConvId){box.innerHTML=chatEmptyHtml();wireSuggest(box);return}
  const d=await chatApi('/api/chat/conversations/'+chatConvId);
  const msgs=d.conversation?.messages||[];
- box.innerHTML=msgs.length?msgs.map(m=>'<div class="msg '+m.role+'">'+mdLite(m.content)
-  +(m.tools?.length?'<span class="tools">Herramientas: '+esc(m.tools.join(', '))+'</span>':'')+'</div>').join('')
-  :'<p class="sub">Empieza la conversación: pide tu informe de hoy o pregúntale por tu semana.</p>';
- box.scrollTop=box.scrollHeight;
+ box.innerHTML=msgs.length?msgs.map(msgHtml).join(''):chatEmptyHtml();
+ wireSuggest(box);wireMsgImgs(box);scrollChat();
+}
+function wireMsgImgs(box){
+ box.querySelectorAll('.msg-imgs img').forEach(img=>img.onclick=()=>img.classList.toggle('zoom'));
+}
+async function newConversation(){
+ const r=await chatApi('/api/chat/conversations',{method:'POST',body:'{}'});
+ chatConvId=r.conversation?.id||null;
+ closeSheet();await refreshChatMeta();await renderChatMsgs();$('chatText').focus();
 }
 async function sendChat(){
- const ta=$('chatText'),btn=$('chatSend'),box=$('chatMsgs');
- const text=ta.value.trim();if(!text||btn.disabled)return;
- ta.value='';btn.disabled=true;btn.textContent='Pensando…';
- if(box.querySelector('.sub'))box.innerHTML='';
- box.insertAdjacentHTML('beforeend','<div class="msg user">'+mdLite(text)+'</div>'
-  +'<div class="msg assistant" id="chatTyping"><span class="typing"><i></i><i></i><i></i></span></div>');
- box.scrollTop=box.scrollHeight;
+ const ta=$('chatText'),box=$('chatMsgs');
+ const text=ta.value.trim();
+ if(chatSending||(!text&&!pendingPhotos.length))return;
+ const photos=pendingPhotos;pendingPhotos=[];
+ ta.value='';chatSending=true;$('chatMsg').textContent='';syncComposer();
+ box.querySelector('.chat-empty')?.remove();
+ box.insertAdjacentHTML('beforeend',msgHtml({role:'user',content:text,ts:new Date().toISOString(),
+  images:photos.map(ph=>({thumb:{media_type:'image/jpeg',data:ph.preview.split(',')[1]}}))})
+  +'<div class="msg-row assistant" id="chatTyping"><div class="msg assistant"><span class="typing"><i></i><i></i><i></i></span></div></div>');
+ wireMsgImgs(box);scrollChat();
  const r=await chatApi('/api/chat/message',{method:'POST',body:JSON.stringify(
-  {conversation_id:chatConvId,message:text,model:$('chatModel')?.value})});
- btn.disabled=false;btn.textContent='Enviar';
+  {conversation_id:chatConvId,message:text,model:$('chatModel')?.value,
+   images:photos.map(ph=>({name:ph.name,media_type:ph.media_type,data:ph.data,thumb:ph.thumb}))})});
+ chatSending=false;syncComposer();
  $('chatTyping')?.remove();
  if(r.reply){chatConvId=r.conversation_id;
-  box.insertAdjacentHTML('beforeend','<div class="msg assistant">'+mdLite(r.reply)
-   +(r.tools_used?.length?'<span class="tools">Herramientas: '+esc(r.tools_used.join(', '))+'</span>':'')+'</div>');
-  box.scrollTop=box.scrollHeight;
-  const head=document.querySelector('.chat-head .spend');
-  if(head&&r.spend)head.outerHTML=spendHtml(r.spend);
- }else{$('chatMsg').textContent=cap(r.error||'Algo ha fallado. Prueba de nuevo.');
-  if(r.paused)loadChat(true)}
+  box.insertAdjacentHTML('beforeend',msgHtml({role:'assistant',content:r.reply,
+   ts:new Date().toISOString(),tools:r.tools_used}));
+  scrollChat();
+  if(r.spend)$('chatSpend').innerHTML=spendHtml(r.spend);
+  refreshChatMeta();
+ }else{
+  $('chatMsg').textContent=cap(r.error||'Algo ha fallado. Prueba de nuevo.');
+  if(r.paused)loadChat(true);
+ }
+ ta.focus();
+}
+// Fotos: redimensiona en el dispositivo (máx. 1568 px) y crea miniatura
+function loadImageEl(file){
+ return new Promise((resolve,reject)=>{
+  const url=URL.createObjectURL(file),img=new Image();
+  img.onload=()=>{URL.revokeObjectURL(url);resolve(img)};
+  img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('bad'))};
+  img.src=url;
+ });
+}
+function drawJpeg(img,maxSide,quality){
+ const scale=Math.min(1,maxSide/Math.max(img.naturalWidth,img.naturalHeight));
+ const w=Math.max(1,Math.round(img.naturalWidth*scale)),h=Math.max(1,Math.round(img.naturalHeight*scale));
+ const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+ const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,w,h);cx.drawImage(img,0,0,w,h);
+ return cv.toDataURL('image/jpeg',quality);
+}
+async function addPhotos(files){
+ const room=4-pendingPhotos.length;
+ if(room<=0){$('chatMsg').textContent='Máximo 4 fotos por mensaje.';return}
+ for(const file of [...files].slice(0,room)){
+  if(file.type&&!/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(file.type)){
+   $('chatMsg').textContent='Formato no admitido. Usa JPG, PNG, WebP o GIF.';continue}
+  if(file.size>15*1024*1024){
+   $('chatMsg').textContent='Foto demasiado grande. Prueba con una más ligera.';continue}
+  try{
+   const img=await loadImageEl(file);
+   const full=drawJpeg(img,1568,.82),thumb=drawJpeg(img,360,.72);
+   pendingPhotos.push({name:file.name||'Foto',media_type:'image/jpeg',
+    data:full.split(',')[1],preview:full,
+    thumb:{media_type:'image/jpeg',data:thumb.split(',')[1]}});
+   $('chatMsg').textContent='';
+  }catch(_){
+   $('chatMsg').textContent='No he podido leer esa foto. Prueba con JPG o PNG.';
+  }
+ }
+ if(files.length>room)$('chatMsg').textContent='Máximo 4 fotos por mensaje.';
+ syncComposer();
+}
+// Subpestaña: memoria e historial
+function openSheet(pane){
+ $('chatSheet').hidden=false;showPane(pane||'memoria');
+}
+function closeSheet(){$('chatSheet').hidden=true}
+function showPane(pane){
+ $('paneMemoria').hidden=pane!=='memoria';
+ $('paneHistorial').hidden=pane!=='historial';
+ $('segMemoria').classList.toggle('on',pane==='memoria');
+ $('segHistorial').classList.toggle('on',pane==='historial');
+}
+function renderConvList(){
+ const list=$('convList');if(!list||!chatState)return;
+ const convs=chatState.conversations||[];
+ list.innerHTML=convs.length?convs.map(c=>
+  '<div class="conv-item'+(c.id===chatConvId?' on':'')+'" data-conv="'+c.id+'" role="button" tabindex="0">'
+  +'<div class="conv-main"><b>'+esc(cap(c.title||'Conversación'))+'</b>'
+  +(c.preview?'<div class="conv-preview">'+esc(cap(c.preview))+'</div>':'')+'</div>'
+  +'<div class="conv-meta">'+esc(chatDate(c.updated))+'<br>'+c.messages+' mensajes</div>'
+  +'<button class="ghost mini-btn" data-conv-del="'+c.id+'" title="Borrar conversación">Borrar</button></div>').join('')
+  :'<p class="sub">Sin conversaciones todavía. Empieza una nueva y aparecerá aquí.</p>';
+ list.querySelectorAll('[data-conv]').forEach(el=>{
+  const open=()=>{chatConvId=el.dataset.conv;closeSheet();renderConvList();renderChatMsgs()};
+  el.onclick=e=>{if(!e.target.closest('[data-conv-del]'))open()};
+  el.onkeydown=e=>{if(e.key==='Enter')open()};
+ });
+ list.querySelectorAll('[data-conv-del]').forEach(b=>b.onclick=async()=>{
+  if(!confirm('¿Borrar esta conversación?'))return;
+  await chatApi('/api/chat/conversations/'+b.dataset.convDel,{method:'DELETE'});
+  if(chatConvId===b.dataset.convDel)chatConvId=null;
+  await refreshChatMeta();
+  if(!chatConvId)chatConvId=chatState?.conversations?.[0]?.id||null;
+  renderConvList();renderChatMsgs();
+ });
 }
 function renderCtxList(){
  const list=$('ctxList');if(!list||!chatState)return;
  const files=chatState.context_files||[];
  list.innerHTML=files.length?files.map(f=>'<div class="ctx-file"><span><b>'+esc(cap(f.name))+'</b><br>'
-  +'<span class="sub">'+Math.round(f.chars/100)/10+' mil caracteres</span></span>'
-  +'<span class="row"><button class="ghost" data-ctx-edit="'+f.id+'">Editar</button>'
-  +'<button class="ghost" data-ctx-del="'+f.id+'">Borrar</button></span></div>').join('')
+  +'<span class="sub">'+sizeFmt(f.chars)+(f.updated?' · '+esc(chatDate(f.updated)):'')+'</span></span>'
+  +'<span class="row"><button class="ghost mini-btn" data-ctx-edit="'+f.id+'">Editar</button>'
+  +'<button class="ghost mini-btn" data-ctx-del="'+f.id+'">Borrar</button></span></div>').join('')
   :'<p class="sub">Sin archivos todavía. Sube tu archivo de entrenador para que tenga tu contexto.</p>';
  list.querySelectorAll('[data-ctx-edit]').forEach(b=>b.onclick=async()=>{
   const d=await chatApi('/api/chat/context/'+b.dataset.ctxEdit);
   if(d.file){ctxEditId=d.file.id;$('ctxName').value=d.file.name;$('ctxContent').value=d.file.content;
-   $('ctxEdit').hidden=false;$('ctxMsg').textContent=''}});
+   $('ctxEdit').hidden=false;$('ctxMsg').textContent='';
+   $('ctxEdit').scrollIntoView({behavior:'smooth',block:'nearest'})}});
  list.querySelectorAll('[data-ctx-del]').forEach(b=>b.onclick=async()=>{
-  if(!confirm('¿Borrar este archivo de contexto?'))return;
-  await chatApi('/api/chat/context/'+b.dataset.ctxDel,{method:'DELETE'});loadChat(true)});
+  if(!confirm('¿Borrar este archivo de memoria?'))return;
+  await chatApi('/api/chat/context/'+b.dataset.ctxDel,{method:'DELETE'});
+  await refreshChatMeta()});
 }
+$('chatModel').onchange=e=>localStorage.setItem('chat_model',e.target.value);
+$('chatNew').onclick=newConversation;
+$('chatNew2').onclick=newConversation;
+$('chatSheetBtn').onclick=()=>$('chatSheet').hidden?openSheet('memoria'):closeSheet();
+$('chatSheetClose').onclick=closeSheet;
+$('segMemoria').onclick=()=>showPane('memoria');
+$('segHistorial').onclick=()=>showPane('historial');
+$('chatSend').onclick=sendChat;
+$('chatText').addEventListener('input',syncComposer);
+$('chatText').addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendChat()}});
+$('chatAttach').onclick=()=>$('chatPhoto').click();
+$('chatPhoto').addEventListener('change',async e=>{
+ await addPhotos(e.target.files);e.target.value='';$('chatText').focus()});
+addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
 $('ctxNew').onclick=()=>{ctxEditId=null;$('ctxName').value='';$('ctxContent').value='';
  $('ctxEdit').hidden=false;$('ctxMsg').textContent=''};
 $('ctxCancel').onclick=()=>{$('ctxEdit').hidden=true};
 $('ctxSave').onclick=async()=>{
  const r=await chatApi('/api/chat/context',{method:'POST',body:JSON.stringify(
   {id:ctxEditId,name:$('ctxName').value.trim(),content:$('ctxContent').value})});
- if(r.ok){$('ctxEdit').hidden=true;loadChat(true)}
+ if(r.ok){$('ctxEdit').hidden=true;await refreshChatMeta()}
  else $('ctxMsg').textContent=cap(r.error||'No se pudo guardar.')};
 $('ctxUpload').addEventListener('change',async e=>{
  const file=e.target.files[0];if(!file)return;
- if(file.size>400000){alert('Archivo demasiado grande.');return}
+ if(file.size>400000){alert('Archivo demasiado grande.');e.target.value='';return}
  const content=await file.text();
  const r=await chatApi('/api/chat/context',{method:'POST',body:JSON.stringify({name:file.name,content})});
- if(r.ok)loadChat(true);else alert(cap(r.error||'No se pudo subir.'));
+ if(r.ok)await refreshChatMeta();else alert(cap(r.error||'No se pudo subir.'));
  e.target.value='';
 });
 load();

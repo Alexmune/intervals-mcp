@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.33.0");
+  assert.equal(h.version, "7.34.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -788,6 +788,110 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
     assert.equal(st3.conversations.length, 0);
   } finally {
     child2.kill(); await mock2.close();
+    await new Promise(r => anthropic.close(r));
+  }
+});
+
+// ── Chat con fotos v7.34.0 (mock de Anthropic, sin claves reales) ────────────
+test("chat con foto: bloque image, miniatura en historial y límites de adjunto", async () => {
+  const anthropicRequests = [];
+  const anthropic = http.createServer(async (req, res) => {
+    let body = ""; for await (const c of req) body += c;
+    anthropicRequests.push(JSON.parse(body || "{}"));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ content: [{ type: "text", text: "Foto recibida. Se ve bien." }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 1500, output_tokens: 100, cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 0 } } }));
+  });
+  await new Promise(r => anthropic.listen(0, "127.0.0.1", r));
+  const mock3 = await startMock(createState());
+  const port = await freePort();
+  const base3 = `http://127.0.0.1:${port}`;
+  const child3 = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+      INTERVALS_API_KEY: "test-api-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mock3.url, INTERVALS_TIMEOUT_MS: "400",
+      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "",
+      TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
+      ANTHROPIC_API_KEY: "test-anthropic-key-not-real",
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}`,
+      CHAT_MONTHLY_CAP_USD: "5" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  child3.stderr.on("data", d => process.stderr.write(`[chat-foto] ${d}`));
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  // PNG 1x1 genérico de ejemplo
+  const png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+  const foto = { name: "foto-ejemplo.png", media_type: "image/png", data: png1x1,
+    thumb: { media_type: "image/png", data: png1x1 } };
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${base3}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    // Foto con texto: llega como bloque image + texto, y el gasto se mueve
+    const r1 = await fetch(`${base3}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Mira esta foto de ejemplo", images: [foto] }) });
+    assert.equal(r1.status, 200);
+    const d1 = await r1.json();
+    assert.match(d1.reply, /Foto recibida/);
+    assert.ok(d1.spend.usd > 0, "la foto debe contar en el gasto");
+    const sent = anthropicRequests[0].messages.at(-1);
+    assert.equal(sent.role, "user");
+    assert.ok(Array.isArray(sent.content));
+    const imgBlock = sent.content.find(b => b.type === "image");
+    assert.ok(imgBlock, "debe viajar un bloque image");
+    assert.equal(imgBlock.source.type, "base64");
+    assert.equal(imgBlock.source.media_type, "image/png");
+    assert.equal(imgBlock.source.data, png1x1);
+    assert.ok(sent.content.some(b => b.type === "text" && /Mira esta foto/.test(b.text)));
+
+    // Solo foto, sin texto: también vale y el título lo refleja
+    const r2 = await fetch(`${base3}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ images: [foto] }) });
+    assert.equal(r2.status, 200);
+    const d2 = await r2.json();
+    assert.equal(d2.title, "Foto enviada");
+
+    // Historial: se guarda la miniatura, no hace falta el original
+    const conv = await (await fetch(`${base3}/api/chat/conversations/${d1.conversation_id}`,
+      { headers: auth })).json();
+    const userMsg = conv.conversation.messages.find(m => m.role === "user");
+    assert.equal(userMsg.images.length, 1);
+    assert.equal(userMsg.images[0].thumb.data, png1x1);
+    assert.equal(userMsg.images[0].data, undefined, "el original no se guarda");
+    // Lista de conversaciones con vista previa para la subpestaña de historial
+    const st = await (await fetch(`${base3}/api/chat/state`, { headers: auth })).json();
+    assert.ok(st.conversations.length >= 2);
+    assert.ok(st.conversations.every(c => typeof c.preview === "string" && c.updated));
+
+    // Seguimiento: la foto anterior se reenvía en miniatura una vez
+    const before = anthropicRequests.length;
+    const r3 = await fetch(`${base3}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ conversation_id: d1.conversation_id, message: "¿Y eso qué es?" }) });
+    assert.equal(r3.status, 200);
+    const follow = anthropicRequests[before].messages;
+    assert.ok(follow.some(m => Array.isArray(m.content)
+      && m.content.some(b => b.type === "image")), "la miniatura anterior debe reenviarse");
+
+    // Límites: tipo no admitido, más de 4 fotos y foto enorme
+    const badType = await fetch(`${base3}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Hola", images: [{ media_type: "image/tiff", data: png1x1 }] }) });
+    assert.equal(badType.status, 400);
+    const tooMany = await fetch(`${base3}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Hola", images: [foto, foto, foto, foto, foto] }) });
+    assert.equal(tooMany.status, 400);
+    const huge = await fetch(`${base3}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Hola",
+        images: [{ media_type: "image/jpeg", data: "A".repeat(4600000) }] }) });
+    assert.equal(huge.status, 413);
+    const empty = await fetch(`${base3}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "  " }) });
+    assert.equal(empty.status, 400);
+  } finally {
+    child3.kill(); await mock3.close();
     await new Promise(r => anthropic.close(r));
   }
 });
