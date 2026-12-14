@@ -7,6 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { readFileSync } from "fs";
+import { gzipSync, gunzipSync } from "zlib";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 const API_KEY    = process.env.INTERVALS_API_KEY;
@@ -16,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.32.0";
+const VERSION    = "7.33.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -1128,6 +1129,9 @@ async function durabilityOf(a) {
 // Conteo dinámico de herramientas registradas: se actualiza al registrar cada
 // una, para que el log de arranque y /health nunca se desincronicen de tools/list.
 let toolCount = 0;
+// Registro de herramientas para reutilizarlas fuera del MCP (chat de la app):
+// mismas funciones, misma lógica, sin duplicar. Se rellena al crear el servidor.
+const TOOL_REGISTRY = new Map();
 
 // Garmin Personal API (opcional): solo datos que no llegan a intervals.
 // Body Battery: la serie intradía de Garmin es [epoch_ms, nivel] (en algunos
@@ -1228,10 +1232,11 @@ function createServer() {
   const srv = new McpServer({ name: "intervals-mcp", version: VERSION });
   const toolNames = new Set();
   const registerTool = srv.tool.bind(srv);
-  srv.tool = (name, ...args) => {
+  srv.tool = (name, description, schema, handler) => {
     toolNames.add(name);
     toolCount = toolNames.size;
-    return registerTool(name, ...args);
+    TOOL_REGISTRY.set(name, { name, description, schema, handler });
+    return registerTool(name, description, schema, handler);
   };
 
   srv.tool("get_daily_briefing",
@@ -3483,7 +3488,7 @@ function createServer() {
 
 // ─── Express ──────────────────────────────────────────────────────────────────
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "1mb" })); // subidas de contexto del chat (texto) con margen
 
 // CORS
 app.use((req, res, next) => {
@@ -3943,8 +3948,427 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
-// Chat con Claude dentro de la app: usa ANTHROPIC_API_KEY si está configurada
-// en el servidor; sin clave responde explicando cómo activarlo. Solo lectura:
+// ── Chat de entrenador en la app (v7.33.0) ────────────────────────────────────
+// Chat vía API de Anthropic con las MISMAS 33 herramientas del MCP (registro
+// TOOL_REGISTRY), búsqueda web, archivos de contexto del atleta, historial,
+// resumen vivo, caché de prompts y tope mensual de gasto con contador.
+// La clave vive solo en ANTHROPIC_API_KEY (Railway); sin clave, la pestaña
+// muestra cómo activarlo y el resto de la app/MCP no se ve afectado.
+// Persistencia fuera del repo: estado completo (contexto, conversaciones,
+// resumen y gasto) comprimido y troceado en comentarios wellness de fechas
+// fijas de 2000-02, igual que el perfil usa 2000-01-01. Nada personal en código.
+
+const CHAT_MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5", "claude-opus-5"];
+const chatModel = (requested) => {
+  const env = (process.env.CHAT_MODEL || "").trim();
+  if (requested && (CHAT_MODELS.includes(requested) || requested === env)) return requested;
+  return env || "claude-sonnet-5-5";
+};
+const chatCapUsd = () => {
+  const n = Number(process.env.CHAT_MONTHLY_CAP_USD);
+  return Number.isFinite(n) && n > 0 ? n : 10;
+};
+// Precios USD por millón de tokens (entrada/salida/lectura caché/escritura caché
+// 5 min) + búsqueda web por búsqueda. Actualizables sin tocar código con
+// CHAT_PRICES_JSON, p. ej. {"claude-sonnet-5-5":{"in":2,"out":10,"cr":0.1,"cw":2.5}}.
+const CHAT_PRICES = {
+  "claude-sonnet-5-5": { in: 2, out: 10, cr: 0.1, cw: 2.5 },
+  "claude-opus-5-5":   { in: 4, out: 20, cr: 0.2, cw: 5 },
+  "claude-sonnet-5":   { in: 2, out: 10, cr: 0.2, cw: 2.5 },
+  "claude-opus-5":     { in: 5, out: 25, cr: 0.5, cw: 6.25 },
+  _default:            { in: 3, out: 15, cr: 0.3, cw: 3.75 },
+  web_search_each: 0.01, // 10 USD / 1000 búsquedas
+};
+function chatPrices() {
+  try {
+    const extra = JSON.parse(process.env.CHAT_PRICES_JSON || "{}");
+    return { ...CHAT_PRICES, ...extra };
+  } catch (_) { return CHAT_PRICES; }
+}
+function chatCostUsd(model, usage = {}) {
+  const p = chatPrices()[model] || chatPrices()._default;
+  const searches = usage.server_tool_use?.web_search_requests || 0;
+  return ((usage.input_tokens || 0) * p.in
+    + (usage.output_tokens || 0) * p.out
+    + (usage.cache_read_input_tokens || 0) * p.cr
+    + (usage.cache_creation_input_tokens || 0) * p.cw) / 1e6
+    + searches * (chatPrices().web_search_each ?? 0.01);
+}
+
+// Zod -> JSON Schema (solo los tipos que usan las herramientas)
+function zodToJsonSchema(schema) {
+  const def = schema?._def || {};
+  const desc = schema?.description || def.description;
+  let out;
+  switch (def.typeName) {
+    case "ZodOptional": case "ZodDefault": case "ZodNullable":
+      out = zodToJsonSchema(def.innerType); break;
+    case "ZodEffects": // refine (p. ej. fechas): el tipo base manda
+      out = zodToJsonSchema(def.schema); break;
+    case "ZodString": {
+      out = { type: "string" };
+      for (const c of def.checks || []) {
+        if (c.kind === "min") out.minLength = c.value;
+        if (c.kind === "max") out.maxLength = c.value;
+        if (c.kind === "regex") out.pattern = c.regex.source;
+      }
+      break;
+    }
+    case "ZodNumber": {
+      out = { type: "number" };
+      for (const c of def.checks || []) {
+        if (c.kind === "int") out.type = "integer";
+        if (c.kind === "min") out.minimum = c.value;
+        if (c.kind === "max") out.maximum = c.value;
+        if (c.kind === "positive" || c.kind === "nonnegative") out.exclusiveMinimum = 0;
+      }
+      break;
+    }
+    case "ZodBoolean": out = { type: "boolean" }; break;
+    case "ZodEnum": out = { type: "string", enum: def.values }; break;
+    case "ZodArray": {
+      out = { type: "array", items: zodToJsonSchema(def.type) };
+      if (def.minLength) out.minItems = def.minLength.value;
+      if (def.maxLength) out.maxItems = def.maxLength.value;
+      if (def.exactLength) { out.minItems = def.exactLength.value; out.maxItems = def.exactLength.value; }
+      break;
+    }
+    case "ZodObject": {
+      const shape = typeof def.shape === "function" ? def.shape() : def.shape;
+      out = { type: "object", properties: {}, required: [] };
+      for (const [k, v] of Object.entries(shape || {})) {
+        out.properties[k] = zodToJsonSchema(v);
+        if (!v.isOptional?.()) out.required.push(k);
+      }
+      if (!out.required.length) delete out.required;
+      break;
+    }
+    default: out = {};
+  }
+  if (desc && !out.description) out.description = desc;
+  return out;
+}
+function chatToolsForApi() {
+  const tools = [...TOOL_REGISTRY.values()].map(t => ({
+    name: t.name,
+    description: String(t.description || "").slice(0, 1024),
+    input_schema: { type: "object", properties: {}, ...zodToJsonSchema(z.object(t.schema || {})) },
+  }));
+  // Búsqueda web de Anthropic (internet: tiempo, carreras, etc.)
+  tools.push({ type: process.env.CHAT_WEB_SEARCH_TOOL || "web_search_20250305",
+    name: "web_search", max_uses: Math.max(1, Math.min(10, Number(process.env.CHAT_WEB_SEARCH_MAX) || 5)) });
+  // Caché de prompts: el bloque de herramientas es prefijo repetido
+  if (tools.length > 1) tools[tools.length - 2].cache_control = { type: "ephemeral" };
+  return tools;
+}
+async function runChatTool(name, input) {
+  const tool = TOOL_REGISTRY.get(name);
+  if (!tool) return `Herramienta desconocida: ${name}`;
+  try {
+    const args = z.object(tool.schema || {}).parse(input || {});
+    const result = await tool.handler(args);
+    const text = (result?.content || []).map(c => c.text || "").join("\n");
+    return (text || "(sin salida)").slice(0, 30000);
+  } catch (err) {
+    return `Error en ${name}: ${String(err.message || err).slice(0, 500)}`;
+  }
+}
+
+// Estado persistido (fuera del repo) troceado en wellness de fechas fijas
+const CHAT_STORE_START = "2000-02-01";
+const CHAT_STORE_DAYS = 48;              // 2000-02-01 .. 2000-03-19
+const CHAT_CHUNK_CHARS = 24000;
+let chatStateCache = null;
+const emptyChatState = () => ({ context_files: [], summary: "", conversations: [],
+  spend: null, spend_history: [] });
+async function loadChatState(force = false) {
+  if (chatStateCache && !force) return chatStateCache;
+  let state = emptyChatState();
+  try {
+    const rows = toArray(await callIntervals(
+      `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: CHAT_STORE_START, newest: addDays(CHAT_STORE_START, CHAT_STORE_DAYS - 1) })}`), "wellness");
+    const chunks = [];
+    for (const r of rows) {
+      const m = String(r.comments || "").match(/^\[chatstore (\d+)\/(\d+)\] ([A-Za-z0-9+/=]+)$/);
+      if (m) chunks[Number(m[1]) - 1] = m[3];
+    }
+    if (chunks.length && chunks.every(Boolean)) {
+      const parsed = JSON.parse(gunzipSync(Buffer.from(chunks.join(""), "base64")).toString("utf8"));
+      state = { ...emptyChatState(), ...parsed };
+    }
+  } catch (_) { /* sin estado previo o ilegible: se empieza limpio */ }
+  chatStateCache = state;
+  return state;
+}
+async function saveChatState(state) {
+  // Recortes de seguridad para que el estado no crezca sin límite
+  state.conversations = (state.conversations || []).slice(0, 40);
+  for (const c of state.conversations) c.messages = (c.messages || []).slice(-300);
+  const payload = gzipSync(Buffer.from(JSON.stringify(state), "utf8")).toString("base64");
+  const chunks = [];
+  for (let i = 0; i < payload.length; i += CHAT_CHUNK_CHARS) chunks.push(payload.slice(i, i + CHAT_CHUNK_CHARS));
+  if (chunks.length > CHAT_STORE_DAYS) throw new Error("Estado del chat demasiado grande para guardar");
+  for (let i = 0; i < chunks.length; i++) {
+    await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${addDays(CHAT_STORE_START, i)}`, "PUT",
+      { id: addDays(CHAT_STORE_START, i), comments: `[chatstore ${i + 1}/${chunks.length}] ${chunks[i]}` });
+  }
+  // Limpia trozos sobrantes de un guardado anterior más grande
+  for (let i = chunks.length; i < (state._chunks || 0); i++) {
+    await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${addDays(CHAT_STORE_START, i)}`, "PUT",
+      { id: addDays(CHAT_STORE_START, i), comments: "[chatstore-empty]" }).catch(() => {});
+  }
+  state._chunks = chunks.length;
+  chatStateCache = state;
+  return state;
+}
+const chatMonth = () => today().slice(0, 7);
+function currentSpend(state) {
+  const month = chatMonth();
+  if (!state.spend || state.spend.month !== month) {
+    if (state.spend?.month) {
+      state.spend_history = [...(state.spend_history || []), state.spend].slice(-12);
+    }
+    state.spend = { month, usd: 0, requests: 0, input_tokens: 0, output_tokens: 0,
+      cache_read_tokens: 0, cache_write_tokens: 0, web_searches: 0 };
+  }
+  return state.spend;
+}
+function addSpend(state, model, usage = {}) {
+  const spend = currentSpend(state);
+  const cost = chatCostUsd(model, usage);
+  spend.usd = +(spend.usd + cost).toFixed(6);
+  spend.requests += 1;
+  spend.input_tokens += usage.input_tokens || 0;
+  spend.output_tokens += usage.output_tokens || 0;
+  spend.cache_read_tokens += usage.cache_read_input_tokens || 0;
+  spend.cache_write_tokens += usage.cache_creation_input_tokens || 0;
+  spend.web_searches += usage.server_tool_use?.web_search_requests || 0;
+  return cost;
+}
+const spendView = (state) => {
+  const spend = currentSpend(state);
+  const cap = chatCapUsd();
+  return { month: spend.month, usd: +spend.usd.toFixed(4), cap_usd: cap,
+    remaining_usd: +Math.max(0, cap - spend.usd).toFixed(4),
+    paused: spend.usd >= cap, requests: spend.requests,
+    web_searches: spend.web_searches };
+};
+
+async function callAnthropic(body) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  const base = (process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/$/, "");
+  const res = await fetch(`${base}/v1/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": key,
+      "anthropic-version": "2023-06-01" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(Math.max(5000, Number(process.env.CHAT_TIMEOUT_MS) || 180000)),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data?.error?.message || `Anthropic API ${res.status}`;
+    const err = new Error(res.status === 401
+      ? "La clave de Anthropic no es válida. Revísala en Railway (ANTHROPIC_API_KEY)."
+      : res.status === 429
+        ? "Anthropic ha limitado las peticiones un momento. Prueba en unos segundos."
+        : `Error de Anthropic: ${String(msg).slice(0, 300)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function chatSystemBlocks(state) {
+  const context = (state.context_files || []).map(f =>
+    `## Archivo de contexto: ${f.name}\n\n${f.content}`).join("\n\n---\n\n");
+  const base = [
+    "Eres el entrenador personal del atleta en su app de entrenamiento.",
+    "Responde en el idioma del atleta, breve y directo salvo que pida detalle.",
+    "Tienes herramientas para leer y modificar sus datos de entrenamiento (intervals.icu y Garmin) y búsqueda web para información actual (tiempo, carreras, normativa). Úsalas antes de afirmar datos: no inventes cifras de entrenamiento, salud ni calendario.",
+    "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra.",
+    "Antes de escribir cambios importantes en el calendario, confirma con el atleta salvo que te lo haya pedido expresamente en el mensaje.",
+    context ? `\n# Contexto del atleta (archivos que ha subido)\n\n${context}` : "",
+  ].join("\n");
+  const blocks = [{ type: "text", text: base, cache_control: { type: "ephemeral" } }];
+  const dynamic = [`Fecha de hoy: ${today()} (zona horaria ${TZ}).`,
+    state.summary ? `\n# Resumen vivo de conversaciones anteriores\n${state.summary}` : ""].join("\n");
+  blocks.push({ type: "text", text: dynamic });
+  return blocks;
+}
+
+// Ventana reciente: resumen vivo + últimos mensajes (nunca todo el historial)
+const CHAT_WINDOW_MESSAGES = () => Math.max(4, Number(process.env.CHAT_WINDOW_MESSAGES) || 20);
+const CHAT_SUMMARY_AFTER = () => Math.max(4, Number(process.env.CHAT_SUMMARY_AFTER_MESSAGES) || 24);
+function windowMessages(conv) {
+  const msgs = (conv.messages || []).slice(conv.summary_up_to || 0);
+  return msgs.slice(-CHAT_WINDOW_MESSAGES())
+    .map(m => ({ role: m.role, content: m.content }));
+}
+async function maybeSummarize(state, conv, model) {
+  const pending = (conv.messages || []).length - (conv.summary_up_to || 0);
+  if (pending < CHAT_SUMMARY_AFTER()) return false;
+  const older = conv.messages.slice(conv.summary_up_to || 0, -6);
+  if (!older.length) return false;
+  const transcript = older.map(m => `${m.role === "user" ? "Atleta" : "Entrenador"}: ${m.content}`).join("\n\n").slice(0, 60000);
+  const data = await callAnthropic({
+    model, max_tokens: 900,
+    system: "Resume conversaciones entre un atleta y su entrenador. Conserva decisiones, objetivos, lesiones/molestias, protocolos, preferencias y estado actual. Breve, en español, con mayúscula inicial en cada línea. Sin inventar.",
+    messages: [{ role: "user", content:
+      `${state.summary ? `Resumen anterior:\n${state.summary}\n\n` : ""}Conversación a resumir:\n${transcript}\n\nDevuelve el resumen vivo actualizado, sustituyendo al anterior.` }],
+  });
+  addSpend(state, model, data.usage);
+  const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("\n").trim();
+  if (text) {
+    state.summary = text.slice(0, 12000);
+    conv.summary_up_to = (conv.summary_up_to || 0) + older.length;
+    return true;
+  }
+  return false;
+}
+
+const chatConfigured = () => !!process.env.ANTHROPIC_API_KEY;
+const convView = (c) => ({ id: c.id, title: c.title, created: c.created, updated: c.updated,
+  messages: (c.messages || []).length });
+
+app.get("/api/chat/state", requireApp, requireAuth, async (req, res) => {
+  try {
+    const state = await loadChatState();
+    res.json({ configured: chatConfigured(), model: chatModel(),
+      models: CHAT_MODELS, spend: spendView(state),
+      conversations: (state.conversations || []).map(convView),
+      context_files: (state.context_files || []).map(f => ({ id: f.id, name: f.name,
+        chars: (f.content || "").length, updated: f.updated })),
+      summary_chars: (state.summary || "").length });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.get("/api/chat/conversations/:id", requireApp, requireAuth, async (req, res) => {
+  try {
+    const state = await loadChatState();
+    const conv = (state.conversations || []).find(c => c.id === req.params.id);
+    if (!conv) return res.status(404).json({ error: "Conversación no encontrada" });
+    res.json({ conversation: { ...convView(conv), messages: conv.messages || [] } });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.post("/api/chat/conversations", requireApp, requireAuth, async (req, res) => {
+  try {
+    const state = await loadChatState();
+    const now = new Date().toISOString();
+    const conv = { id: randomUUID(), title: "Nueva conversación", created: now, updated: now,
+      messages: [], summary_up_to: 0 };
+    state.conversations = [conv, ...(state.conversations || [])].slice(0, 40);
+    await saveChatState(state);
+    res.json({ conversation: convView(conv) });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.delete("/api/chat/conversations/:id", requireApp, requireAuth, async (req, res) => {
+  try {
+    const state = await loadChatState();
+    state.conversations = (state.conversations || []).filter(c => c.id !== req.params.id);
+    await saveChatState(state);
+    res.json({ ok: true });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.get("/api/chat/context/:id", requireApp, requireAuth, async (req, res) => {
+  try {
+    const state = await loadChatState();
+    const file = (state.context_files || []).find(f => f.id === req.params.id);
+    if (!file) return res.status(404).json({ error: "Archivo no encontrado" });
+    res.json({ file });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.post("/api/chat/context", requireApp, requireAuth, async (req, res) => {
+  try {
+    const name = String(req.body?.name || "").trim().slice(0, 120);
+    const content = String(req.body?.content || "");
+    if (!name || !content.trim()) return res.status(400).json({ error: "Falta nombre o contenido" });
+    if (content.length > 120000) return res.status(413).json({ error: "Archivo demasiado grande (máx. 120.000 caracteres)" });
+    const state = await loadChatState();
+    state.context_files = state.context_files || [];
+    const existing = state.context_files.find(f => f.id === req.body?.id || f.name === name);
+    const totalOthers = state.context_files.filter(f => f !== existing)
+      .reduce((s, f) => s + (f.content || "").length, 0);
+    if (totalOthers + content.length > 300000)
+      return res.status(413).json({ error: "Contexto total demasiado grande (máx. 300.000 caracteres)" });
+    if (!existing && state.context_files.length >= 10)
+      return res.status(413).json({ error: "Máximo 10 archivos de contexto" });
+    const now = new Date().toISOString();
+    if (existing) { existing.name = name; existing.content = content; existing.updated = now; }
+    else state.context_files.push({ id: randomUUID(), name, content, updated: now });
+    await saveChatState(state);
+    res.json({ ok: true, context_files: state.context_files.map(f => ({ id: f.id, name: f.name, chars: f.content.length, updated: f.updated })) });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.delete("/api/chat/context/:id", requireApp, requireAuth, async (req, res) => {
+  try {
+    const state = await loadChatState();
+    state.context_files = (state.context_files || []).filter(f => f.id !== req.params.id);
+    await saveChatState(state);
+    res.json({ ok: true });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
+  try {
+    if (!chatConfigured()) return res.status(503).json({ configured: false,
+      error: "Falta ANTHROPIC_API_KEY en Railway para activar el chat." });
+    const message = String(req.body?.message || "").trim();
+    if (!message) return res.status(400).json({ error: "Mensaje vacío" });
+    if (message.length > 8000) return res.status(413).json({ error: "Mensaje demasiado largo (máx. 8.000 caracteres)" });
+    const model = chatModel(req.body?.model);
+    const state = await loadChatState();
+    const spend = spendView(state);
+    if (spend.paused) return res.status(402).json({ paused: true, spend,
+      error: `Tope mensual alcanzado (${spend.usd.toFixed(2)} de ${spend.cap_usd.toFixed(2)} USD). El chat se reanuda el mes que viene o subiendo CHAT_MONTHLY_CAP_USD en Railway.` });
+    let conv = (state.conversations || []).find(c => c.id === req.body?.conversation_id);
+    if (!conv) {
+      const now = new Date().toISOString();
+      conv = { id: randomUUID(), title: message.slice(0, 60), created: now, updated: now,
+        messages: [], summary_up_to: 0 };
+      state.conversations = [conv, ...(state.conversations || [])].slice(0, 40);
+    }
+    if (!conv.messages.length) conv.title = message.slice(0, 60);
+    conv.messages.push({ role: "user", content: message, ts: new Date().toISOString() });
+
+    const tools = chatToolsForApi();
+    const messages = windowMessages(conv);
+    const toolsUsed = [];
+    let reply = "";
+    for (let iter = 0; iter < 8; iter++) {
+      if (spendView(state).paused) { reply = reply || "He alcanzado el tope mensual de gasto a mitad de respuesta. Seguimos el mes que viene o sube el tope en Railway."; break; }
+      const data = await callAnthropic({
+        model, max_tokens: Math.max(256, Math.min(16384, Number(process.env.CHAT_MAX_TOKENS) || 4096)),
+        system: chatSystemBlocks(state), tools, messages,
+      });
+      addSpend(state, model, data.usage);
+      const blocks = data.content || [];
+      const text = blocks.filter(b => b.type === "text").map(b => b.text).join("\n").trim();
+      if (text) reply = text;
+      const toolUses = blocks.filter(b => b.type === "tool_use");
+      if (!toolUses.length || data.stop_reason !== "tool_use") break;
+      messages.push({ role: "assistant", content: blocks });
+      const results = [];
+      for (const tu of toolUses) {
+        toolsUsed.push(tu.name);
+        results.push({ type: "tool_result", tool_use_id: tu.id,
+          content: await runChatTool(tu.name, tu.input) });
+      }
+      messages.push({ role: "user", content: results });
+    }
+    if (!reply) reply = "No he podido generar respuesta. Prueba de nuevo.";
+    conv.messages.push({ role: "assistant", content: reply, ts: new Date().toISOString(),
+      ...(toolsUsed.length ? { tools: [...new Set(toolsUsed)] } : {}) });
+    conv.updated = new Date().toISOString();
+    // Mueve la conversación activa al principio de la lista
+    state.conversations = [conv, ...state.conversations.filter(c => c !== conv)];
+    try { await maybeSummarize(state, conv, model); } catch (_) { /* el resumen no bloquea */ }
+    await saveChatState(state);
+    res.json({ conversation_id: conv.id, title: conv.title, reply,
+      tools_used: [...new Set(toolsUsed)], spend: spendView(state), model });
+  } catch (err) {
+    res.status(err.status === 401 ? 502 : 502).json({ error: err.message });
+  }
+});
+
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get("/health", (_, res) => res.json({
   status: "ok", version: VERSION, tools: toolCount, transport: "streamable-http", sessions: sessions.size, auth: !!AUTH_TOKEN,
