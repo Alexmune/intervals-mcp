@@ -44,6 +44,12 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 | `STREAM_CACHE_MAX` | No | Máximo de streams en caché (default 50) |
 | `INTERVALS_BASE_URL` | No | URL base alternativa de la API (pruebas) |
 | `INTERVALS_TIMEOUT_MS` | No | Timeout de cada petición a intervals en ms (default 25000) |
+| `APP_ENABLED` | No | `false` apaga la app web (`/app` devuelve 404) sin tocar las herramientas MCP |
+| `GARMIN_API_KEY` | No | Clave Personal API de Garmin para `get_garmin_health` y el semáforo |
+| `ANTHROPIC_API_KEY` | No | Clave de la API de Anthropic para el chat de entrenador de la app. Sin ella la pestaña Chat explica cómo activarlo y el resto funciona igual. Nunca se pega en el chat ni en el repo |
+| `CHAT_MODEL` | No | Modelo del chat (default `claude-sonnet-5-5`; p. ej. `claude-opus-5-5`) |
+| `CHAT_MONTHLY_CAP_USD` | No | Tope mensual duro de gasto del chat en USD (default 10). Al alcanzarlo el chat se pausa hasta el mes siguiente |
+| `CHAT_PRICES_JSON` | No | Precios por millón de tokens para el contador de gasto, si Anthropic los cambia |
 
 ### Migración a v7.3.0
 
@@ -56,6 +62,11 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.33.0
+
+- Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet por defecto, Opus seleccionable), las mismas 33 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto mensual visible y tope mensual duro configurable (`CHAT_MONTHLY_CAP_USD`, default 10 USD) que pausa el chat al alcanzarlo.
+- El estado del chat (contexto, conversaciones, resumen y gasto) se guarda fuera del repo, comprimido y troceado en comentarios wellness de fechas fijas, igual que el perfil de la app. Sin `ANTHROPIC_API_KEY` la pestaña muestra cómo activarlo sin romper nada.
 
 ## Novedades v7.32.0
 
