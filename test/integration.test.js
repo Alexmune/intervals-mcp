@@ -48,7 +48,7 @@ before(async () => {
       INTERVALS_ATHLETE_ID: "athlete-test",
       INTERVALS_BASE_URL: mock.url,
       INTERVALS_TIMEOUT_MS: "400",
-      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "",
+      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "", ANTHROPIC_API_KEY: "",
       TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.32.0");
+  assert.equal(h.version, "7.33.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -652,4 +652,142 @@ test("v7.32: predicciones en Perfil, sin molestias, natación en min/100m y form
   assert.match(String(detLong.fields.description || ""), /nutrición en carrera: Bien/);
   const detGym = await (await fetch(`${base}/api/activity/${gym.id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   assert.match(String(detGym.fields.description || ""), /grupos: Pierna/);
+});
+
+// ── Chat de entrenador v7.33.0 (mock de Anthropic, sin claves reales) ────────
+test("chat sin clave: estado elegante y mensaje rechazado sin romper la app", async () => {
+  const st = await (await fetch(`${base}/api/chat/state`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.equal(st.configured, false);
+  assert.equal(st.spend.cap_usd, 10);
+  const r = await fetch(`${base}/api/chat/message`, { method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ message: "Hola" }) });
+  assert.equal(r.status, 503);
+  const denied = await fetch(`${base}/api/chat/state`);
+  assert.equal(denied.status, 401);
+});
+
+test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", async () => {
+  // Mock de la API de Anthropic: registra peticiones y responde según el caso
+  const anthropicRequests = [];
+  const anthropic = http.createServer(async (req, res) => {
+    let body = ""; for await (const c of req) body += c;
+    const json = JSON.parse(body || "{}");
+    anthropicRequests.push(json);
+    const send = (obj) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
+    const usage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 5000,
+      cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 0 } };
+    const systemText = JSON.stringify(json.system || "");
+    if (systemText.includes("Resume conversaciones")) {
+      return send({ content: [{ type: "text", text: "Resumen vivo de ejemplo: objetivo genérico y semana suave." }],
+        stop_reason: "end_turn", usage });
+    }
+    const last = json.messages[json.messages.length - 1];
+    const hasToolResult = Array.isArray(last?.content) && last.content.some(b => b.type === "tool_result");
+    if (!hasToolResult && JSON.stringify(last).includes("informe")) {
+      return send({ content: [{ type: "tool_use", id: "tu_1", name: "get_daily_briefing", input: {} }],
+        stop_reason: "tool_use", usage });
+    }
+    return send({ content: [{ type: "text", text: hasToolResult
+      ? "Informe leído con la herramienta. Hoy toca suave."
+      : "Respuesta de ejemplo del entrenador." }],
+      stop_reason: "end_turn", usage });
+  });
+  await new Promise(r => anthropic.listen(0, "127.0.0.1", r));
+  const mock2 = await startMock(createState());
+  const port = await freePort();
+  const base2 = `http://127.0.0.1:${port}`;
+  const child2 = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+      INTERVALS_API_KEY: "test-api-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mock2.url, INTERVALS_TIMEOUT_MS: "400",
+      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "",
+      TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
+      ANTHROPIC_API_KEY: "test-anthropic-key-not-real",
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}`,
+      CHAT_MONTHLY_CAP_USD: "0.05", CHAT_SUMMARY_AFTER_MESSAGES: "6",
+      CHAT_WINDOW_MESSAGES: "4" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  child2.stderr.on("data", d => process.stderr.write(`[chat-server] ${d}`));
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${base2}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    // Subida de archivo de contexto (genérico) y lectura para editar
+    const up = await fetch(`${base2}/api/chat/context`, { method: "POST", headers: auth,
+      body: JSON.stringify({ name: "instrucciones-ejemplo.md",
+        content: "# Entrenador de ejemplo\nRegla genérica: rodajes por frecuencia cardiaca." }) });
+    assert.equal(up.status, 200);
+    const st1 = await (await fetch(`${base2}/api/chat/state`, { headers: auth })).json();
+    assert.equal(st1.configured, true);
+    assert.equal(st1.context_files.length, 1);
+    const fileId = st1.context_files[0].id;
+    const got = await (await fetch(`${base2}/api/chat/context/${fileId}`, { headers: auth })).json();
+    assert.match(got.file.content, /Regla genérica/);
+
+    // Mensaje que dispara una herramienta MCP real contra el mock de intervals
+    const r1 = await fetch(`${base2}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Dame el informe de hoy" }) });
+    assert.equal(r1.status, 200);
+    const d1 = await r1.json();
+    assert.match(d1.reply, /Informe leído/);
+    assert.deepEqual(d1.tools_used, ["get_daily_briefing"]);
+    // Gasto: 2 llamadas x (1000 in + 200 out + 5000 caché leída) en Sonnet 5.5
+    // = 2 x (0.002 + 0.002 + 0.0005) = 0.009 USD
+    assert.ok(Math.abs(d1.spend.usd - 0.009) < 0.0005, `gasto inesperado: ${d1.spend.usd}`);
+    assert.equal(d1.spend.paused, false);
+    // La petición llevaba las 33 herramientas + web_search, contexto y caché
+    const first = anthropicRequests[0];
+    assert.equal(first.tools.length, 34);
+    assert.ok(first.tools.some(t => t.name === "web_search" && t.type.startsWith("web_search_")));
+    assert.ok(first.tools.some(t => t.name === "create_events" && t.input_schema.properties.events));
+    assert.match(JSON.stringify(first.system), /Regla genérica/);
+    assert.ok(JSON.stringify(first.system).includes("cache_control"));
+    // El resultado de la herramienta llegó de vuelta al modelo
+    assert.match(JSON.stringify(anthropicRequests[1].messages), /SEMÁFORO/);
+
+    // Historial legible y ventana reciente acotada + resumen al crecer
+    let convId = d1.conversation_id;
+    for (let i = 0; i < 3; i++) {
+      const r = await fetch(`${base2}/api/chat/message`, { method: "POST", headers: auth,
+        body: JSON.stringify({ conversation_id: convId, message: `Mensaje de ejemplo ${i}` }) });
+      assert.equal(r.status, 200);
+      convId = (await r.json()).conversation_id;
+    }
+    const conv = await (await fetch(`${base2}/api/chat/conversations/${convId}`, { headers: auth })).json();
+    assert.equal(conv.conversation.messages.length, 8);
+    const st2 = await (await fetch(`${base2}/api/chat/state`, { headers: auth })).json();
+    assert.ok(st2.summary_chars > 0, "debe generarse el resumen vivo");
+    // Ninguna petición envió más mensajes que la ventana configurada (+tool_result)
+    for (const q of anthropicRequests)
+      if (!JSON.stringify(q.system).includes("Resume conversaciones"))
+        assert.ok(q.messages.length <= 5, `ventana excedida: ${q.messages.length}`);
+
+    // Tope mensual: con el gasto acumulado por encima de 0,05 USD se pausa
+    let paused = null;
+    for (let i = 0; i < 12 && !paused; i++) {
+      const r = await fetch(`${base2}/api/chat/message`, { method: "POST", headers: auth,
+        body: JSON.stringify({ conversation_id: convId, message: "Otro mensaje de ejemplo" }) });
+      if (r.status === 402) paused = await r.json();
+      else assert.equal(r.status, 200);
+    }
+    assert.ok(paused?.paused, "el chat debe pausarse al alcanzar el tope");
+    assert.match(paused.error, /Tope mensual/);
+
+    // Borrado de contexto y conversación
+    const delCtx = await fetch(`${base2}/api/chat/context/${fileId}`, { method: "DELETE", headers: auth });
+    assert.equal(delCtx.status, 200);
+    const delConv = await fetch(`${base2}/api/chat/conversations/${convId}`, { method: "DELETE", headers: auth });
+    assert.equal(delConv.status, 200);
+    const st3 = await (await fetch(`${base2}/api/chat/state`, { headers: auth })).json();
+    assert.equal(st3.context_files.length, 0);
+    assert.equal(st3.conversations.length, 0);
+  } finally {
+    child2.kill(); await mock2.close();
+    await new Promise(r => anthropic.close(r));
+  }
 });
