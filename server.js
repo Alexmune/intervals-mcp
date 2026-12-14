@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.30.0";
+const VERSION    = "7.31.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -132,8 +132,9 @@ function fmtPace(mps) {
 
 function fmtDuration(secs) {
   if (!secs) return "0min";
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor((secs % 3600) / 60);
+  const totalMin = Math.round(secs / 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
   return h > 0 ? `${h}h ${String(m).padStart(2, "0")}min` : `${m}min`;
 }
 
@@ -1007,7 +1008,7 @@ function assessReadiness({ d, wl, sessionType, yRpe, garmin }) {
   else if (tsb != null && tsb < -18) { score += 1; reasons.push(`TSB ${fmt1(tsb)}`); }
   if (yRpe >= 9 && ["quality", "long", "race"].includes(sessionType)) { score += 0.5; reasons.push(`RPE ${yRpe}/10 ayer`); }
   if (garmin) {
-    const bb = garmin.body_battery?.find(x => x.fecha === d)?.actual_pct;
+    const bb = garmin.body_battery?.find(x => x.fecha === d)?.despertado_pct;
     if (bb != null && bb < 25) { score += 1.5; reasons.push(`Body Battery al despertar ${bb}%`); }
     else if (bb != null && bb < 50) { score += 0.5; reasons.push(`Body Battery al despertar ${bb}%`); }
     const estres = garmin.diario?.find(x => x.fecha === addDays(d, -1));
@@ -1119,6 +1120,34 @@ async function durabilityOf(a) {
 let toolCount = 0;
 
 // Garmin Personal API (opcional): solo datos que no llegan a intervals.
+// Body Battery: la serie intradía de Garmin es [epoch_ms, nivel] (en algunos
+// endpoints [epoch_ms, estado, nivel, versión]). Se normaliza a {ts, pct}.
+function parseBodyBatterySeries(values) {
+  if (!Array.isArray(values)) return [];
+  return values.map(v => {
+    if (!Array.isArray(v)) return null;
+    const pct = typeof v[1] === "string" ? v[2] : v[1];
+    const ts = Number(v[0]);
+    return Number.isFinite(ts) && Number.isFinite(Number(pct)) ? { ts, pct: Number(pct) } : null;
+  }).filter(Boolean).sort((a, b) => a.ts - b.ts);
+}
+// Valor al despertar: primera muestra tras el fin del sueño (máx. 2 h después);
+// si no hay, la última de la hora previa. Sin hora de despertar fiable -> null
+// (nunca se etiqueta el valor actual como "al despertar").
+function bodyBatteryAtWake(series, wakeTs) {
+  if (!series?.length || !Number.isFinite(wakeTs)) return null;
+  const after = series.find(x => x.ts >= wakeTs && x.ts <= wakeTs + 2 * 3600e3);
+  if (after) return after.pct;
+  const before = [...series].reverse().find(x => x.ts < wakeTs && x.ts >= wakeTs - 3600e3);
+  return before ? before.pct : null;
+}
+const garminTs = (v) => {
+  if (v == null) return null;
+  const n = Number(v);
+  if (Number.isFinite(n) && n > 0) return n < 1e12 ? n * 1000 : n;
+  const t = Date.parse(String(v).replace(" ", "T"));
+  return Number.isFinite(t) ? t : null;
+};
 async function fetchGarminSummary(days, to) {
   const key = process.env.GARMIN_API_KEY;
   if (!key) return null;
@@ -1140,23 +1169,24 @@ async function fetchGarminSummary(days, to) {
     get(`/hrv-service/hrv/daily/${from}/${to}`),
   ]);
   const arr = (v) => Array.isArray(v) ? v : (v?.dailySleepDTOs || v?.sleepSummaries || v?.hrvSummaries || v?.data || []);
-  const hm = (sec) => sec == null ? null : `${Math.floor(sec / 3600)}h${String(Math.round(sec % 3600 / 60)).padStart(2, "0")}`;
-  return {
+  const hm = (sec) => { if (sec == null) return null; const t = Math.round(sec / 60);
+    return `${Math.floor(t / 60)}h${String(t % 60).padStart(2, "0")}`; };
+  const out = {
     sleep: arr(sleep).map(x => { const d = x.dailySleepDTO || x; return {
       fecha: d.calendarDate, sueno: hm(d.sleepTimeSeconds), siesta: hm(d.napTimeSeconds),
       profundo: hm(d.deepSleepSeconds), ligero: hm(d.lightSleepSeconds), rem: hm(d.remSleepSeconds),
       despierto: hm(d.awakeSleepSeconds), despertares: d.awakeCount ?? null,
       puntuacion: d.sleepScores?.overall?.value ?? x.sleepScores?.overall?.value ?? null,
       respiracion_media: d.averageRespirationValue ?? null, estres_sueno: d.avgSleepStress ?? null,
-      necesidad_sueno: d.sleepNeed?.actual ?? x.sleepNeed?.actual ?? null }; }),
-    body_battery: arr(battery).map(x => ({ fecha: x.date || x.calendarDate, cargado: x.charged ?? null,
-      drenado: x.drained ?? null, valores: Array.isArray(x.bodyBatteryValuesArray)
-        ? x.bodyBatteryValuesArray.map(v => Array.isArray(v) ? v[1] : v) : null,
-      actual_pct: Array.isArray(x.bodyBatteryValuesArray) && x.bodyBatteryValuesArray.length
-        ? (Array.isArray(x.bodyBatteryValuesArray[x.bodyBatteryValuesArray.length - 1])
-            ? x.bodyBatteryValuesArray[x.bodyBatteryValuesArray.length - 1][1]
-            : x.bodyBatteryValuesArray[x.bodyBatteryValuesArray.length - 1]) : null,
-      feedback: x.bodyBatteryDynamicFeedbackEvent?.feedbackShortType ?? null })),
+      necesidad_sueno: d.sleepNeed?.actual ?? x.sleepNeed?.actual ?? null,
+      fin_sueno_ts: garminTs(d.sleepEndTimestampGMT ?? d.sleepEndTimestampLocal ?? x.sleepEndTimestampGMT ?? x.sleepEndTimestampLocal) }; }),
+    body_battery: arr(battery).map(x => {
+      const serie = parseBodyBatterySeries(x.bodyBatteryValuesArray);
+      return { fecha: x.date || x.calendarDate, cargado: x.charged ?? null,
+        drenado: x.drained ?? null, valores: serie.length ? serie.map(v => v.pct) : null,
+        actual_pct: serie.length ? serie[serie.length - 1].pct : null,
+        feedback: x.bodyBatteryDynamicFeedbackEvent?.feedbackShortType ?? null, _serie: serie };
+    }),
     diario: arr(daily).map(x => ({ fecha: x.calendarDate, pasos: x.steps?.value ?? x.steps ?? null,
       pisos: x.floorsAscended ?? null,
       minutos_intensidad: x.intensityMinutes ? { moderados: x.intensityMinutes.moderateValue ?? x.intensityMinutes.moderate ?? null, vigorosos: x.intensityMinutes.vigorousValue ?? x.intensityMinutes.vigorous ?? null } : null,
@@ -1167,6 +1197,21 @@ async function fetchGarminSummary(days, to) {
       anoche: x.lastNightAvg ?? null, pico_5min: x.lastNight5MinHigh ?? null,
       estado: x.status ?? null, baseline: x.baseline ? `${x.baseline.balancedLow}-${x.baseline.balancedUpper}` : null })),
   };
+  // Body Battery al despertar: cruza fin del sueño con la serie intradía del
+  // mismo día (y del anterior por si el despertar cae antes de medianoche local).
+  for (const bbDay of out.body_battery) {
+    const sleepDay = out.sleep.find(x => x.fecha === bbDay.fecha);
+    const wakeTs = sleepDay?.fin_sueno_ts ?? null;
+    let wake = bodyBatteryAtWake(bbDay._serie, wakeTs);
+    if (wake == null && wakeTs != null) {
+      const prevDay = out.body_battery.find(x => x.fecha === addDays(bbDay.fecha, -1));
+      wake = bodyBatteryAtWake(prevDay?._serie, wakeTs);
+    }
+    bbDay.despertado_pct = wake;
+    delete bbDay._serie;
+  }
+  for (const sl of out.sleep) delete sl.fin_sueno_ts;
+  return out;
 }
 
 function createServer() {
@@ -1267,6 +1312,7 @@ function createServer() {
             const siestaAyer = g.sleep.find(x => x.fecha === addDays(d, -1))?.siesta;
             if (siestaAyer && siestaAyer !== "0h00") L.push(`   Siesta ayer: ${siestaAyer}`);
             const bbHoy = g.body_battery.find(x => x.fecha === d);
+            if (bbHoy?.despertado_pct != null) L.push(`   🔋 Body Battery al despertar: ${bbHoy.despertado_pct}%`);
             if (bbHoy?.actual_pct != null) L.push(`   🔋 Body Battery ahora: ${bbHoy.actual_pct}%`);
             if (bbAyer) L.push(`   Body Battery ayer: cargado +${bbAyer.cargado} · drenado -${bbAyer.drenado}`);
             if (ayer?.estres_medio != null) { L.push(`   Estrés ayer: nivel ${ayer.estres_nivel} (${ayer.estres_medio}/100, máx ${ayer.estres_max ?? "—"}) · pasos ${ayer.pasos ?? "—"}`);
@@ -3615,6 +3661,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     const readiness = assessReadiness({ d, wl, sessionType: classifySession(todayEv || {}), yRpe: null, garmin });
     const garminToday = garmin ? {
       body_battery_pct: garmin.body_battery?.find(x => x.fecha === d)?.actual_pct ?? null,
+      body_battery_wake_pct: garmin.body_battery?.find(x => x.fecha === d)?.despertado_pct ?? null,
       sleep_score: garmin.sleep?.find(x => x.fecha === d)?.puntuacion ?? null,
       stress_level: garmin.diario?.find(x => x.fecha === addDays(d, -1))?.estres_nivel ?? null,
       hrv_status: garmin.hrv?.find(x => x.fecha === d)?.estado ?? null,
