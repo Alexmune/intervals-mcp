@@ -57,6 +57,17 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.29.0
+- App web mucho más vistosa: anillo animado de readiness con Body
+  Battery/HRV/sueño (Garmin si hay clave), fondo según el semáforo del
+  día, tarjetas en cascada, gráficas y barras que se animan al
+  dibujarse, ruta del mapa que se traza sola y números que cuentan.
+  Respeta prefers-reduced-motion.
+- Arreglado el solape del menú inferior en móvil: el margen inferior
+  del contenido ya no queda pisado por otra regla CSS.
+- /api/dashboard incluye un resumen Garmin opcional y el semáforo del
+  panel suma las mismas señales Garmin que el informe matutino.
+
 ## Novedades v7.28.0
 - El semáforo de readiness suma señales Garmin si hay clave: Body
   Battery al despertar, estrés medio de ayer, puntuación de sueño y

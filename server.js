@@ -16,7 +16,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.28.0";
+const VERSION    = "7.29.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3608,11 +3608,19 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
       .map(e => ({ date: (e.start_date_local || "").split("T")[0], name: e.name || "Sesión", type: e.type || e.category || "" }))
       .filter(e => e.date).sort((a, b) => a.date.localeCompare(b.date));
     const todayEv = events.find(e => e.date === d);
-    const readiness = assessReadiness({ d, wl, sessionType: classifySession(todayEv || {}), yRpe: null });
+    let garmin = null;
+    try { garmin = await fetchGarminSummary(2, d); } catch (_) {}
+    const readiness = assessReadiness({ d, wl, sessionType: classifySession(todayEv || {}), yRpe: null, garmin });
+    const garminToday = garmin ? {
+      body_battery_pct: garmin.body_battery?.find(x => x.fecha === d)?.actual_pct ?? null,
+      sleep_score: garmin.sleep?.find(x => x.fecha === d)?.puntuacion ?? null,
+      stress_level: garmin.diario?.find(x => x.fecha === addDays(d, -1))?.estres_nivel ?? null,
+      hrv_status: garmin.hrv?.find(x => x.fecha === d)?.estado ?? null,
+    } : null;
     const weeks = weeklyTotals(acts, d, 8);
     const cur = weeks[weeks.length - 1] || { km: 0, runs: 0 };
     res.json({
-      version: VERSION, date: d, readiness,
+      version: VERSION, date: d, readiness, garmin: garminToday,
       today: { hrv: todayW.hrv ?? null, restingHR: todayW.restingHR ?? null, sleepSecs: todayW.sleepSecs ?? null, weight: todayW.weight ?? null },
       hrv_baseline: hrvHist.length ? { mean: mean(hrvHist), sd: stdev(hrvHist) || 0 } : null,
       fitness: { ctl: fit.ctl ?? null, atl: fit.atl ?? null, tsb: fit.ctl != null && fit.atl != null ? fit.ctl - fit.atl : null },

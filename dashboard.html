@@ -2,8 +2,9 @@
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b1119"><link rel="icon" href="/icon.svg">
 <title>Panel de entrenamiento</title>
 <style>
-:root{color-scheme:dark;--bg:#0b0f14;--card:#121922;--line:#223041;--txt:#e8eef5;--mut:#93a4b8;--acc:#4da3ff;--grn:#41c77d;--amb:#e0a83c;--red:#f26d6d}
-*{box-sizing:border-box;min-width:0}html,body{overflow-x:hidden;max-width:100vw}canvas,table,div{max-width:100%}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#17365c55,transparent),var(--bg);color:var(--txt)}
+:root{color-scheme:dark;--bg:#0b0f14;--card:#121922;--line:#223041;--txt:#e8eef5;--mut:#93a4b8;--acc:#4da3ff;--grn:#41c77d;--amb:#e0a83c;--red:#f26d6d;--state:#41c77d;--state-soft:#41c77d33}
+*{box-sizing:border-box;min-width:0}html,body{overflow-x:hidden;max-width:100vw}canvas,table,div{max-width:100%}body{margin:0;position:relative;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#17365c55,transparent),var(--bg);color:var(--txt)}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;background:radial-gradient(900px 480px at 85% -10%,var(--state-soft),transparent 65%),radial-gradient(700px 420px at -10% 110%,#2563eb2e,transparent 65%);transition:background .8s}
 header{padding:76px 20px 20px;max-width:1120px;margin:auto;display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:6px}
 h1{margin:0;font-size:26px;letter-spacing:-.02em}.sub{color:var(--mut);font-size:13px}
 main{max-width:1120px;margin:auto;padding:0 16px 110px;display:grid;gap:16px}
@@ -34,10 +35,9 @@ nav button.on{background:var(--acc);color:#04101f}
  nav{position:fixed;bottom:0;top:auto;left:0;right:0;border-top:1px solid var(--line);border-bottom:0}
  nav .inner{justify-content:space-around;padding:8px 6px calc(8px + env(safe-area-inset-bottom))}
  nav button{padding:8px 10px;font-size:13px}
- main{padding-bottom:220px}
  .chart canvas{height:260px}
 
- header{padding:16px 14px 4px}h1{font-size:22px}main{padding:0 10px 28px;gap:12px}
+ header{padding:16px 14px 4px}h1{font-size:22px}main{padding:0 10px calc(120px + env(safe-area-inset-bottom));gap:12px}
  .card{padding:13px;border-radius:14px}.big{font-size:23px}
  .grid{grid-template-columns:repeat(2,1fr);gap:10px}
  .chart canvas{height:200px}
@@ -54,6 +54,29 @@ nav button.on{background:linear-gradient(90deg,#1d7a4a,#2563eb);color:#fff;borde
 .msg{max-width:85%;padding:10px 13px;border-radius:16px;margin:6px 0;white-space:pre-wrap;line-height:1.45}
 .msg.me{background:#2563eb;color:#fff;margin-left:auto;border-bottom-right-radius:4px}
 .msg.ai{background:#1a2432;border-bottom-left-radius:4px}
+
+/* v7.29 vistoso */
+@keyframes rise{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes pulseGlow{0%,100%{filter:drop-shadow(0 0 6px var(--state-soft))}50%{filter:drop-shadow(0 0 18px var(--state))}}
+.view.on>*{animation:rise .55s cubic-bezier(.2,.8,.25,1) both;animation-delay:calc(var(--i,0)*70ms)}
+.grid .card{animation:rise .55s cubic-bezier(.2,.8,.25,1) both;animation-delay:calc(var(--i,0)*70ms)}
+.card{transition:transform .25s,border-color .25s}
+@media(hover:hover){.card:hover{transform:translateY(-2px);border-color:#33507a}}
+nav button{transition:all .25s}
+.hero{display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:linear-gradient(140deg,#16233a,#0e1624 60%);border:1px solid var(--state);box-shadow:0 10px 34px #0008,inset 0 0 60px var(--state-soft)}
+.ringwrap{position:relative;width:148px;height:148px;flex:0 0 auto}
+.ringwrap svg{transform:rotate(-90deg);animation:pulseGlow 3.2s ease-in-out infinite}
+.ringbg{fill:none;stroke:#223041;stroke-width:11}
+.ringfg{fill:none;stroke:var(--state);stroke-width:11;stroke-linecap:round;transition:stroke-dashoffset 1.1s cubic-bezier(.2,.8,.25,1),stroke .6s}
+.ringnum{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ringnum b{font-size:34px;letter-spacing:-.03em}.ringnum span{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.09em}
+.hero .meta{flex:1;min-width:210px}.hero .meta h2{font-size:13px}
+.hero .action{font-size:19px;font-weight:750;line-height:1.3;margin:4px 0 10px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{background:#0d1626cc;border:1px solid var(--line);border-radius:999px;padding:6px 11px;font-size:13px}
+.chip b{color:var(--state)}
+@media(max-width:640px){.ringwrap{width:124px;height:124px}.ringnum b{font-size:28px}.hero{gap:12px}.hero .action{font-size:17px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token de acceso. Se guarda solo en este dispositivo.</p>
@@ -67,6 +90,7 @@ nav button.on{background:linear-gradient(90deg,#1d7a4a,#2563eb);color:#fff;borde
 </div></nav>
 <main>
 <div class="view on" id="view-hoy">
+<section class="card hero" id="hero"></section>
 <section class="grid" id="cards"></section>
 <section class="card"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
 <section class="card" id="review" hidden style="border-color:var(--acc)"></section>
@@ -111,6 +135,13 @@ nav button.on{background:linear-gradient(90deg,#1d7a4a,#2563eb);color:#fff;borde
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
+const REDUCED=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function countUp(el,target,dec=0,suffix=''){if(!el||target==null||isNaN(target))return;
+ if(REDUCED){el.textContent=(+target).toFixed(dec)+suffix;return}
+ const t0=performance.now(),dur=850;
+ (function step(t){const p=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-p,3);
+  el.textContent=(target*e).toFixed(dec)+suffix;if(p<1)requestAnimationFrame(step)})(t0)}
+function cascade(view){document.querySelectorAll('#view-'+view+' > *').forEach((el,i)=>el.style.setProperty('--i',i))}
 const fmtSleep=s=>s?Math.floor(s/3600)+'h '+String(Math.round(s%3600/60)).padStart(2,'0')+'min':'—';
 const paceFmt=s=>s?Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0')+'/km':'—';
 
@@ -119,7 +150,7 @@ const paceFmt=s=>s?Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0')
 function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFormat=v=>v.toFixed(1),area=false,avgLine=false}){
  el.innerHTML='<div class="legend">'+series.map(s=>'<span><i style="background:'+s.color+'"></i>'+s.name+'</span>').join('')+(bars?'<span><i style="background:'+bars.color+'"></i>'+bars.name+'</span>':'')+'</div><div class="chart"><canvas></canvas><div class="tip"></div></div><div class="sub">Arrastra sobre la gráfica para ampliar un tramo · doble toque para restablecer</div>';
  const cv=el.querySelector('canvas'),tip=el.querySelector('.tip');
- let view=[0,xlabels.length-1];
+ let view=[0,xlabels.length-1];let prog=REDUCED||el.dataset.animated?1:0;el.dataset.animated='1';
  function draw(){
   const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
   cv.width=W*dpr;cv.height=H*dpr;const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,W,H);
@@ -136,17 +167,19 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
   if(bars){const bv=bars.data.slice(i0,i1+1).filter(v=>v!=null),bm=Math.max(...bv,1),bw=Math.max(3,pw/Math.max(1,i1-i0)*.55);
    c.fillStyle=bars.color;for(let i=i0;i<=i1;i++){const v=bars.data[i];if(v==null)continue;const h=v/bm*ph*.92;
     c.beginPath();c.roundRect(X(i)-bw/2,T+ph-h,bw,h,3);c.fill()}}
+  const iProg=i0+Math.floor((i1-i0)*prog);
   for(const s of series){
    if(area){c.fillStyle=s.color+'cc';c.beginPath();let st=false,lastX=null;
-    for(let i=i0;i<=i1;i++){const v=s.data[i];if(v==null)continue;st?c.lineTo(X(i),Y(v)):c.moveTo(X(i),T+ph);if(!st)c.lineTo(X(i),Y(v));st=true;lastX=X(i)}
+    for(let i=i0;i<=iProg;i++){const v=s.data[i];if(v==null)continue;st?c.lineTo(X(i),Y(v)):c.moveTo(X(i),T+ph);if(!st)c.lineTo(X(i),Y(v));st=true;lastX=X(i)}
     if(lastX!=null){c.lineTo(lastX,T+ph);c.closePath();c.fill()}}
    c.strokeStyle=s.color;c.lineWidth=2;c.beginPath();let st=false;
-   for(let i=i0;i<=i1;i++){const v=s.data[i];if(v==null){st=false;continue}st?c.lineTo(X(i),Y(v)):c.moveTo(X(i),Y(v));st=true}c.stroke();
+   for(let i=i0;i<=iProg;i++){const v=s.data[i];if(v==null){st=false;continue}st?c.lineTo(X(i),Y(v)):c.moveTo(X(i),Y(v));st=true}c.stroke();
    if(avgLine){const vv=s.data.slice(i0,i1+1).filter(v=>v!=null);if(vv.length){const av=vv.reduce((a,b)=>a+b,0)/vv.length;
     c.strokeStyle='#fff';c.lineWidth=1.6;c.beginPath();c.moveTo(L,Y(av));c.lineTo(W-R,Y(av));c.stroke()}}}
   cv._geom={L,R,T,B,pw,ph,i0,i1,X};
  }
  draw();addEventListener('resize',draw);
+ if(prog<1){const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/750);draw();if(prog<1)requestAnimationFrame(step)})(t0)}
  let drag=null;
  const idxAt=e=>{const r=cv.getBoundingClientRect(),g=cv._geom;return Math.round(g.i0+(e.clientX-r.left-g.L)/g.pw*(g.i1-g.i0))};
  cv.addEventListener('pointerdown',e=>{drag=idxAt(e);cv.setPointerCapture(e.pointerId)});
@@ -175,29 +208,34 @@ function drawMap(el,gps){
    const img=new Image();img.crossOrigin='anonymous';
    img.onload=()=>{c.drawImage(img,tx*256+ox,ty*256+oy);route()};
    img.src='https://tile.openstreetmap.org/'+z+'/'+tx+'/'+ty+'.png'}
- function route(){c.strokeStyle='#f26d6d';c.lineWidth=3;c.lineJoin='round';c.beginPath();
-  gps.forEach((p,i)=>{const[x,y]=proj(p.lat,p.lng,z);i?c.lineTo(x+ox,y+oy):c.moveTo(x+ox,y+oy)});c.stroke();
+ let prog=REDUCED?1:0;
+ function route(){c.strokeStyle='#f26d6d';c.lineWidth=3;c.lineJoin='round';c.shadowColor='#f26d6d';c.shadowBlur=6;c.beginPath();
+  const n=Math.max(2,Math.floor(gps.length*prog));
+  gps.slice(0,n).forEach((p,i)=>{const[x,y]=proj(p.lat,p.lng,z);i?c.lineTo(x+ox,y+oy):c.moveTo(x+ox,y+oy)});c.stroke();c.shadowBlur=0;
   const[sx,sy]=proj(gps[0].lat,gps[0].lng,z),[ex,ey]=proj(gps[gps.length-1].lat,gps[gps.length-1].lng,z);
   c.fillStyle='#41c77d';c.beginPath();c.arc(sx+ox,sy+oy,5,0,7);c.fill();
   c.fillStyle='#fff';c.beginPath();c.arc(ex+ox,ey+oy,5,0,7);c.fill()}
  route();
+ if(prog<1){const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/1400);route();if(prog<1)requestAnimationFrame(step)})(t0)}
 }
 function barChart(el,{labels,values,ylabel,unit,fmt=null}){
  el.innerHTML='<div class="chart"><canvas></canvas><div class="tip"></div></div>';
  const cv=el.querySelector('canvas'),tip=el.querySelector('.tip');
+ let prog=REDUCED||el.dataset.animated?1:0;el.dataset.animated='1';
  function draw(){const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
   const c=cv.getContext('2d');c.scale(dpr,dpr);const L=46,R=12,T=18,B=30,pw=W-L-R,ph=H-T-B,max=Math.max(...values,1)*1.15;
   c.font='11px system-ui';c.fillStyle='#93a4b8';c.strokeStyle='#223041';
   for(let g=0;g<=4;g++){const v=max*g/4,y=T+ph-v/max*ph;c.beginPath();c.moveTo(L,y);c.lineTo(W-R,y);c.stroke();c.textAlign='right';c.fillText(Math.round(v),L-6,y+4)}
   c.save();c.translate(13,T+ph/2);c.rotate(-Math.PI/2);c.textAlign='center';c.fillText(ylabel,0,0);c.restore();
   const bw=pw/values.length;
-  values.forEach((v,i)=>{const h=v/max*ph,x=L+i*bw+bw*.18,w=bw*.64;
+  values.forEach((v,i)=>{const h=v/max*ph*prog,x=L+i*bw+bw*.18,w=bw*.64;
    const grad=c.createLinearGradient(0,T+ph-h,0,T+ph);grad.addColorStop(0,'#4da3ff');grad.addColorStop(1,'#1d4e89');
    c.fillStyle=i===values.length-1?'#41c77d':grad;c.beginPath();c.roundRect(x,T+ph-h,w,h,[6,6,0,0]);c.fill();
    c.fillStyle='#e8eef5';c.textAlign='center';c.font='bold 12px system-ui';c.fillText(fmt?fmt(v):v.toFixed(0),x+w/2,T+ph-h-5);
    c.fillStyle='#93a4b8';c.font='11px system-ui';c.fillText(labels[i],x+w/2,H-10)});
   cv._geom={L,bw};}
  draw();addEventListener('resize',draw);
+ if(prog<1){const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/750);draw();if(prog<1)requestAnimationFrame(step)})(t0)}
  cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect(),g=cv._geom,i=Math.floor((e.clientX-r.left-g.L)/g.bw);
   if(i<0||i>=values.length){tip.style.display='none';return}
   tip.style.display='block';tip.style.left=(e.clientX-r.left+14)+'px';tip.style.top=(e.clientY-r.top-10)+'px';
@@ -220,6 +258,31 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
  const w=d.today||{},f=d.fitness||{},rd=d.readiness||{};
  const color=rd.level==='red'?'var(--red)':rd.level==='amber'?'var(--amb)':'var(--grn)';
  const levelEs={green:'Verde',amber:'Ámbar',red:'Rojo'}[rd.level]||rd.level;
+ const stateHex={green:'#41c77d',amber:'#e0a83c',red:'#f26d6d'}[rd.level]||'#41c77d';
+ document.documentElement.style.setProperty('--state',stateHex);
+ document.documentElement.style.setProperty('--state-soft',stateHex+'38');
+ const g=d.garmin||{};
+ const bb=g.body_battery_pct, sleepScore=g.sleep_score;
+ const ringVal=bb!=null?bb:(sleepScore!=null?sleepScore:Math.max(5,100-(rd.score||0)*22));
+ const ringLabel=bb!=null?'Body Battery':(sleepScore!=null?'Sueño /100':'Readiness');
+ const C=2*Math.PI*62;
+ $('hero').innerHTML='<div class="ringwrap"><svg width="148" height="148" viewBox="0 0 148 148">'
+  +'<circle class="ringbg" cx="74" cy="74" r="62"></circle>'
+  +'<circle class="ringfg" cx="74" cy="74" r="62" stroke-dasharray="'+C+'" stroke-dashoffset="'+C+'"></circle></svg>'
+  +'<div class="ringnum"><b id="ringNum">0</b><span>'+ringLabel+'</span></div></div>'
+  +'<div class="meta"><h2>Semáforo de hoy · '+levelEs+'</h2>'
+  +'<div class="action">'+(rd.action||'Entrena según el plan')+'</div>'
+  +'<div class="chips">'
+  +(bb!=null?'<span class="chip">🔋 Body Battery <b>'+bb+'%</b></span>':'')
+  +(w.hrv!=null?'<span class="chip">HRV <b>'+w.hrv+' ms</b></span>':'')
+  +(w.sleepSecs?'<span class="chip">😴 Sueño <b>'+fmtSleep(w.sleepSecs)+'</b>'+(sleepScore!=null?' · '+sleepScore+'/100':'')+'</span>':'')
+  +(g.stress_level?'<span class="chip">Estrés ayer <b>'+g.stress_level+'</b></span>':'')
+  +(f.tsb!=null?'<span class="chip">TSB <b>'+Math.round(f.tsb)+'</b></span>':'')
+  +'</div><div class="sub" style="margin-top:10px">'+((rd.reasons||[]).join(' · ')||'Sin alertas')+'</div></div>';
+ requestAnimationFrame(()=>{const fg=$('hero').querySelector('.ringfg');
+  if(fg)fg.style.strokeDashoffset=C*(1-Math.max(0,Math.min(100,ringVal))/100);
+  countUp($('ringNum'),ringVal,0,bb!=null?'%':'')});
+ cascade('hoy');
  $('cards').innerHTML=[
   ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).join(' · ')||'Sin alertas'],
   ['HRV hoy',(w.hrv??'—')+' <small>ms</small>','baseline '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd):'—')],
@@ -227,7 +290,7 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   ['CTL / ATL / TSB',[f.ctl,f.atl,f.tsb].map(v=>v==null?'—':Math.round(v)).join(' / '),'forma · fatiga · frescura'],
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+' carreras'],
   ['Peso',w.weight?w.weight+' <small>kg</small>':'—',''],
- ].map(c=>'<div class="card"><h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
+ ].map((c,i)=>'<div class="card" style="--i:'+i+'"><h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
  const dates=d.wellness.map(x=>x.date.slice(5));const w7=d.wellness.slice(-7);
  chart($('ch1'),{xlabels:w7.map(x=>x.date.slice(5)),ylabel:'HRV (ms)',series:[{name:'HRV',color:'#4da3ff',data:w7.map(x=>x.hrv)}],
   bars:{name:'Sueño (h)',color:'#41c77d66',data:w7.map(x=>x.sleepSecs?x.sleepSecs/3600:null)},barFormat:v=>v.toFixed(1)+' h'});
@@ -452,7 +515,7 @@ $('ctoday').onclick=()=>{calState.cursor=new Date();loadCal()};
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
 function showView(v){document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
- document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
 load();
