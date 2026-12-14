@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.33.0";
+const VERSION    = "7.34.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3488,7 +3488,7 @@ function createServer() {
 
 // ─── Express ──────────────────────────────────────────────────────────────────
 const app = express();
-app.use(express.json({ limit: "1mb" })); // subidas de contexto del chat (texto) con margen
+app.use(express.json({ limit: "8mb" })); // contexto del chat y fotos adjuntas (redimensionadas en cliente)
 
 // CORS
 app.use((req, res, next) => {
@@ -3948,7 +3948,7 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
-// ── Chat de entrenador en la app (v7.33.0) ────────────────────────────────────
+// ── Chat de entrenador en la app (v7.33.0, fotos y subpestaña v7.34.0) ──────
 // Chat vía API de Anthropic con las MISMAS 33 herramientas del MCP (registro
 // TOOL_REGISTRY), búsqueda web, archivos de contexto del atleta, historial,
 // resumen vivo, caché de prompts y tope mensual de gasto con contador.
@@ -4076,7 +4076,7 @@ async function runChatTool(name, input) {
 
 // Estado persistido (fuera del repo) troceado en wellness de fechas fijas
 const CHAT_STORE_START = "2000-02-01";
-const CHAT_STORE_DAYS = 48;              // 2000-02-01 .. 2000-03-19
+const CHAT_STORE_DAYS = 96;              // 2000-02-01 .. 2000-05-06 (ampliado en v7.34 para miniaturas)
 const CHAT_CHUNK_CHARS = 24000;
 let chatStateCache = null;
 const emptyChatState = () => ({ context_files: [], summary: "", conversations: [],
@@ -4104,6 +4104,23 @@ async function saveChatState(state) {
   // Recortes de seguridad para que el estado no crezca sin límite
   state.conversations = (state.conversations || []).slice(0, 40);
   for (const c of state.conversations) c.messages = (c.messages || []).slice(-300);
+  // Presupuesto de miniaturas de fotos: se conservan las más recientes y las
+  // antiguas quedan como marcador (la foto original nunca se guarda).
+  let thumbChars = 0;
+  for (const c of state.conversations) for (const m of c.messages || [])
+    for (const im of m.images || []) thumbChars += im.thumb?.data?.length || 0;
+  if (thumbChars > 900000) {
+    for (const c of [...state.conversations].reverse()) {
+      for (const m of c.messages || []) {
+        for (const im of m.images || []) {
+          if (thumbChars <= 900000) break;
+          if (im.thumb?.data) { thumbChars -= im.thumb.data.length; delete im.thumb; im.pruned = true; }
+        }
+        if (thumbChars <= 900000) break;
+      }
+      if (thumbChars <= 900000) break;
+    }
+  }
   const payload = gzipSync(Buffer.from(JSON.stringify(state), "utf8")).toString("base64");
   const chunks = [];
   for (let i = 0; i < payload.length; i += CHAT_CHUNK_CHARS) chunks.push(payload.slice(i, i + CHAT_CHUNK_CHARS));
@@ -4186,6 +4203,7 @@ function chatSystemBlocks(state) {
     "Responde en el idioma del atleta, breve y directo salvo que pida detalle.",
     "Tienes herramientas para leer y modificar sus datos de entrenamiento (intervals.icu y Garmin) y búsqueda web para información actual (tiempo, carreras, normativa). Úsalas antes de afirmar datos: no inventes cifras de entrenamiento, salud ni calendario.",
     "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra.",
+    "Si el atleta adjunta fotos (comida, material, una molestia, una captura), analízalas y responde sobre lo que se ve en ellas.",
     "Antes de escribir cambios importantes en el calendario, confirma con el atleta salvo que te lo haya pedido expresamente en el mensaje.",
     context ? `\n# Contexto del atleta (archivos que ha subido)\n\n${context}` : "",
   ].join("\n");
@@ -4199,17 +4217,76 @@ function chatSystemBlocks(state) {
 // Ventana reciente: resumen vivo + últimos mensajes (nunca todo el historial)
 const CHAT_WINDOW_MESSAGES = () => Math.max(4, Number(process.env.CHAT_WINDOW_MESSAGES) || 20);
 const CHAT_SUMMARY_AFTER = () => Math.max(4, Number(process.env.CHAT_SUMMARY_AFTER_MESSAGES) || 24);
-function windowMessages(conv) {
+function windowMessages(conv, currentImages = []) {
   const msgs = (conv.messages || []).slice(conv.summary_up_to || 0);
-  return msgs.slice(-CHAT_WINDOW_MESSAGES())
-    .map(m => ({ role: m.role, content: m.content }));
+  const win = msgs.slice(-CHAT_WINDOW_MESSAGES());
+  // La foto anterior más reciente se reenvía en miniatura para poder seguir
+  // hablando de ella; las demás quedan como marcador (coste acotado).
+  let lastPhoto = -1;
+  win.forEach((m, i) => { if (i < win.length - 1 && m.images?.some(im => im.thumb?.data)) lastPhoto = i; });
+  return win.map((m, i) => {
+    if (m.role !== "user") return { role: m.role, content: m.content };
+    const isCurrent = i === win.length - 1;
+    if (isCurrent && currentImages.length) {
+      return { role: "user", content: [
+        ...currentImages.map(im => ({ type: "image",
+          source: { type: "base64", media_type: im.media_type, data: im.data } })),
+        { type: "text", text: m.content || "Mira esta foto y dime qué ves." },
+      ] };
+    }
+    if (m.images?.length) {
+      if (i === lastPhoto) {
+        return { role: "user", content: [
+          ...m.images.filter(im => im.thumb?.data).map(im => ({ type: "image",
+            source: { type: "base64", media_type: im.thumb.media_type, data: im.thumb.data } })),
+          { type: "text", text: m.content || "Foto adjunta." },
+        ] };
+      }
+      return { role: "user", content: `${m.content || ""}${m.content ? "\n" : ""}[Foto adjunta anteriormente]`.trim() };
+    }
+    return { role: "user", content: m.content };
+  });
+}
+// Validación de fotos adjuntas: tipos y tamaños acotados. El cliente ya
+// redimensiona (máx. 1568 px) y manda miniatura para el historial.
+const CHAT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+function validateChatImages(raw) {
+  if (raw == null) return { images: [] };
+  if (!Array.isArray(raw)) return { error: "Adjuntos no válidos.", status: 400 };
+  if (raw.length > 4) return { error: "Máximo 4 fotos por mensaje.", status: 400 };
+  const b64 = /^[A-Za-z0-9+/=]+$/;
+  const images = [];
+  let total = 0;
+  for (const item of raw) {
+    const mediaType = String(item?.media_type || "");
+    const data = String(item?.data || "");
+    if (!CHAT_IMAGE_TYPES.includes(mediaType))
+      return { error: "Formato de foto no admitido. Usa JPG, PNG, WebP o GIF.", status: 400 };
+    if (data.length < 50 || !b64.test(data))
+      return { error: "Foto no válida. Prueba con otra imagen.", status: 400 };
+    if (data.length > 4500000)
+      return { error: "Foto demasiado grande. Prueba con una más ligera.", status: 413 };
+    total += data.length;
+    if (total > 9000000)
+      return { error: "Fotos demasiado grandes en total. Envía menos o más ligeras.", status: 413 };
+    let thumb = null;
+    const t = item?.thumb;
+    if (t && CHAT_IMAGE_TYPES.includes(String(t.media_type || ""))
+        && typeof t.data === "string" && t.data.length >= 50
+        && t.data.length <= 160000 && b64.test(t.data)) {
+      thumb = { media_type: String(t.media_type), data: t.data };
+    }
+    images.push({ media_type: mediaType, data,
+      name: String(item?.name || "Foto").slice(0, 120), thumb });
+  }
+  return { images };
 }
 async function maybeSummarize(state, conv, model) {
   const pending = (conv.messages || []).length - (conv.summary_up_to || 0);
   if (pending < CHAT_SUMMARY_AFTER()) return false;
   const older = conv.messages.slice(conv.summary_up_to || 0, -6);
   if (!older.length) return false;
-  const transcript = older.map(m => `${m.role === "user" ? "Atleta" : "Entrenador"}: ${m.content}`).join("\n\n").slice(0, 60000);
+  const transcript = older.map(m => `${m.role === "user" ? "Atleta" : "Entrenador"}: ${m.content || ""}${m.images?.length ? " [foto adjunta]" : ""}`).join("\n\n").slice(0, 60000);
   const data = await callAnthropic({
     model, max_tokens: 900,
     system: "Resume conversaciones entre un atleta y su entrenador. Conserva decisiones, objetivos, lesiones/molestias, protocolos, preferencias y estado actual. Breve, en español, con mayúscula inicial en cada línea. Sin inventar.",
@@ -4227,8 +4304,13 @@ async function maybeSummarize(state, conv, model) {
 }
 
 const chatConfigured = () => !!process.env.ANTHROPIC_API_KEY;
-const convView = (c) => ({ id: c.id, title: c.title, created: c.created, updated: c.updated,
-  messages: (c.messages || []).length });
+const convView = (c) => {
+  const msgs = c.messages || [];
+  const last = msgs[msgs.length - 1];
+  return { id: c.id, title: c.title, created: c.created, updated: c.updated,
+    messages: msgs.length,
+    preview: last ? String(last.content || (last.images?.length ? "Foto adjunta" : "")).slice(0, 90) : "" };
+};
 
 app.get("/api/chat/state", requireApp, requireAuth, async (req, res) => {
   try {
@@ -4312,7 +4394,10 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
     if (!chatConfigured()) return res.status(503).json({ configured: false,
       error: "Falta ANTHROPIC_API_KEY en Railway para activar el chat." });
     const message = String(req.body?.message || "").trim();
-    if (!message) return res.status(400).json({ error: "Mensaje vacío" });
+    const checked = validateChatImages(req.body?.images);
+    if (checked.error) return res.status(checked.status || 400).json({ error: checked.error });
+    const images = checked.images;
+    if (!message && !images.length) return res.status(400).json({ error: "Mensaje vacío" });
     if (message.length > 8000) return res.status(413).json({ error: "Mensaje demasiado largo (máx. 8.000 caracteres)" });
     const model = chatModel(req.body?.model);
     const state = await loadChatState();
@@ -4322,15 +4407,17 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
     let conv = (state.conversations || []).find(c => c.id === req.body?.conversation_id);
     if (!conv) {
       const now = new Date().toISOString();
-      conv = { id: randomUUID(), title: message.slice(0, 60), created: now, updated: now,
+      conv = { id: randomUUID(), title: (message || "Foto enviada").slice(0, 60), created: now, updated: now,
         messages: [], summary_up_to: 0 };
       state.conversations = [conv, ...(state.conversations || [])].slice(0, 40);
     }
-    if (!conv.messages.length) conv.title = message.slice(0, 60);
-    conv.messages.push({ role: "user", content: message, ts: new Date().toISOString() });
+    if (!conv.messages.length) conv.title = (message || "Foto enviada").slice(0, 60);
+    conv.messages.push({ role: "user", content: message, ts: new Date().toISOString(),
+      ...(images.length ? { images: images.map(im => ({ media_type: im.media_type, name: im.name,
+        ...(im.thumb ? { thumb: im.thumb } : {}) })) } : {}) });
 
     const tools = chatToolsForApi();
-    const messages = windowMessages(conv);
+    const messages = windowMessages(conv, images);
     const toolsUsed = [];
     let reply = "";
     for (let iter = 0; iter < 8; iter++) {

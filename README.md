@@ -63,6 +63,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.34.0
+
+- Pestaña Chat rediseñada como mensajería moderna: conversación grande a casi toda la pantalla, burbujas diferenciadas con hora, caja de escritura fija abajo con botón de enviar, indicador de escritura y sugerencias para empezar.
+- Adjuntar fotos al entrenador (botón de clip, hasta 4 por mensaje): vista previa antes de enviar y opción de quitarlas; se redimensionan en el dispositivo (máx. 1568 px) y viajan como bloque de imagen a la API de Anthropic. En el historial se guarda solo una miniatura ligera, nunca el original; la foto anterior más reciente se reenvía en miniatura para seguir hablando de ella y las demás quedan como marcador, para acotar el coste. El gasto de las fotos cuenta en el contador y el tope mensual como cualquier uso.
+- Subpestaña «Memoria e historial» dentro del Chat: archivos de memoria subidos (nombre, tamaño y fecha; subir, ver/editar y borrar) e historial de conversaciones (título, fecha, mensajes y vista previa; abrir para seguir, nueva y borrar), sin perder la conversación actual.
+- Almacén del chat ampliado (96 días de comentarios wellness de fechas fijas) para dar cabida a las miniaturas, con presupuesto que conserva las más recientes.
+
 ## Novedades v7.33.0
 
 - Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet por defecto, Opus seleccionable), las mismas 33 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto mensual visible y tope mensual duro configurable (`CHAT_MONTHLY_CAP_USD`, default 10 USD) que pausa el chat al alcanzarlo.
