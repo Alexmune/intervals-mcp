@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b1119"><link rel="icon" href="/icon.svg">
 <title>Panel de entrenamiento</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mona+Sans:ital,wght@0,400..900;1,400..900&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;
  --bg:#070b12;--bg2:#0b1220;--surface:#101826;--surface2:#141f31;--surface3:#18263c;
@@ -10,14 +12,22 @@
  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;
  --r-sm:12px;--r:18px;--r-lg:24px;--r-xl:28px;
  --shadow:0 18px 44px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.045);
- --ease:cubic-bezier(.22,.9,.28,1)}
+ --ease:cubic-bezier(.22,.9,.28,1);--spring:cubic-bezier(.34,1.56,.64,1)}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth}html,body{overflow-x:hidden;max-width:100vw}
-body{margin:0;position:relative;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+body{margin:0;position:relative;font-family:"Mona Sans",Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
  font-size:15px;line-height:1.5;letter-spacing:-.01em;color:var(--txt);
  background:radial-gradient(900px 520px at 85% -8%,#1d4ed83d,transparent 62%),radial-gradient(760px 460px at -12% 22%,#0f766e2b,transparent 60%),linear-gradient(180deg,var(--bg2),var(--bg) 340px)}
 body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
  background:radial-gradient(820px 430px at 88% -6%,var(--state-soft),transparent 64%);transition:background .8s}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.55;
+ background:
+  radial-gradient(560px 300px at 12% 108%,#2563eb26,transparent 65%),
+  radial-gradient(480px 260px at 96% 72%,#0f766e1f,transparent 62%),
+  radial-gradient(circle at 1px 1px,#ffffff10 1px,transparent 1.6px);
+ background-size:auto,auto,26px 26px;
+ -webkit-mask-image:linear-gradient(180deg,#000 0%,transparent 46%,transparent 72%,#000 130%);
+ mask-image:linear-gradient(180deg,#000 0%,transparent 46%,transparent 72%,#000 130%)}
 header,main,nav{position:relative;z-index:1}
 header{max-width:1080px;margin:auto;padding:92px 24px 18px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
 .eyebrow{font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--acc);margin-bottom:6px}
@@ -142,15 +152,6 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 .zone-fill{height:100%;border-radius:99px;transition:width .8s var(--ease)}
 #cfgBtn{width:48px;height:48px;padding:0;border-radius:16px;font-size:20px;background:#ffffff0a;color:var(--txt);
  border:1px solid var(--line2);box-shadow:none}
-.pain-list{display:grid;gap:10px}
-.pain-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 14px;align-items:center;
- background:#ffffff06;border:1px solid var(--line);border-radius:16px;padding:14px 16px}
-.pain-zone{font-weight:800;letter-spacing:-.01em;overflow-wrap:anywhere}
-.pain-when{color:var(--mut2);font-size:12.5px;margin-top:2px}
-.pain-meter{display:flex;align-items:center;gap:8px}
-.pain-dots{display:flex;gap:3px}.pain-dots i{width:7px;height:7px;border-radius:50%;background:#ffffff1c}
-.pain-dots i.on.g{background:var(--grn)}.pain-dots i.on.a{background:var(--amb)}.pain-dots i.on.r{background:var(--red)}
-.pain-val{font-weight:850;font-variant-numeric:tabular-nums}
 .chart-note{display:flex;gap:8px 18px;flex-wrap:wrap;margin:0 0 10px;font-size:12.5px;color:var(--mut)}
 .chart-note b{color:var(--txt);font-variant-numeric:tabular-nums}
 .chart-note .up{color:var(--grn);font-weight:800}.chart-note .down{color:var(--red);font-weight:800}
@@ -176,6 +177,51 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
  .chart-stats{gap:16px}.detail-title{font-size:22px}
  input,select,textarea{font-size:16px}
 }
+/* Alineación: cada texto en su sitio, iconos/etiquetas/valores centrados entre sí */
+body{text-align:left}
+header .eyebrow,header h1,.card h2,.hero .meta,.hero .action,.detail-head,.detail-title,
+.plan-block b,.plan-block li,.metric span,.metric b,.act-name,.plan-name,.sub{text-align:left}
+button{display:inline-flex;align-items:center;justify-content:center;text-align:center;line-height:1.2;gap:8px}
+.seg button{text-align:center}
+.chip,.pill{line-height:1.25;text-align:center}
+.pill .pi{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;line-height:1}
+.pill .pl,.pill b{display:inline-flex;align-items:center;line-height:1.25}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{margin-right:0;flex:0 0 auto}
+.chart-note{align-items:center}
+.chart-stats div{text-align:center}
+.chart-stats span{display:block;text-align:center}
+.act-date,.plan-date{line-height:1.35;padding-top:2px}
+.kv div>span{text-align:left}.kv div>b{text-align:right}
+table th,table td{text-align:left;vertical-align:middle}
+.cal-num{text-align:center}.cal-chip{text-align:center;line-height:1.3}
+#clabel{text-align:center;min-width:150px}
+label.sub{display:block;text-align:left}
+input,select,textarea{text-align:left}
+input[type=number]{text-align:center}
+.ringnum{text-align:center}
+nav button{position:relative}
+nav button svg{display:block;transition:transform .45s var(--spring),stroke-width .3s}
+nav button span{line-height:1;text-align:center}
+nav button::after{content:"";position:absolute;left:50%;bottom:5px;width:4px;height:4px;border-radius:99px;
+ background:#7dd3fc;transform:translateX(-50%) scale(0);transition:transform .45s var(--spring),width .45s var(--spring)}
+nav button.on svg{transform:translateY(-1px) scale(1.14);stroke-width:2.3}
+nav button.on::after{transform:translateX(-50%) scale(1);width:18px}
+nav button:active svg{transform:scale(.88)}
+.form-grid{display:grid;gap:0}
+.form-grid>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px;
+ padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
+.form-grid>div>span:first-child{text-align:left;color:var(--mut)}
+.form-grid select,.form-grid input{justify-self:end}
+.form-grid .row{justify-content:flex-end}
+.form-grid input[type=range]{width:150px;accent-color:var(--acc)}
+.review-head{text-align:left;line-height:1.45}
+@media(max-width:640px){
+ .form-grid>div{grid-template-columns:minmax(0,1fr) auto;gap:10px}
+ .form-grid select{max-width:172px}
+ .chart-stats div{text-align:center}
+ #clabel{min-width:0}
+}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
@@ -192,7 +238,6 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 <div class="view on" id="view-hoy">
 <section class="card hero" id="hero"></section>
 <section class="grid" id="cards"></section>
-<section class="card"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
 <section class="card" id="review" hidden style="border-color:var(--acc)"></section>
 </div>
 <div class="view" id="view-graficas">
@@ -213,9 +258,9 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 <section class="card"><h2>Esta semana · planificado</h2><div id="week"></div></section>
 <section class="card"><h2>Entrenamientos de la última semana</h2><div id="acts"></div></section>
 <section class="card" id="detail" hidden><h2 id="dtitle">Detalle</h2><div id="dbody"></div></section>
-<section class="card"><h2>Molestias registradas</h2><div id="pain"></div></section>
 </div>
 <div class="view" id="view-perfil">
+<section class="card"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
 <section class="card"><h2>App</h2><p class="sub">Añádela a la pantalla de inicio para usarla como app.</p><button onclick="enableNotifs()">Activar notificaciones</button></section>
 <section class="card"><h2>Perfil del atleta</h2><div id="profile"></div>
 <p class="sub">Tus datos y objetivos. Claude los lee directamente.</p>
@@ -244,7 +289,9 @@ function countUp(el,target,dec=0,suffix=''){if(!el||target==null||isNaN(target))
 function cascade(view){document.querySelectorAll('#view-'+view+' > *').forEach((el,i)=>el.style.setProperty('--i',i))}
 const cap=s=>{s=String(s??'').trim();return s?s.charAt(0).toUpperCase()+s.slice(1):s};
 const fmtSleep=s=>{if(!s)return'—';const t=Math.round(s/60);return Math.floor(t/60)+'h '+String(t%60).padStart(2,'0')+'min'};
-const paceFmt=s=>{if(!s)return'—';const t=Math.round(s);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')+'/km'};
+const paceFmt=(s,swim=false)=>{if(!s)return'—';const t=Math.round(s);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')+(swim?'/100m':'/km')};
+const isSwim=t=>/swim/i.test(t||'');
+const distFmt=(km,type)=>km==null?null:(isSwim(type)?Math.round(km*1000)+' m':km.toFixed(1)+' km');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const durFmt=s=>{if(!s)return null;const t=Math.round(s/60);return t>=60?Math.floor(t/60)+' h '+String(t%60).padStart(2,'0')+' min':t+' min'};
 const typeEs=t=>({Run:'Carrera',WeightTraining:'Fuerza',Ride:'Ciclismo',Swim:'Natación',Walk:'Caminata',Hike:'Senderismo',VirtualRun:'Carrera virtual',VirtualRide:'Ciclismo virtual'}[t]||t||'Sesión');
@@ -281,7 +328,7 @@ function planCard(e,compact=false){
  return '<article class="plancard"><div class="plan-top"><div class="plan-name">'+esc(cap(e.name))+'</div><div class="plan-date">'+esc(date)+(e.time?' · '+esc(e.time):'')+'</div></div>'
   +'<div class="plan-meta"><span class="pill">'+esc(typeEs(e.type))+'</span>'
   +metricPill('⏱','Tiempo',durFmt(e.moving_time),'m-time')
-  +metricPill('📏','Distancia',e.distance?(e.distance/1000).toFixed(1)+' km':null,'m-dist')
+  +metricPill('📏','Distancia',e.distance?distFmt(e.distance/1000,e.type):null,'m-dist')
   +metricPill('🔥','Carga',e.load?Math.round(e.load):null,'m-load')+'</div>'
   +(blocks.length?'<div class="plan-desc">'+blocks.map(b=>'<div class="plan-block"><b>'+esc(b.title)+'</b><ul>'+b.items.map(x=>'<li>'+esc(cap(x))+'</li>').join('')+'</ul></div>').join('')+'</div>'
     :'<div class="plan-empty">Sin descripción en el plan.</div>')
@@ -457,29 +504,19 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   note:'<span>Esta semana <b>'+(d.week_km?.toFixed(1)??'—')+' km</b></span><span>Media <b>'+(avgOf(d.weekly.map(x=>x.km))?.toFixed(1)??'—')+' km</b></span>'+trendNote(d.weekly.map(x=>x.km))});
  $('week').innerHTML=d.events.length?d.events.map(e=>planCard(e)).join(''):'<p class="sub">Nada planificado esta semana.</p>';
  $('acts').innerHTML=d.activities.filter(a=>a.date>=new Date(Date.now()-7*864e5).toISOString().slice(0,10)).map(a=>{
-  const strength=/weight|strength|gym/i.test(a.type||'');
+  const strength=/weight|strength|gym/i.test(a.type||''),swim=isSwim(a.type);
   const date=a.date?cap(new Date(a.date+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})):'';
   return '<article class="actcard" data-act="'+esc(a.id)+'" role="button" tabindex="0"><div class="act-top"><div class="act-name">'+esc(cap(a.name))+'</div><div class="act-date">'+esc(date)+'</div></div>'
    +'<div class="act-meta"><span class="pill'+(strength?' strength':'')+'">'+esc(typeEs(a.type))+'</span>'
-   +metricPill('📏','Distancia',a.km?a.km.toFixed(1)+' km':null,'m-dist')
+   +metricPill('📏','Distancia',distFmt(a.km,a.type),'m-dist')
    +metricPill('⏱','Tiempo',durFmt(a.moving_time),'m-time')
-   +metricPill('⚡','Ritmo',a.pace?a.pace.replace(' min/km','/km'):null,'m-pace')
+   +metricPill('⚡','Ritmo',a.pace?a.pace.replace(' min/km','/km').replace(' min/100m','/100m'):null,'m-pace')
    +metricPill('❤️','FC media',a.hr?Math.round(a.hr)+' ppm':null,'m-hr')
    +metricPill('🔥','Carga',a.load?Math.round(a.load):null,'m-load')
    +metricPill('🎯','RPE',a.rpe?a.rpe+'/10':null,'m-rpe')
    +'</div></article>'}).join('')
   ||'<p class="sub">Sin entrenamientos esta semana.</p>';
  document.querySelectorAll('[data-act]').forEach(el=>el.onclick=()=>detail(el.dataset.act));
- $('pain').innerHTML=d.pain.length?'<div class="pain-list">'+d.pain.slice(-10).reverse().map(p=>{
-   const lvl=p.intensity<=2?'g':p.intensity<=5?'a':'r';
-   const dots=Array.from({length:10},(_,i)=>'<i class="'+(i<p.intensity?'on '+lvl:'')+'"></i>').join('');
-   const days=Math.round((new Date(d.date+'T12:00:00')-new Date(p.date+'T12:00:00'))/864e5);
-   const when=days===0?'Hoy':days===1?'Ayer':cap(new Date(p.date+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short'}));
-   const moment=p.moment?cap(p.moment.replaceAll('_',' ')):null;
-   return '<div class="pain-item"><div><div class="pain-zone">'+esc(cap(p.zone.replaceAll('_',' ')))+'</div>'
-    +'<div class="pain-when">'+when+(moment?' · '+esc(moment):'')+'</div></div>'
-    +'<div class="pain-meter"><span class="pain-dots">'+dots+'</span><span class="pain-val">'+p.intensity+'/10</span></div></div>'}).join('')+'</div>'
-  :'<p class="sub">Sin molestias recientes. 🎉</p>';
  const p=d.profile||{};
  $('profile').innerHTML='<div class="kv"><div><span>FC máxima</span><b>'+(p.max_hr??'—')+' ppm</b></div><div><span>LTHR</span><b>'+(p.lthr??'—')+' ppm</b></div><div><span>Velocidad crítica</span><b>'+(p.cs_pace||'—')+'</b></div></div>'
  +(p.hr_zones?'<h3>Zonas de FC</h3><div class="sub" id="hrZonesView">'+p.hr_zones.map((u,i)=>'Z'+(i+1)+' ≤'+u).join(' · ')+' ppm</div><div id="hrZonesEdit" hidden>'+p.hr_zones.map((u,i)=>'<label class="sub">Z'+(i+1)+' <input class="hz" value="'+u+'" style="width:64px"></label> ').join('')+'</div>':'')
@@ -491,29 +528,66 @@ function showReview(d){
  const done=new Set([...(d.reviewed_ids||[]),...JSON.parse(localStorage.getItem('reviewed')||'[]')]);
  const a=(d.activities||[]).find(x=>!done.has(String(x.id)) && x.date>=new Date(Date.now()-3*864e5).toISOString().slice(0,10));
  if(!a){$('review').hidden=true;return}
- const long=(a.moving_time||0)>=3600;
+ const sport=/weight|strength|gym/i.test(a.type||'')?'fuerza':isSwim(a.type)?'natacion'
+  :/ride|bike|cycl/i.test(a.type||'')?'bici':/run/i.test(a.type||'')?'running':'otro';
+ // Tirada larga: 90 min o 15 km. Solo entonces se pregunta por geles y sal.
+ const longRun=sport==='running'&&((a.moving_time||0)>=5400||(a.km||0)>=15);
+ const sel=(id,opts)=>'<select id="'+id+'">'+opts.map(o=>'<option'+(o[1]?' selected':'')+'>'+o[0]+'</option>').join('')+'</select>';
+ const seriesRow=label=>'<div><span>'+label+'</span>'+sel('series',[['Sin bloque / no aplica'],['Como estaba previsto'],['Mejor de lo previsto'],['Peor de lo previsto'],['No he podido completarlas']])+'</div>';
+ const sportRows={
+  fuerza:'<div><span>Grupos trabajados</span>'+sel('ans_groups',[['Pierna'],['Tren superior'],['Core'],['Cuerpo completo'],['Otro']])+'</div>'
+   +'<div><span>Sensación muscular</span>'+sel('ans_muscle_feel',[['Muy buena'],['Buena',1],['Normal'],['Cargado'],['Muy cargado']])+'</div>'
+   +'<div><span>Agujetas previstas</span>'+sel('ans_soreness',[['Ninguna'],['Ligeras',1],['Moderadas'],['Fuertes']])+'</div>',
+  running:seriesRow('¿Cómo han ido las series / el bloque?'),
+  natacion:seriesRow('¿Cómo han ido los bloques / series?')
+   +'<div><span>Técnica</span>'+sel('ans_technique',[['Muy buena'],['Buena',1],['Normal'],['Regular'],['Mala']])+'</div>'
+   +'<div><span>Sensaciones en el agua</span>'+sel('ans_water_feel',[['Muy bien'],['Bien',1],['Normal'],['Pesado'],['Muy pesado']])+'</div>',
+  bici:seriesRow('¿Cómo ha ido el bloque?')
+   +'<div><span>Piernas</span>'+sel('ans_legs',[['Muy frescas'],['Bien',1],['Normal'],['Cargadas'],['Vacías']])+'</div>'
+   +'<div><span>Comodidad / posición</span>'+sel('ans_comfort',[['Muy bien'],['Bien',1],['Normal'],['Molestias'],['Mal']])+'</div>',
+  otro:seriesRow('¿Cómo ha ido la sesión?'),
+ }[sport];
+ const nutritionRows=longRun
+  ?'<div><span>Geles tomados</span><input id="gels" type="number" min="0" placeholder="Nº" style="width:80px"></div>'
+  +'<div><span>Carbohidratos por gel (g)</span><input id="gelcarbs" type="number" min="0" placeholder="g" style="width:80px"></div>'
+  +'<div><span>Total de carbohidratos</span><b id="carbsTotal">—</b></div>'
+  +'<div><span>Pastillas de sal</span><input id="salt" type="number" min="0" placeholder="Nº" style="width:80px"></div>'
+  +'<div><span>Nutrición en carrera</span>'+sel('nutrition',[['Muy bien'],['Bien',1],['Regular'],['Mal']])+'</div>'
+  +'<div><span>Líquidos (ml) · molestias GI (0-10)</span><span class="row"><input id="fluids" type="number" min="0" placeholder="ml" style="width:90px"><input id="gi" type="number" min="0" max="10" placeholder="GI" style="width:70px"></span></div>'
+  :'';
  $('review').hidden=false;
  $('review').innerHTML=`<h2>✅ Entrenamiento completado</h2>
- <p style="margin:4px 0 12px"><b>${cap(a.name)}</b> · ${a.date} · ${a.km?a.km.toFixed(1)+' km':''} ${a.pace?'· '+a.pace:''}</p>
+ <p class="review-head" style="margin:4px 0 12px"><b>${esc(cap(a.name))}</b> · ${a.date}${a.km?' · '+distFmt(a.km,a.type):''}${a.pace?' · '+a.pace.replace(' min/km','/km').replace(' min/100m','/100m'):''}</p>
  <p class="sub">Un minuto para el entrenador.</p>
- <div class="kv">
-  <div><span>RPE (1-10): <b id="rpev">5</b></span><input id="rpe" type="range" min="1" max="10" value="5" style="flex:1"></div>
+ <div class="form-grid">
+  <div><span>RPE (1-10): <b id="rpev">5</b></span><input id="rpe" type="range" min="1" max="10" value="5"></div>
   <div><span>Sensaciones</span><select id="feel"><option value="1">Muy fuerte</option><option value="2">Fuerte</option><option value="3" selected>Normal</option><option value="4">Flojo</option><option value="5">Muy flojo</option></select></div>
-  <div><span>¿Cómo han ido las series / el bloque?</span><select id="series"><option value="">Sin bloque / no aplica</option><option>Como estaba previsto</option><option>Mejor de lo previsto</option><option>Peor de lo previsto</option><option>No he podido completarlas</option></select></div>
+  ${sportRows}
   <div><span>¿Alguna molestia?</span><span class="row"><input id="painzone" placeholder="Zona" style="width:130px"><input id="painint" type="number" min="0" max="10" placeholder="0-10" style="width:70px"></span></div>
-  ${long?`<div><span>Nutrición: carbohidratos (g)</span><input id="carbs" type="number" min="0" placeholder="g" style="width:90px"></div>
-  <div><span>Líquidos (ml) · molestias GI (0-10)</span><span class="row"><input id="fluids" type="number" min="0" placeholder="ml" style="width:90px"><input id="gi" type="number" min="0" max="10" placeholder="GI" style="width:70px"></span></div>`:''}
+  ${nutritionRows}
  </div>
  <p><input id="note" placeholder="Nota para el entrenador (opcional)" style="width:100%"></p>
  <div class="row"><button id="sendReview">Guardar</button><button class="ghost" id="skipReview">Ahora no</button><span class="sub" id="reviewMsg"></span></div>`;
  $('rpe').oninput=e=>$('rpev').textContent=e.target.value;
+ if(longRun){const upd=()=>{const g=+$('gels').value||0,c=+$('gelcarbs').value||0;
+   $('carbsTotal').textContent=g&&c?Math.round(g*c)+' g':'—'};
+  $('gels').oninput=upd;$('gelcarbs').oninput=upd}
  const mark=()=>{const r=JSON.parse(localStorage.getItem('reviewed')||'[]');r.push(String(a.id));localStorage.setItem('reviewed',JSON.stringify(r))};
  $('skipReview').onclick=()=>{mark();$('review').hidden=true};
  $('sendReview').onclick=async()=>{
   $('reviewMsg').textContent='Guardando…';
-  const body={activity_id:a.id,rpe:+$('rpe').value,feel:+$('feel').value,series:$('series').value,note:$('note').value,
+  const answers={};
+  ['groups','muscle_feel','soreness','technique','water_feel','legs','comfort'].forEach(k=>{
+   const el=$('ans_'+k);if(el)answers[k]=el.value});
+  const body={activity_id:a.id,sport,rpe:+$('rpe').value,feel:+$('feel').value,
+   series:$('series')?$('series').value:'',answers,note:$('note').value,
    pain_zone:$('painzone').value,pain_intensity:+($('painint').value||0),
-   carbs_g:long?+($('carbs').value||0):0,fluids_ml:long?+($('fluids').value||0)||null:null,gi_issues:long&&$('gi').value!==''?+$('gi').value:null};
+   gels_count:longRun?+($('gels').value||0)||null:null,
+   gel_carbs_g:longRun?+($('gelcarbs').value||0)||null:null,
+   salt_tablets:longRun?+($('salt').value||0)||null:null,
+   nutrition:longRun?$('nutrition').value:'',
+   fluids_ml:longRun?+($('fluids').value||0)||null:null,
+   gi_issues:longRun&&$('gi').value!==''?+$('gi').value:null};
   const r=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify(body)});
   if(r.ok){mark();$('review').innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>'}
   else $('reviewMsg').textContent='Error al guardar, inténtalo otra vez.';
@@ -583,18 +657,18 @@ async function loadInsights(){
 async function detail(id){
  const d=await api('/api/activity/'+encodeURIComponent(id));
  showView('entrenos');$('detail').hidden=false;
- const f=d.fields||{},strength=/weight|strength|gym/i.test(f.type||'');
+ const f=d.fields||{},strength=/weight|strength|gym/i.test(f.type||''),swim=isSwim(f.type);
  const date=(f.start_date_local||'').slice(0,10);
  $('dtitle').textContent='Entrenamiento';
  const metrics=[];
- if(f.distance)metrics.push(['Distancia',(f.distance/1000).toFixed(2),'<small>km</small>']);
+ if(f.distance)metrics.push(swim?['Distancia',Math.round(f.distance),'<small>m</small>']:['Distancia',(f.distance/1000).toFixed(2),'<small>km</small>']);
  if(f.moving_time)metrics.push(['Tiempo',durFmt(f.moving_time),'']);
- if(!strength&&f.average_speed)metrics.push(['Ritmo medio',paceFmt(1000/f.average_speed).replace('/km',''),'<small>/km</small>']);
+ if(!strength&&f.average_speed)metrics.push(['Ritmo medio',paceFmt((swim?100:1000)/f.average_speed,swim).replace(swim?'/100m':'/km',''),'<small>'+(swim?'/100m':'/km')+'</small>']);
  if(f.average_heartrate)metrics.push(['FC media',Math.round(f.average_heartrate),'<small>ppm</small>']);
  if(f.max_heartrate)metrics.push(['FC máxima',Math.round(f.max_heartrate),'<small>ppm</small>']);
  if(f.icu_training_load)metrics.push(['Carga',Math.round(f.icu_training_load),'']);
  if(f.icu_rpe)metrics.push(['RPE',f.icu_rpe,'<small>/10</small>']);
- if(!strength&&f.total_elevation_gain)metrics.push(['Desnivel +',Math.round(f.total_elevation_gain),'<small>m</small>']);
+ if(!strength&&!swim&&f.total_elevation_gain)metrics.push(['Desnivel +',Math.round(f.total_elevation_gain),'<small>m</small>']);
  let h='<div class="detail-head"><div><div class="eyebrow">'+esc(typeEs(f.type))+(date?' · '+esc(date):'')+'</div>'
   +'<div class="detail-title">'+esc(f.name||id)+'</div></div></div>'
   +'<div class="metric-grid">'+metrics.slice(0,6).map((m,i)=>'<div class="metric" style="border-top-color:'+['#34d399','#38bdf8','#38bdf8','#fb7185','#fb7185','#fbbf24','#c084fc','#34d399'][i%8]+'"><span>'+m[0]+'</span><b>'+m[1]+' '+m[2]+'</b></div>').join('')+'</div>'
@@ -603,8 +677,8 @@ async function detail(id){
   h+='<div class="chart-block"><div class="chart-head"><h3>Tiempo en zonas de FC</h3></div>'
    +d.zones.filter(z=>z.secs>0).map(z=>'<div class="zone-row"><div style="display:flex;justify-content:space-between;gap:14px" class="sub"><span>Z'+z.zone+' (≤'+z.upper+' ppm)</span><span>'+Math.floor(z.secs/60)+' min '+String(z.secs%60).padStart(2,'0')+' s · '+Math.round(z.secs/zt*100)+'%</span></div><div class="zone-track"><div class="zone-fill" style="width:'+Math.round(z.secs/zt*100)+'%;background:'+['#34d399','#a3e635','#facc15','#fbbf24','#fb7185','#c084fc','#38bdf8'][z.zone-1]+'"></div></div></div>').join('')+'</div>'}
  if(!strength&&d.intervals?.length>1)h+='<div class="chart-block"><div class="chart-head"><h3>Intervalos</h3></div>'+table(['Tipo','Distancia','Tiempo','Ritmo','FC media'],
-  d.intervals.map(x=>[esc(cap(x.type||'—')),x.distance?(x.distance/1000).toFixed(2)+' km':'—',x.moving_time?durFmt(x.moving_time):'—',
-   x.average_speed?paceFmt(1000/x.average_speed):'—',x.average_heartrate?Math.round(x.average_heartrate):'—']))+'</div>';
+  d.intervals.map(x=>[esc(cap(x.type||'—')),x.distance?(swim?Math.round(x.distance)+' m':(x.distance/1000).toFixed(2)+' km'):'—',x.moving_time?durFmt(x.moving_time):'—',
+   x.average_speed?paceFmt((swim?100:1000)/x.average_speed,swim):'—',x.average_heartrate?Math.round(x.average_heartrate):'—']))+'</div>';
  $('dbody').innerHTML=h;$('detail').scrollIntoView({behavior:REDUCED?'auto':'smooth',block:'start'});
  if(!d.streams)return;
  const pts=d.streams.points,xl=pts.map(p=>p.km!=null?p.km.toFixed(1)+' km':Math.round(p.t/60)+' min');
@@ -626,11 +700,11 @@ async function detail(id){
  if(strength){
   addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',['Media','Máxima','Mínima'],'#fb7185','FC (ppm)');
  }else{
-  addChart('Ritmo',pts.map(p=>p.pace),v=>paceFmt(v),'/km',['Media','Más lento','Más rápido'],'#38bdf8','Ritmo');
+  addChart('Ritmo',pts.map(p=>p.pace),v=>paceFmt(v,swim),swim?'/100m':'/km',['Media','Más lento','Más rápido'],'#38bdf8','Ritmo');
   addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',['Media','Máxima','Mínima'],'#fb7185','FC (ppm)');
-  addChart('Cadencia',pts.map(p=>p.cad?p.cad*2:null),v=>Math.round(v),'pasos/min',['Media','Máxima','Mínima'],'#c084fc','Cadencia');
+  if(!swim)addChart('Cadencia',pts.map(p=>p.cad?p.cad*2:null),v=>Math.round(v),'pasos/min',['Media','Máxima','Mínima'],'#c084fc','Cadencia');
   const alt=pts.map(p=>p.alt),altVals=alt.filter(v=>v!=null);
-  if(altVals.length>8&&Math.max(...altVals)-Math.min(...altVals)>=8)
+  if(!swim&&altVals.length>8&&Math.max(...altVals)-Math.min(...altVals)>=8)
    addChart('Altitud',alt,v=>Math.round(v),'m',['Media','Máxima','Mínima'],'#34d399','Altitud (m)');
  }
 }
