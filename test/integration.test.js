@@ -4,6 +4,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import net from "node:net";
+import http from "node:http";
 import { createState, startMock, day } from "./mock-intervals.js";
 
 let mock, child, base, sessionId = null, rpcId = 0, startupLog = "";
@@ -47,7 +48,7 @@ before(async () => {
       INTERVALS_ATHLETE_ID: "athlete-test",
       INTERVALS_BASE_URL: mock.url,
       INTERVALS_TIMEOUT_MS: "400",
-      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC",
+      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "",
       TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -74,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.30.0");
+  assert.equal(h.version, "7.31.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -510,11 +511,11 @@ test("formulario post-entreno: guarda review, molestia y nutrición", async () =
   const noAuth = await fetch(`${base}/api/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ activity_id: id, rpe: 7 }) });
   assert.equal(noAuth.status, 401);
   const r = await fetch(`${base}/api/review`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ activity_id: id, rpe: 7, feel: 2, series: "Como estaba previsto", pain_zone: "tibial", pain_intensity: 2, carbs_g: 80, gi_issues: 1 }) });
+    body: JSON.stringify({ activity_id: id, rpe: 7, feel: 2, series: "Como estaba previsto", pain_zone: "rodilla", pain_intensity: 2, carbs_g: 80, gi_issues: 1 }) });
   assert.equal(r.status, 200);
   const d = await (await fetch(`${base}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   assert.ok(d.reviewed_ids.includes(String(id)));
-  assert.ok(d.pain.some(p => p.zone === "tibial" && p.intensity === 2));
+  assert.ok(d.pain.some(p => p.zone === "rodilla" && p.intensity === 2));
 });
 
 test("perfil editable: se guarda, se lee por API y por la herramienta MCP", async () => {
@@ -553,4 +554,62 @@ test("PWA instalable", async () => {
   assert.equal(m.display, "standalone");
   const sw = await (await fetch(`${base}/sw.js`)).text();
   assert.ok(sw.includes("addEventListener"));
+});
+test("Garmin: Body Battery al despertar distinto del actual y sueño 7h59m -> 8h00", async () => {
+  const todayStr = day(0);
+  const wakeTs = Date.parse(`${todayStr}T07:00:00Z`);
+  const garminMock = http.createServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url.includes("personal-api-key/token")) return res.end(JSON.stringify({ access_token: "tok-test" }));
+    if (req.url.includes("dailySleepSummariesByDate")) return res.end(JSON.stringify([
+      { dailySleepDTO: { calendarDate: todayStr, sleepTimeSeconds: 7 * 3600 + 59 * 60 + 40,
+        sleepEndTimestampGMT: wakeTs, sleepScores: { overall: { value: 80 } } } }]));
+    if (req.url.includes("bodyBattery/reports/daily")) return res.end(JSON.stringify([
+      { date: todayStr, charged: 60, drained: 20, bodyBatteryValuesArray: [
+        [wakeTs - 3600e3, 38], [wakeTs + 5 * 60e3, 42], [wakeTs + 5 * 3600e3, 90]] }]));
+    return res.end(JSON.stringify([]));
+  });
+  await new Promise(r => garminMock.listen(0, "127.0.0.1", r));
+  const port = await freePort();
+  const child2 = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port), INTERVALS_API_KEY: "test-api-key-not-real",
+      INTERVALS_ATHLETE_ID: "athlete-test", INTERVALS_BASE_URL: mock.url, INTERVALS_TIMEOUT_MS: "400",
+      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
+      GARMIN_API_KEY: "garmin-test-key", GARMIN_API_BASE: `http://127.0.0.1:${garminMock.address().port}` },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  try {
+    const base2 = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${base2}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const d = await (await fetch(`${base2}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+    assert.equal(d.garmin.body_battery_wake_pct, 42, "al despertar = primera muestra tras fin del sueño");
+    assert.equal(d.garmin.body_battery_pct, 90, "actual = última muestra");
+    assert.ok(d.readiness.reasons.some(r => r.includes("Body Battery al despertar 42%")),
+      "el semáforo usa el valor al despertar, no el actual");
+    // get_garmin_health: sueño 7h59m40s debe formatearse 8h00, nunca 7h60
+    let sid = null, rid = 0;
+    const rpc2 = async (method, params = {}) => {
+      const res = await fetch(`${base2}/mcp/${TOKEN}`, { method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream",
+          ...(sid ? { "mcp-session-id": sid } : {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++rid, method, params }) });
+      sid = res.headers.get("mcp-session-id") || sid;
+      const text = await res.text();
+      const line = text.split("\n").find(l => l.startsWith("data:"));
+      return line ? JSON.parse(line.slice(5)) : JSON.parse(text);
+    };
+    await rpc2("initialize", { protocolVersion: "2025-03-26", capabilities: {},
+      clientInfo: { name: "garmin-test", version: "1.0.0" } });
+    await fetch(`${base2}/mcp/${TOKEN}`, { method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "mcp-session-id": sid },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
+    const g = await rpc2("tools/call", { name: "get_garmin_health", arguments: { days: 1 } });
+    const gtext = g.result.content.map(c => c.text || "").join("\n");
+    assert.ok(gtext.includes('"sueno":"8h00"'), `sueño mal formateado: ${gtext.slice(0, 300)}`);
+    assert.ok(gtext.includes('"despertado_pct":42') && gtext.includes('"actual_pct":90'));
+  } finally { child2.kill(); garminMock.close(); }
 });

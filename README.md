@@ -57,6 +57,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.31.0
+
+- Body Battery al despertar real: se calcula cruzando la hora de fin del sueño de Garmin con su serie intradía de Body Battery (primera muestra tras despertar). El semáforo y el panel distinguen «al despertar» de «ahora»; si Garmin no da una hora de despertar fiable, no se inventa el valor.
+- Corregido el formato de duraciones de sueño (7h 59min ya no se muestra como 7h 60min).
+- Panel: cabecera limpia, textos breves con mayúscula inicial, métricas de actividad diseñadas (icono, etiqueta y valor con color por tipo), molestias visuales con indicador de intensidad y gráficas con resumen (actual, media y tendencia).
+
 ## Novedades v7.30.0
 
 - Rediseño visual profesional de la app: sistema de diseño oscuro coherente (espaciado 4/8 px, tarjetas, botones y navegación inferior tipo app nativa con iconos), micro-interacciones y respeto a `prefers-reduced-motion`.
