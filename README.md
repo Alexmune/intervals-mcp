@@ -63,6 +63,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.42.0
+
+- Tarjeta de tirada larga más bonita y alineada: la deriva cardiaca se muestra como valor grande con el % pegado y la etiqueta debajo, la interpretación como píldora de color según rango (verde <5 %, ámbar 5–8 %, roja >8 %), las dos mitades en una línea legible y la nutrición en píldoras (geles, hidratos, pastillas de sal, líquidos, sodio y molestias GI), con la nota debajo si consta.
+- Anillo Body Battery de Hoy sin solape: la etiqueta «BODY BATTERY AHORA» va acotada al diámetro útil interior del anillo (fuente y espaciado menores, ancho máximo según la cuerda a esa altura), así que ya no se sale ni pisa el arco en móvil.
+- Auditoría de layout ampliada con ambos casos: falla si la etiqueta del anillo supera la cuerda útil calculada o si la tarjeta de tirada larga vuelve al formato desalineado.
+
 ## Novedades v7.41.0
 
 - El engranaje ⚙ de configuración de Gráficas sube a la cabecera, alineado con el título, y solo se ve en esa pestaña: se recupera la fila que ocupaba sobre la primera gráfica.

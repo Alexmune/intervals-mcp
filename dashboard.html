@@ -548,6 +548,44 @@ body.detail-on{overflow:hidden}
 .detail-title{overflow-wrap:anywhere;min-width:0}
 @media(max-width:640px){.has-help .chart-head{padding-right:34px}
  .chart-stats{gap:8px 14px}.act-date,.plan-date{max-width:42%}}
+/* v7.42: anillo Body Battery sin pisar el arco + tarjeta de tirada larga.
+   La etiqueta del anillo va acotada al diámetro útil interior (cuerda a la
+   altura del texto, no el ancho total del círculo) para que «BODY BATTERY
+   AHORA» quepa siempre dentro. */
+.ringnum{padding:0 18px}
+.ringnum span{display:block;max-width:76px;font-size:8.5px;letter-spacing:.07em;
+ line-height:1.35;text-wrap:balance}
+.long-run .chart-head{margin-bottom:10px}
+.lr-top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0}
+.lr-drift{min-width:0}
+.lr-value{display:flex;align-items:baseline;gap:1px;font-size:34px;font-weight:850;
+ line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.lr-value span{font-size:17px;font-weight:750;color:var(--mut)}
+.lr-label{margin-top:4px;font-size:10px;font-weight:800;color:var(--mut2);
+ text-transform:uppercase;letter-spacing:.11em}
+.lr-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;
+ border-radius:999px;font-size:12px;font-weight:800;white-space:nowrap}
+.lr-pill::before{content:"";width:7px;height:7px;border-radius:99px;background:currentColor}
+.lr-pill.good{color:#4ade80;background:#22c55e1f;border:1px solid #22c55e45}
+.lr-pill.mid{color:#fbbf24;background:#f59e0b1f;border:1px solid #f59e0b45}
+.lr-pill.high{color:#fb7185;background:#f43f5e1f;border:1px solid #f43f5e45}
+.lr-halves{margin:10px 0 0;color:var(--mut);font-size:12.5px;line-height:1.5}
+.lr-halves b{color:var(--txt);font-variant-numeric:tabular-nums}
+.lr-nutrition{margin-top:13px;padding-top:12px;border-top:1px solid var(--line)}
+.lr-nutrition h4{margin:0 0 8px;font-size:10px;font-weight:800;color:var(--mut2);
+ text-transform:uppercase;letter-spacing:.11em}
+.lr-fuels{display:flex;flex-wrap:wrap;gap:7px}
+.lr-fuel{display:inline-flex;align-items:baseline;gap:6px;max-width:100%;
+ padding:6px 11px;border-radius:999px;background:#ffffff07;
+ border:1px solid var(--line);font-size:12px;color:var(--mut)}
+.lr-fuel b{color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap}
+.lr-note{margin:9px 0 0;color:var(--mut);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
+@media(max-width:640px){
+ .ringwrap,.ringwrap svg{width:112px;height:112px}
+ .ringnum{padding:0 16px}.ringnum b{font-size:27px}
+ .ringnum span{max-width:66px;font-size:8px}
+ .lr-value{font-size:30px}
+}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
@@ -1233,25 +1271,38 @@ document.addEventListener('keydown',e=>{
 function longRunHtml(lr){
  if(!lr)return '';
  const dec=lr.decoupling,f=lr.fueling;
- const decTxt=dec
-  ?'<div class="chart-stats" style="justify-content:flex-start"><div><b>'+String(dec.pct).replace('.',',')+' <small>%</small></b><span>Deriva cardiaca</span></div></div>'
-   +'<p class="sub" style="margin:4px 0 0">'+(dec.pct<5?'Buena señal: eficiencia estable en la segunda mitad.':dec.pct<8?'Deriva moderada en la segunda mitad.':'Deriva alta en la segunda mitad.')
-   +' Primera mitad '+esc(dec.first_pace)+' @ '+dec.first_hr+' ppm · Segunda '+esc(dec.second_pace)+' @ '+dec.second_hr+' ppm.</p>'
-  :'<p class="sub" style="margin:0"><b>Deriva cardiaca:</b> '+esc(lr.decoupling_reason||'No se pudo calcular.')+'</p>';
+ let decTxt;
+ if(dec){
+  const lvl=dec.pct<5?['good','Buena señal']:dec.pct<8?['mid','Deriva moderada']:['high','Deriva alta'];
+  decTxt='<div class="lr-top"><div class="lr-drift">'
+   +'<div class="lr-value">'+String(dec.pct).replace('.',',')+'<span>%</span></div>'
+   +'<div class="lr-label">Deriva cardiaca</div></div>'
+   +'<span class="lr-pill '+lvl[0]+'">'+lvl[1]+'</span></div>'
+   +'<p class="lr-halves">Primera mitad <b>'+esc(dec.first_pace)+'</b> · '+dec.first_hr+' ppm'
+   +' → Segunda <b>'+esc(dec.second_pace)+'</b> · '+dec.second_hr+' ppm</p>';
+ }else{
+  decTxt='<div class="lr-top"><div class="lr-drift">'
+   +'<div class="lr-label" style="margin-top:0">Deriva cardiaca</div></div></div>'
+   +'<p class="lr-halves">'+esc(lr.decoupling_reason||'No se pudo calcular.')+'</p>';
+ }
  let fuelTxt;
  if(f){
   const bits=[];
-  if(f.gels!=null)bits.push('Geles: <b>'+f.gels+(f.gel_carbs_g!=null?' × '+f.gel_carbs_g+' g HC':'')+'</b>'+(f.carbs_g?' ('+f.carbs_g+' g HC total)':''));
-  else if(f.carbs_g)bits.push('Hidratos: <b>'+f.carbs_g+' g HC</b>');
-  if(f.salt_tablets!=null)bits.push('Pastillas de sal: <b>'+f.salt_tablets+'</b>');
-  if(f.fluids_ml!=null)bits.push('Líquidos: <b>'+f.fluids_ml+' ml</b>');
-  if(f.sodium_mg!=null)bits.push('Sodio: <b>'+f.sodium_mg+' mg</b>');
-  if(f.gi_issues!=null)bits.push('Molestias GI: <b>'+f.gi_issues+'/10</b>');
-  fuelTxt='<p class="sub" style="margin:8px 0 0">Nutrición: '+(bits.length?bits.join(' · '):'registrada sin detalle')
-   +(f.note?' · '+esc(cap(f.note)):'')+'</p>';
+  if(f.gels!=null)bits.push(['Geles',f.gels+(f.gel_carbs_g!=null?' × '+f.gel_carbs_g+' g HC':'')]);
+  if(f.carbs_g)bits.push(['Hidratos',f.carbs_g+' g HC'+(f.gels!=null?' total':'')]);
+  if(f.salt_tablets!=null)bits.push(['Pastillas de sal',f.salt_tablets]);
+  if(f.fluids_ml!=null)bits.push(['Líquidos',f.fluids_ml+' ml']);
+  if(f.sodium_mg!=null)bits.push(['Sodio',f.sodium_mg+' mg']);
+  if(f.gi_issues!=null)bits.push(['Molestias GI',f.gi_issues+'/10']);
+  fuelTxt='<div class="lr-nutrition"><h4>Nutrición</h4>'
+   +(bits.length?'<div class="lr-fuels">'+bits.map(b=>'<span class="lr-fuel">'+b[0]+' <b>'+b[1]+'</b></span>').join('')+'</div>'
+    :'<p class="lr-note" style="margin-top:0">Registrada sin detalle.</p>')
+   +(f.note?'<p class="lr-note">'+esc(cap(f.note))+'</p>':'')+'</div>';
  }else{
-  fuelTxt='<p class="sub" style="margin:8px 0 0">Nutrición: <b>Sin registrar</b> (geles y pastillas de sal).</p>'
-   +(!$('review').hidden?'<button type="button" class="ghost" id="gotoReview" style="margin-top:8px">Ir al formulario post-entreno</button>':'');
+  fuelTxt='<div class="lr-nutrition"><h4>Nutrición</h4>'
+   +'<div class="lr-fuels"><span class="lr-fuel">Geles y sal <b>Sin registrar</b></span></div>'
+   +(!$('review').hidden?'<button type="button" class="ghost" id="gotoReview" style="margin-top:9px">Ir al formulario post-entreno</button>':'')
+   +'</div>';
  }
  return '<div class="chart-block has-help long-run">'+helpBtn('deriva')
   +'<div class="chart-head"><h3>Tirada larga</h3></div>'+decTxt+fuelTxt+'</div>';
