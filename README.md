@@ -63,6 +63,17 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.44.0
+
+- **Panel de carga y riesgo** en Gráficas (ordenable/ocultable en ⚙): semáforo con motivos en lenguaje claro reutilizando la lectura de `get_injury_risk` — monotonía y tensión de Foster, salto de tirada larga, días sin descanso, frescura y molestias registradas — sin diagnosticar.
+- **Calculadora de nutrición de carrera** en Perfil: distancia, ritmo objetivo, temperatura, peso opcional, gramos por gel y sodio por pastilla → hidratos g/h y total, número de geles, líquidos, sodio y pastillas de sal, con la misma recomendación genérica de `get_fueling_plan` y ajuste por tolerancia registrada.
+- **Cuenta atrás de objetivos** compacta en Hoy: objetivos con fecha del perfil del atleta y carreras del calendario, con días/semanas que faltan, fase genérica de macrociclo y próximo hito. Sin objetivos con fecha, estado vacío que invita a rellenar el perfil; nada personal en el código.
+- **Comparador de entrenos** en Entrenos: dos sesiones recientes lado a lado (distancia, tiempo, ritmo, FC, cadencia, carga, desnivel, deriva en tiradas largas y % Z1–Z2) con la diferencia de B frente a A.
+- **Deuda de sueño** en Gráficas (ordenable/ocultable): deuda acumulada de 7 días frente a un objetivo editable guardado en el dispositivo, media, noches registradas y hora recomendada de acostarse según la hora de despertar.
+- **Eficiencia aeróbica histórica** en Gráficas (ordenable/ocultable): deriva cardiaca de las tiradas largas recientes donde el cálculo es fiable, con tendencia declarada; si hay pocas, se dice.
+- **Modo carrera** en el editor de eventos de running: al activarlo, el evento se guarda como carrera en Intervals (`RACE_A`, como `get_race_day_plan`) y la descripción lleva, tras los bloques estructurados, la estrategia con parciales por tramo (salida controlada y ajuste por calor), puntos de gel según la calculadora y checklist del día D, con marcador `[race]` parseable. Sigue editable en bloques con ida y vuelta estable y sin duplicar la estrategia al reeditar; al desactivarlo vuelve a entrenamiento normal.
+- Las tarjetas nuevas entran en el sistema de orden/visibilidad de ⚙, llevan ayuda «?» donde aporta y la auditoría de layout las cubre. Las 33 herramientas MCP no cambian.
+
 ## Novedades v7.43.0
 
 - La gráfica de altitud del detalle resume el desnivel total del entrenamiento («Desnivel +120 m / −118 m») en vez de la altitud máxima y mínima. El servidor lo toma del campo de intervals si existe y, si no, lo calcula del stream de altitud completo con un umbral de 2 m que filtra el ruido; la ayuda «?» de la gráfica explica qué significa cada valor.
