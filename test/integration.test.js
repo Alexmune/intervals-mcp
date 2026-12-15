@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.56.0");
+  assert.equal(h.version, "7.57.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1778,4 +1778,20 @@ test("v7.56: configuración de paneles en Perfil", async () => {
   assert.ok(page.includes("$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy'&&v!=='perfil'"),
     "el ⚙ se ve en Hoy, Gráficas y Perfil");
   assert.ok(page.includes('id="editProfile"'), "el lápiz de edición sigue presente");
+});
+
+test("v7.57: fuera la gráfica Sueño 7 días repetida", async () => {
+  const page = await (await fetch(`${base}/app`)).text();
+  assert.ok(!page.includes('data-chart-id="sueno"') && !page.includes('id="sleepCh"'),
+    "la tarjeta Sueño · 7 días ya no está en Gráficas");
+  assert.ok(!page.includes("'sueno':['Sueño"), "fuera su ayuda ?");
+  assert.ok(page.includes('data-chart-id="hrv-sueno"')
+    && page.includes('data-chart-id="deuda-sueno"'),
+    "HRV y sueño y deuda de sueño se quedan");
+  assert.ok(page.includes("delete cfg['sueno']"),
+    "la configuración guardada se poda sin romper el orden");
+  const dash = await (await fetch(`${base}/api/insights`,
+    { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.ok(dash.charts && !("sleep" in dash.charts),
+    "el servidor ya no manda el dato huérfano de esa gráfica");
 });

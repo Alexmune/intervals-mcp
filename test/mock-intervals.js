@@ -147,7 +147,7 @@ export function createState() {
 function streamsFor(a) {
   const time = [], hr = [], vel = [], dist = [], cad = [], alt = [], watts = [];
   let t = 0, d = 0;
-  for (const seg of a._segments) {
+  for (const seg of a._segments || []) {
     for (let i = 0; i < seg.secs; i++) {
       time.push(t); hr.push(seg.hr); vel.push(seg.speed); dist.push(d);
       const baseAlt = seg.altFrom != null
@@ -165,7 +165,7 @@ function streamsFor(a) {
 function intervalsFor(a) {
   let idx = 0;
   return {
-    icu_intervals: a._segments.map(seg => {
+    icu_intervals: (a._segments || []).map(seg => {
       const iv = {
         type: seg.type, distance: Math.round(seg.secs * seg.speed),
         moving_time: seg.secs, elapsed_time: seg.secs,
