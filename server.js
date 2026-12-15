@@ -18,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.60.0";
+const VERSION    = "7.61.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -162,6 +162,10 @@ function parseRetryAfterMs(v) {
   return Number.isFinite(t) ? t - Date.now() : null;
 }
 function openCooldown(retryAfterMs) {
+  // Una única ventana global: si ya hay enfriamiento activo, otro 429
+  // (lecturas simultáneas o una sonda) ni lo extiende ni cuenta como
+  // ventana nueva. Solo al expirar y volver a recibir 429 se reabre.
+  if (Date.now() < cooldownUntil) return;
   const backoff = Math.min(COOLDOWN_BASE_MS * 2 ** cooldownStreak, COOLDOWN_MAX_MS);
   const duration = retryAfterMs != null && retryAfterMs > 0
     ? Math.min(Math.max(retryAfterMs, Math.min(COOLDOWN_BASE_MS, COOLDOWN_MAX_MS)), COOLDOWN_MAX_MS)
@@ -175,10 +179,12 @@ function openCooldown(retryAfterMs) {
 }
 // Puerta del breaker: devuelve true si esta petición es la sonda única tras
 // el enfriamiento. Lanza rateLimitError si hay que esperar.
-function cooldownGate(path = "", method = "GET") {
+function cooldownGate(path = "", method = "GET", opts = {}) {
   const now = Date.now();
   if (now < cooldownUntil) {
-    const essential = method === "GET" && isPersistencePath(path);
+    // El trabajo de fondo (push, refrescos) nunca sondea: ni siquiera la
+    // sonda esencial. Solo una petición del atleta en la app puede.
+    const essential = !opts.background && method === "GET" && isPersistencePath(path);
     if (essential && now - cooldownOpenedAt >= ESSENTIAL_PROBE_MS
         && now - lastEssentialProbeAt >= ESSENTIAL_PROBE_MS) {
       lastEssentialProbeAt = now;
@@ -187,9 +193,9 @@ function cooldownGate(path = "", method = "GET") {
     throw rateLimitError();
   }
   if (cooldownUntil > 0) {
-    // Sonda de recuperación acotada: hasta 3 lecturas prueban; el resto
-    // espera con reintento corto en vez de error seco.
-    if (cooldownProbes >= 3) throw rateLimitError();
+    // Al expirar, una sola sonda de recuperación y solo de una petición
+    // del atleta; el fondo sigue esperando hasta que se levante entero.
+    if (opts.background || cooldownProbes >= 1) throw rateLimitError();
     cooldownProbes++;
     return true;
   }
@@ -239,12 +245,12 @@ async function callIntervalsRaw(path, method = "GET", body = null, opts = {}) {
   for (let attempt = 0; ; attempt++) {
     if (Date.now() >= deadlineAt)
       throw new Error("Intervals tarda demasiado en responder; inténtalo de nuevo en unos segundos.");
-    let probe = cooldownGate(path, method);
+    let probe = cooldownGate(path, method, opts);
     await acquireSlot(priority, deadlineAt, opts._queueRef);
     try {
       // El enfriamiento pudo abrirse mientras esperábamos en cola: en ese
       // caso no se pide nada, aunque ya tengamos hueco.
-      if (!probe) probe = cooldownGate(path, method);
+      if (!probe) probe = cooldownGate(path, method, opts);
     } catch (e) { releaseSlot(); throw e; }
     let res = null, text = "", retryWait = 0;
     try {
@@ -5639,7 +5645,7 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
           return send(data);
         } catch (_) { return send(insightsCache.data); }
       }
-      if (Date.now() - insightsCache.at > TTL) refresh().catch(() => {});
+      if (Date.now() - insightsCache.at > TTL && cooldownUntil === 0) refresh().catch(() => {});
       return send(insightsCache.data);
     }
     const data = await Promise.race([
@@ -6213,12 +6219,12 @@ function sanitizePushState(raw) {
   st.spend_alerts = st.spend_alerts && typeof st.spend_alerts === "object" ? st.spend_alerts : {};
   return st;
 }
-async function loadPushState() {
+async function loadPushState(opts = {}) {
   if (pushStateCache) return pushStateCache;
   if (pushStatePromise) return pushStatePromise;
   pushStatePromise = (async () => {
     let state = emptyPushState();
-    const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: PUSH_DATE, newest: PUSH_DATE })}`), "wellness")[0];
+    const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: PUSH_DATE, newest: PUSH_DATE })}`, "GET", null, opts), "wellness")[0];
     const m = String(e?.comments || "").match(/\[push\] (\{.*\})/s);
     if (m) {
       try { state = sanitizePushState(JSON.parse(m[1])); } catch (_) { /* ilegible: limpio */ }
@@ -6231,17 +6237,17 @@ async function loadPushState() {
   }).finally(() => { pushStatePromise = null; });
   return pushStatePromise;
 }
-async function savePushState(state) {
+async function savePushState(state, opts = {}) {
   state.notified_activities = (state.notified_activities || []).slice(-100);
   await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${PUSH_DATE}`, "PUT",
-    { id: PUSH_DATE, comments: `[push] ${JSON.stringify(state)}` });
+    { id: PUSH_DATE, comments: `[push] ${JSON.stringify(state)}` }, opts);
   pushStateCache = state;
   return state;
 }
 // Serializa lectura-modificación-guardado para no perder suscripciones ni
 // repetir avisos si coinciden la comprobación periódica y el chat.
-function withPushState(fn) {
-  const run = pushQueue.then(async () => fn(await loadPushState()));
+function withPushState(fn, opts = {}) {
+  const run = pushQueue.then(async () => fn(await loadPushState(opts)));
   pushQueue = run.catch(() => {});
   return run;
 }
@@ -6311,24 +6317,30 @@ function pushQuietNow(now = new Date()) {
 // formulario de Hoy (últimos 3 días, sin [review] en wellness). Una sola
 // vez por actividad; solo la más reciente pendiente.
 let pushCheckPromise = null;
-async function checkPendingReviewPush() {
+async function checkPendingReviewPush(opts = {}) {
   if (!appEnabled() || pushQuietNow()) return { sent: 0, reason: "quiet_or_disabled" };
+  // De fondo y sin suscripciones conocidas en memoria: cero peticiones.
+  // Ni siquiera leer si hay suscripciones (eso ya golpeaba Intervals
+  // cada 10 min y reabría el enfriamiento vía la sonda esencial).
+  if (opts.background && !pushStateCache?.subscriptions.length)
+    return { sent: 0, reason: "no_subscriptions" };
   if (pushCheckPromise) return pushCheckPromise;
-  pushCheckPromise = checkPendingReviewPushRaw()
+  pushCheckPromise = checkPendingReviewPushRaw(opts)
     .finally(() => { pushCheckPromise = null; });
   return pushCheckPromise;
 }
-async function checkPendingReviewPushRaw() {
+async function checkPendingReviewPushRaw(opts = {}) {
   if (intervalsRateLimited()) return { sent: 0, reason: "rate_limited" };
   // Lecturas pesadas fuera del candado de push y en baja prioridad: la
   // comprobación periódica no debe bloquear suscribirse ni al usuario.
-  const snapshot = await loadPushState().catch(() => null);
+  const snapshot = opts.background ? pushStateCache
+    : await loadPushState(opts).catch(() => null);
   if (!snapshot?.subscriptions.length) return { sent: 0, reason: "no_subscriptions" };
   const d = today();
   const [acts, wl] = await Promise.all([
-    listActivities(addDays(d, -3), d, { priority: "low" }),
+    listActivities(addDays(d, -3), d, { priority: "low", background: !!opts.background }),
     callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -7), newest: d })}`,
-      "GET", null, { priority: "low" })
+      "GET", null, { priority: "low", background: !!opts.background })
       .then(x => toArray(x, "wellness")).catch(() => []),
   ]);
   return withPushState(async (state) => {
@@ -6350,15 +6362,20 @@ async function checkPendingReviewPushRaw() {
       url: "/app#hoy", tag: `review-${pending.id}`,
     });
     if (delivered > 0) state.notified_activities.push(String(pending.id));
-    await savePushState(state);
+    await savePushState(state, opts);
     return { sent: delivered, activity_id: String(pending.id) };
-  });
+  }, opts);
 }
 // Aviso 2: gasto del chat al 80/95/100 % del tope mensual. Una vez por
 // umbral y mes; si se saltan varios de golpe se avisa solo del mayor.
-async function checkSpendPush(chatState = null) {
+async function checkSpendPush(chatState = null, opts = {}) {
   if (!appEnabled()) return { sent: 0, reason: "disabled" };
-  const state = chatState || await loadChatState().catch(() => null);
+  // De fondo: solo con suscripciones y gasto ya en memoria; sin leer
+  // persistencia a Intervals para comprobar un aviso que quizá ni toca.
+  if (opts.background && !pushStateCache?.subscriptions.length)
+    return { sent: 0, reason: "no_subscriptions" };
+  const state = chatState || (opts.background ? chatStateCache
+    : await loadChatState().catch(() => null));
   if (!state) return { sent: 0, reason: "no_chat_state" };
   const spend = spendView(state);
   if (!(spend.cap_usd > 0)) return { sent: 0, reason: "no_cap" };
@@ -6382,9 +6399,9 @@ async function checkSpendPush(chatState = null) {
       for (const month of Object.keys(push.spend_alerts).sort().slice(0, -6))
         delete push.spend_alerts[month];
     }
-    await savePushState(push);
+    await savePushState(push, opts);
     return { sent: delivered, threshold, pct };
-  });
+  }, opts);
 }
 const pushOrigin = (req) => {
   const host = req.get("host");
@@ -6440,19 +6457,20 @@ app.post("/api/push/unsubscribe", requireApp, requireAuth, async (req, res) => {
 // Comprobación periódica del formulario pendiente (y del gasto, por si el
 // tope cambió). Sin suscripciones no hace nada: en servicios con la app
 // apagada o sin dispositivos activados no se envía ni se marca nada.
-const PUSH_CHECK_MS = Math.max(60000, Number(process.env.PUSH_CHECK_INTERVAL_MS) || 10 * 60 * 1000);
+const PUSH_CHECK_MS = Math.max(1000, Number(process.env.PUSH_CHECK_INTERVAL_MS) || 10 * 60 * 1000);
 if (process.env.PUSH_CHECK_INTERVAL_MS !== "off") {
   const timer = setInterval(() => {
-    checkPendingReviewPush().catch(() => {});
-    checkSpendPush().catch(() => {});
+    checkPendingReviewPush({ background: true }).catch(() => {});
+    checkSpendPush(null, { background: true }).catch(() => {});
   }, PUSH_CHECK_MS);
   timer.unref?.();
-  setTimeout(() => checkPendingReviewPush().catch(() => {}), 120000).unref?.();
+  setTimeout(() => checkPendingReviewPush({ background: true }).catch(() => {}), Math.min(PUSH_CHECK_MS, 120000)).unref?.();
 }
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get("/health", (_, res) => res.json({
   status: "ok", version: VERSION, tools: toolCount, transport: "streamable-http", sessions: sessions.size, auth: !!AUTH_TOKEN,
+  intervals: rateLimitInfo(),
   cache: { streams: streamCache.size, data: dataCache.size, hits: streamCache.hits + dataCache.hits, misses: streamCache.miss + dataCache.miss }
 }));
 

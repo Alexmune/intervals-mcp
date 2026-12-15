@@ -70,6 +70,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.61.0
+
+- **El fondo ya no reabre el enfriamiento**: la comprobación push periódica pedía a Intervals cada 10 minutos (leía si había suscripciones y el gasto del chat, y la sonda esencial de persistencia la dejaba pasar), recibía 429 y reabría la ventana de enfriamiento sin parar. Ahora, sin suscripciones conocidas en memoria no pide nada; con suscripciones respeta el enfriamiento igual que todo; y ningún proceso de fondo (push, refrescos de insights) sondea durante el enfriamiento ni al expirar: solo una petición del atleta en la app hace la única sonda de recuperación.
+- **Una sola ventana global**: lecturas simultáneas que reciben 429 cuentan como una, y un 429 durante el enfriamiento ni lo extiende ni crea ventanas paralelas. `/health` expone el estado del límite (`intervals.rate_limited`, `retry_after_ms`) sin pedir nada a Intervals.
+
 ## Novedades v7.60.0
 
 - **Recuperación automática tras el límite de Intervals**: si Intervals limita (429) con el servidor en frío y sin copias que servir, la app ya no se queda en error. Muestra «Intervals está limitando · reintentando en X» en la cabecera y en cada tarjeta afectada, y reintenta sola al expirar el enfriamiento; al recuperar, todo se pinta sin pulsar nada. Los errores de la app llevan `rate_limited` y `retry_after_ms` para que el cliente sepa cuándo volver.
