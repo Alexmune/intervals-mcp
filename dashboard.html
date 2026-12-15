@@ -335,6 +335,37 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
 .spend-bar{height:7px;border-radius:99px;background:#ffffff12;overflow:hidden;margin-top:7px}
 .spend-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--acc),#2dd4bf);transition:width .6s var(--ease)}
 .spend-bar i.hot{background:linear-gradient(90deg,var(--amb),var(--red))}
+
+/* v7.54: panel del chat compacto, historial principal, memoria discreta */
+.chat-panel{font-size:12.5px}
+.panel-head{padding:calc(10px + env(safe-area-inset-top)) 12px 8px}
+.panel-head h2{font-size:13px}
+.panel-body{display:flex;flex-direction:column;padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+.panel-top{display:flex;gap:8px;align-items:center;margin:0 0 8px}
+.panel-top .panel-new{flex:1;width:auto;margin:0;min-height:36px;padding:7px 10px;font-size:12.5px;border-radius:11px}
+.panel-model{display:flex;gap:6px;align-items:center;font-size:11.5px}
+.panel-model select{padding:7px 8px;border-radius:10px;font-size:12px;width:auto}
+.panel-spend{margin:0 0 10px}
+.panel-spend .sub{font-size:11.5px}
+.panel-hist{flex:1;min-height:0;display:flex;flex-direction:column}
+.panel-hist>h3{margin:0 0 6px;font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.13em;color:var(--mut)}
+#convList{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.conv-item{padding:8px 10px;margin:5px 0;border-radius:12px;gap:8px}
+.conv-item b{font-size:12.5px}
+.conv-preview{font-size:11.5px}
+.conv-meta{font-size:10.5px}
+.conv-item .mini-btn,.ctx-file .mini-btn{min-height:30px;padding:4px 8px;font-size:11px;border-radius:9px}
+.panel-mem{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.panel-mem>summary{cursor:pointer;font-size:11.5px;color:var(--mut);padding:4px 0;list-style:none}
+.panel-mem>summary::-webkit-details-marker{display:none}
+.panel-mem>summary::after{content:" ▸";color:var(--mut2)}
+.panel-mem[open]>summary::after{content:" ▾"}
+.panel-mem .sub{font-size:11.5px}
+.ctx-file{padding:8px 10px;margin:5px 0;border-radius:12px;gap:8px}
+.ctx-file b{font-size:12px}
+.panel-mem .upload-btn{min-height:34px;padding:6px 10px;font-size:12px;border-radius:10px}
+.panel-mem .row button{min-height:34px;padding:6px 10px;font-size:12px}
+.chat-bar .model-mini{font-size:11px;color:var(--mut);white-space:nowrap}
 .chat-msgs{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;
  padding:12px 2px 10px;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
 .msg-row{display:flex;width:100%}
@@ -376,8 +407,6 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
 #chatSend:disabled{opacity:.42;filter:grayscale(.4);cursor:default;transform:none}
 #chatMsg{margin:7px 2px 0;min-height:0}
 #chatMsg:empty{display:none}
-.seg.chat-seg{display:flex;width:100%}
-.seg.chat-seg button{flex:1;min-height:42px;padding:8px 8px;font-size:13px}
 .ctx-file,.conv-item{display:flex;gap:12px;align-items:center;justify-content:space-between;
  padding:12px 13px;border:1px solid var(--line);border-radius:16px;background:#ffffff05;margin:10px 0}
 .ctx-file b,.conv-item b{overflow-wrap:anywhere;line-height:1.35}
@@ -746,7 +775,7 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 <div class="chat-bar">
 <button id="chatPanelBtn" aria-label="Abrir panel del entrenador" aria-haspopup="true" title="Gasto, modelo, memoria e historial">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-<h2>Tu entrenador</h2>
+<h2>Tu entrenador</h2><span class="model-mini" id="chatModelLabel"></span>
 <span class="spend-mini" id="chatSpendMini"></span>
 </div>
 <div class="chat-backdrop" id="chatBackdrop"></div>
@@ -754,38 +783,32 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 <div class="panel-head"><h2>Tu entrenador</h2>
 <button class="ghost mini-btn" id="chatPanelClose">Cerrar</button></div>
 <div class="panel-body">
-<div class="panel-sec"><h3>Gasto</h3><div id="chatSpend"></div></div>
-<div class="panel-sec"><h3>Modelo</h3>
+<div class="panel-top">
+<button class="panel-new" id="chatNew">＋ Nueva conversación</button>
 <label class="panel-model"><span>Modelo</span>
 <select id="chatModel" aria-label="Modelo">
-<option value="claude-sonnet-5-5">Sonnet</option><option value="claude-opus-5-5">Opus</option></select></label>
-<button class="panel-new" id="chatNew">＋ Nueva conversación</button>
+<option value="claude-sonnet-5-5">Sonnet 5.5</option><option value="claude-opus-5-5">Opus 5.5</option></select></label>
 </div>
-<div class="panel-sec">
-<div class="seg chat-seg" role="tablist">
-<button id="segMemoria" class="on">Archivos de memoria</button>
-<button id="segHistorial">Historial de chats</button>
+<div class="panel-spend" id="chatSpend"></div>
+<div class="panel-hist"><h3>Historial de chats</h3>
+<div id="convList"></div>
 </div>
-<div id="paneMemoria" style="margin-top:14px">
-<p class="sub">Tu entrenador lee estos archivos en cada conversación. Sube tu archivo de instrucciones o notas de memoria.</p>
-<div id="ctxList" style="margin-top:6px"></div>
-<div class="row" style="margin-top:14px">
+<details class="panel-mem" id="paneMemoria">
+<summary>Memoria · archivos</summary>
+<p class="sub" style="margin:6px 0 0">Tu entrenador lee estos archivos en cada conversación.</p>
+<div id="ctxList" style="margin-top:4px"></div>
+<div class="row" style="margin-top:8px">
 <label class="upload-btn">Subir archivo .md o .txt
 <input type="file" id="ctxUpload" accept=".md,.txt,.markdown,text/plain,text/markdown"></label>
 <button class="ghost" id="ctxNew">Escribir a mano</button>
 </div>
-<div id="ctxEdit" hidden style="margin-top:14px">
-<input id="ctxName" placeholder="Nombre del archivo" style="width:100%;margin-bottom:10px">
-<textarea id="ctxContent" rows="10" style="width:100%;resize:vertical" placeholder="Contenido de memoria…"></textarea>
-<div class="row" style="margin-top:10px"><button id="ctxSave">Guardar memoria</button>
+<div id="ctxEdit" hidden style="margin-top:10px">
+<input id="ctxName" placeholder="Nombre del archivo" style="width:100%;margin-bottom:8px">
+<textarea id="ctxContent" rows="8" style="width:100%;resize:vertical" placeholder="Contenido de memoria…"></textarea>
+<div class="row" style="margin-top:8px"><button id="ctxSave">Guardar memoria</button>
 <button class="ghost" id="ctxCancel">Cancelar</button><span class="sub" id="ctxMsg"></span></div>
 </div>
-</div>
-<div id="paneHistorial" hidden style="margin-top:14px">
-<p class="sub" style="margin:0">Toca una conversación para seguirla donde la dejaste.</p>
-<div id="convList" style="margin-top:8px"></div>
-</div>
-</div>
+</details>
 </div>
 </aside>
 <div class="chat-msgs" id="chatMsgs"><p class="sub">Cargando…</p></div>
@@ -2321,6 +2344,9 @@ function spendHtml(sp){if(!sp)return'';
  return '<div class="spend"><span class="sub">Gasto de este mes: <b style="color:var(--txt)">'+sp.usd.toFixed(2)+' USD</b> de '+sp.cap_usd.toFixed(2)+' USD'
   +(sp.paused?' · <b style="color:var(--red)">Tope alcanzado</b>':'')+'</span>'
   +'<div class="spend-bar"><i class="'+(pct>85?'hot':'')+'" style="width:'+pct+'%"></i></div></div>'}
+const modelLabel=v=>({'claude-sonnet-5-5':'Sonnet 5.5','claude-opus-5-5':'Opus 5.5',
+ 'claude-sonnet-5':'Sonnet 5','claude-opus-5':'Opus 5'}[v]||v||'');
+function syncModelLabel(){const el=$('chatModelLabel');if(el)el.textContent=modelLabel($('chatModel')?.value)}
 const chatTime=ts=>{if(!ts)return'';const d=new Date(ts);return isNaN(d)?'':
  d.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})};
 const chatDate=ts=>{if(!ts)return'';const d=new Date(ts);if(isNaN(d))return'';
@@ -2371,7 +2397,7 @@ async function loadChat(force){
  const d=await chatApi('/api/chat/state');chatState=d;
  setSpend(d.spend);
  const sel=$('chatModel');
- sel.value=localStorage.getItem('chat_model')||d.model||'claude-sonnet-5-5';
+ sel.value=localStorage.getItem('chat_model')||d.model||'claude-sonnet-5-5';syncModelLabel();
  renderCtxList();renderConvList();
  if(!d.configured){
   $('chatMsgs').innerHTML='<div class="chat-empty"><div class="big-ico">🔑</div><h3>Falta activar el chat</h3>'
@@ -2475,18 +2501,11 @@ async function addPhotos(files){
  syncComposer();
 }
 // Panel lateral: gasto, modelo, nueva conversación, memoria e historial
-function openPanel(pane){
+function openPanel(){
  $('chatPanel').classList.add('on');$('chatBackdrop').classList.add('on');
- if(pane)showPane(pane);
 }
 function closePanel(){
  $('chatPanel').classList.remove('on');$('chatBackdrop').classList.remove('on');
-}
-function showPane(pane){
- $('paneMemoria').hidden=pane!=='memoria';
- $('paneHistorial').hidden=pane!=='historial';
- $('segMemoria').classList.toggle('on',pane==='memoria');
- $('segHistorial').classList.toggle('on',pane==='historial');
 }
 function renderConvList(){
  const list=$('convList');if(!list||!chatState)return;
@@ -2530,13 +2549,11 @@ function renderCtxList(){
   await chatApi('/api/chat/context/'+b.dataset.ctxDel,{method:'DELETE'});
   await refreshChatMeta()});
 }
-$('chatModel').onchange=e=>localStorage.setItem('chat_model',e.target.value);
+$('chatModel').onchange=e=>{localStorage.setItem('chat_model',e.target.value);syncModelLabel()};
 $('chatNew').onclick=newConversation;
 $('chatPanelBtn').onclick=()=>openPanel();
 $('chatPanelClose').onclick=closePanel;
 $('chatBackdrop').onclick=closePanel;
-$('segMemoria').onclick=()=>showPane('memoria');
-$('segHistorial').onclick=()=>showPane('historial');
 $('chatSend').onclick=sendChat;
 $('chatText').addEventListener('input',syncComposer);
 $('chatText').addEventListener('keydown',e=>{

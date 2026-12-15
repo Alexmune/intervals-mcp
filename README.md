@@ -63,6 +63,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.54.0
+
+- **Panel del chat con el historial como protagonista**: fuente más pequeña y compacta en todo el desplegable, historial de chats visible al abrir y ocupando el espacio principal (sin pestañas), y memoria/archivos en una sección plegada y discreta abajo. Gasto, selector de modelo y nueva conversación siguen accesibles arriba sin dominar.
+- **Modelo con versión**: el selector indica «Sonnet 5.5» y «Opus 5.5», y la barra del chat muestra el modelo en uso.
+
 ## Novedades v7.53.0
 
 - **Histórico solo con carreras marcadas**: fuera la detección por nombre —una actividad con «Carrera» en el título ya no cuenta como carrera—. El desplegable del histórico de preparación muestra solo eventos en modo carrera (RACE_A/B/C) ya disputados, actividades con categoría de carrera real en Intervals (RACE*) y fechas con notas guardadas en el histórico, para no dejar notas huérfanas.
@@ -199,7 +204,7 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ## Novedades v7.33.0
 
-- Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet por defecto, Opus seleccionable), las mismas 34 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto mensual visible y tope mensual duro configurable (`CHAT_MONTHLY_CAP_USD`, default 10 USD) que pausa el chat al alcanzarlo.
+- Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet 5.5 por defecto, Opus 5.5 seleccionable), las mismas 34 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto mensual visible y tope mensual duro configurable (`CHAT_MONTHLY_CAP_USD`, default 10 USD) que pausa el chat al alcanzarlo.
 - El estado del chat (contexto, conversaciones, resumen y gasto) se guarda fuera del repo, comprimido y troceado en comentarios wellness de fechas fijas, igual que el perfil de la app. Sin `ANTHROPIC_API_KEY` la pestaña muestra cómo activarlo sin romper nada.
 
 ## Novedades v7.32.0

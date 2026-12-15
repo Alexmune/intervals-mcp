@@ -327,6 +327,18 @@ check(html.includes("labels:s.weekly.map((w,i)=>String(i+1))")
 check(html.includes("g.vo2max_source||'Garmin'"),
   "La fila de VO2máx del perfil debe mostrar su fuente real");
 
+// v7.54: panel del chat compacto, historial principal, memoria plegada.
+check(html.includes(".chat-panel{font-size:12.5px}")
+  && html.includes(".panel-hist{flex:1")
+  && html.includes("#convList{flex:1"),
+  "El desplegable del chat va compacto y el historial ocupa el espacio principal");
+check(html.indexOf('class="panel-hist"') < html.indexOf('<details class="panel-mem"')
+  && !html.includes("segMemoria") && !html.includes("segHistorial"),
+  "Historial visible al abrir y memoria plegada abajo, sin pestañas");
+check(html.includes(">Sonnet 5.5<") && html.includes(">Opus 5.5<")
+  && html.includes('id="chatModelLabel"'),
+  "El modelo se muestra con su versión en el selector y en la barra del chat");
+
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
   "Falta auditOverlaps() en la app para la comprobación en navegador real");

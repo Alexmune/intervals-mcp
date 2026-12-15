@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.53.0");
+  assert.equal(h.version, "7.54.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1605,4 +1605,21 @@ test("v7.53: histórico sin detección por nombre, solo modo carrera y notas", a
     "la carrera con notas guardadas se conserva en el desplegable");
   assert.equal(prep.summary.race_date, day(-30),
     "el maratón sigue por defecto tras conservar las notas");
+});
+
+test("v7.54: panel del chat compacto, historial principal, memoria plegada y modelo con versión", async () => {
+  const page = await (await fetch(`${base}/app`)).text();
+  assert.ok(page.includes("Sonnet 5.5") && page.includes("Opus 5.5"),
+    "el selector indica la versión del modelo");
+  assert.ok(page.includes('id="chatModelLabel"') && page.includes("syncModelLabel"),
+    "la barra del chat muestra el modelo en uso");
+  assert.ok(!page.includes("segMemoria") && !page.includes("segHistorial"),
+    "sin pestañas memoria/historial: el historial se ve al abrir");
+  const hist = page.indexOf('class="panel-hist"');
+  const mem = page.indexOf('class="panel-mem"');
+  assert.ok(hist > 0 && mem > hist, "historial principal y memoria discreta abajo");
+  assert.ok(page.includes('<details class="panel-mem"'),
+    "la memoria va plegada por defecto");
+  assert.ok(page.includes(".chat-panel{font-size:12.5px}"),
+    "fuente del desplegable más pequeña");
 });
