@@ -1127,15 +1127,31 @@ const trendNote=(vals,{label='',color=null,goodUp=true,mode='pct',unit='',decima
   :Math.abs(diff).toFixed(decimals).replace('.',',')+(unit?' '+unit:'');
  return '<span class="trend">'+dot+name+'<span class="'+cls+'">'+(up?'▲':'▼')+' '+num+'</span></span>'};
 const table=(h,rows)=>'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+(c??'—')+'</td>').join('')+'</tr>').join('')+'</table>';
-async function api(path){const r=await fetch(path,{headers:{Authorization:'Bearer '+localStorage.getItem('panel_token')}});return r.json()}
+async function api(path,timeoutMs=25000){
+ const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),timeoutMs);
+ try{
+  const r=await fetch(path,{headers:{Authorization:'Bearer '+localStorage.getItem('panel_token')},signal:ctrl.signal});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){const e=new Error(d.error||('Error '+r.status));e.status=r.status;throw e}
+  return d;
+ }catch(e){
+  if(e.name==='AbortError')throw new Error('La petición tarda demasiado.');
+  throw e;
+ }finally{clearTimeout(timer)}
+}
 
 async function load(){
  const tok=localStorage.getItem('panel_token');if(!tok){$('login').hidden=false;return}
  const cached=localStorage.getItem('dash_cache');
- if(cached){try{renderDashboard(JSON.parse(cached))}catch(e){}}
- const r=await fetch('/api/dashboard',{headers:{Authorization:'Bearer '+tok}});
- if(r.status===401){localStorage.removeItem('panel_token');$('login').hidden=false;$('lerr').textContent='Token no válido.';return}
- const d=await r.json();localStorage.setItem('dash_cache',JSON.stringify(d));renderDashboard(d);
+ let rendered=false;
+ if(cached){try{renderDashboard(JSON.parse(cached));rendered=true}catch(e){}}
+ try{
+  const d=await api('/api/dashboard');
+  localStorage.setItem('dash_cache',JSON.stringify(d));renderDashboard(d);
+ }catch(e){
+  if(e.status===401){localStorage.removeItem('panel_token');$('login').hidden=false;$('lerr').textContent='Token no válido.';return}
+  if(!rendered)$('goals').innerHTML='<p class="sub">No se pudo cargar. <button type="button" class="ghost" onclick="load()">Reintentar</button></p>';
+ }
 }
 
 function freshnessState(tsb){
@@ -1232,7 +1248,7 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
  document.querySelectorAll('[data-act]').forEach(el=>el.onclick=()=>detail(el.dataset.act));
  if(appProfile)renderProfileView();
  renderGoals(d.goals);
- showReview(d);applyHomeCfg();loadCal();loadProfile();loadInsights();loadRacePrep();
+ showReview(d);applyHomeCfg();ensureTab(document.body.dataset.view||'hoy');
 }
 
 function showReview(d){
@@ -1383,7 +1399,10 @@ function buildProfileForm(){
   +'</div>').join('');
 }
 async function loadProfile(){
- const d=await api('/api/profile');appProfile=d.profile||{};appGarmin=d.garmin||null;
+ let d;
+ try{d=await api('/api/profile')}catch(e){
+  $('profileView').innerHTML='<p class="sub">No se pudo cargar el perfil. <button type="button" class="ghost" onclick="loadProfile()">Reintentar</button></p>';return}
+ appProfile=d.profile||{};appGarmin=d.garmin||null;
  renderProfileView();
  const w=parseFloat(String(appProfile.peso_kg||'').replace(',','.'));
  if(w>0&&$('fcWeight')&&!$('fcWeight').value)$('fcWeight').value=w;
@@ -1659,9 +1678,7 @@ async function loadRacePrep(date){
   };
  }catch(_){box.innerHTML='<p class="sub">No se pudo cargar el histórico.</p>'}
 }
-async function loadInsights(){
- try{
-  const d=await api('/api/insights');
+function renderInsights(d){
   const names={5000:'5K',10000:'10K',21097.5:'Media maratón',42195:'Maratón'};
   $('preds').innerHTML='<div class="grid">'+d.predictions.map(p=>'<div class="card" style="padding:12px"><h2>'+names[p.distance_m]+'</h2>'
    +(p.secs?'<div class="big" style="font-size:21px">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
@@ -1735,7 +1752,21 @@ async function loadInsights(){
    barChart($('calWeeks'),{labels:c8.map(m=>m.week.slice(5)),values:c8.map(m=>m.calories),ylabel:'kcal / semana',unit:'kcal',
     note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff',window:4})+trendPeriod(c8.map(m=>m.calories),{window:4,unit:'semanas'})})}
   renderRisk(d.risk_panel);renderSleepDebt(d.sleep_debt);
- }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
+}
+async function loadInsights(){
+ let rendered=false;
+ const cached=localStorage.getItem('insights_cache');
+ if(cached){try{renderInsights(JSON.parse(cached));rendered=true}catch(e){}}
+ try{
+  const d=await api('/api/insights');
+  localStorage.setItem('insights_cache',JSON.stringify(d));
+  renderInsights(d);
+ }catch(e){
+  if(rendered)return;
+  const err='<p class="sub">No se pudo cargar. <button type="button" class="ghost" onclick="loadInsights()">Reintentar</button></p>';
+  $('preds').innerHTML=err;$('riskPanel').innerHTML=err;$('sleepDebt').innerHTML=err;
+  if($('best'))$('best').innerHTML=err;
+ }
 }
 
 let detailReturn=null;
@@ -1881,9 +1912,13 @@ async function calData(year){
  return calState.cache[year];
 }
 async function loadCal(){
+ try{await loadCalInner()}catch(e){
+  $('cal').innerHTML='<p class="sub">No se pudo cargar el calendario. <button type="button" class="ghost" onclick="loadCal()">Reintentar</button></p>'}
+}
+async function loadCalInner(){
  const {mode,cursor}=calState;
  document.querySelectorAll('#cmode button').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));
- const years=[...new Set([cursor.getFullYear(),cursor.getFullYear()-1,cursor.getFullYear()+1])];
+ const years=[cursor.getFullYear()];if(cursor.getMonth()===0)years.push(cursor.getFullYear()-1);if(cursor.getMonth()===11)years.push(cursor.getFullYear()+1);
  const all={activities:[],events:[],wellness:[]};
  for(const y of years){const d=await calData(y);all.activities.push(...(d.activities||[]));all.events.push(...(d.events||[]));all.wellness.push(...(d.wellness||[]))}
  const byDay={},plan={},well={};
@@ -1946,14 +1981,25 @@ $('cnext').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMon
 $('ctoday').onclick=()=>{calState.cursor=new Date();loadCal()};
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
-function showView(v){document.body.classList.toggle('chat-on',v==='chat');document.body.dataset.view=v;$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy'&&v!=='perfil';$('cfgBtn').title=v==='hoy'?'Configurar tarjetas de inicio':v==='perfil'?'Configurar paneles de perfil':'Configurar gráficas';$('cfgBtn').setAttribute('aria-label',$('cfgBtn').title);if(v!=='graficas')$('cfgCard').hidden=true;if(v!=='hoy')$('homeCfgCard').hidden=true;if(v!=='perfil')$('profileCfgCard').hidden=true;
+const tabLoaded={};
+function ensureTab(v){
+ // Carga progresiva: cada pestaña pide sus datos al abrirla, no todas a la
+ // vez compitiendo al arrancar (causa de la lentitud general).
+ if(tabLoaded[v])return;tabLoaded[v]=true;
+ if(v==='hoy'||v==='graficas'||v==='perfil')loadInsights();
+ if(v==='graficas')loadRacePrep();
+ if(v==='calendario')loadCal();
+ if(v==='perfil')loadProfile();
+ if(v==='chat')loadChat();
+}
+function showView(v){ensureTab(v);document.body.classList.toggle('chat-on',v==='chat');document.body.dataset.view=v;$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy'&&v!=='perfil';$('cfgBtn').title=v==='hoy'?'Configurar tarjetas de inicio':v==='perfil'?'Configurar paneles de perfil':'Configurar gráficas';$('cfgBtn').setAttribute('aria-label',$('cfgBtn').title);if(v!=='graficas')$('cfgCard').hidden=true;if(v!=='hoy')$('homeCfgCard').hidden=true;if(v!=='perfil')$('profileCfgCard').hidden=true;
  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
  if(v==='graficas')requestAnimationFrame(()=>autoSizeProfileField($('prepNotes'),64));
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{showView(b.dataset.view);if(b.dataset.view==='chat')loadChat()});
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
 function openHashView(){const v=(location.hash||'').replace('#','');
- if(['hoy','graficas','entrenos','calendario','chat','perfil'].includes(v)){showView(v);if(v==='chat')loadChat()}}
+ if(['hoy','graficas','entrenos','calendario','chat','perfil'].includes(v))showView(v)}
 addEventListener('hashchange',openHashView);openHashView();
 
 // Auditoría de solapes en navegador real: ejecuta auditOverlaps() en la
@@ -2342,8 +2388,14 @@ $('evBackdrop').onclick=()=>showEvSheet(false);
 // ── Chat de entrenador ────────────────────────────────────────────────────────
 let chatState=null,chatConvId=null,chatLoaded=false,ctxEditId=null,chatSending=false;
 let pendingPhotos=[]; // {name,media_type,data,thumb:{media_type,data},preview}
-const chatApi=async(path,opts={})=>{const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token'),...(opts.headers||{})}});
- const d=await r.json().catch(()=>({}));return{status:r.status,...d}};
+const chatApi=async(path,opts={})=>{
+ const ctrl=new AbortController();
+ const timer=setTimeout(()=>ctrl.abort(),opts.timeoutMs||30000);
+ try{
+  const r=await fetch(path,{...opts,signal:ctrl.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token'),...(opts.headers||{})}});
+  const d=await r.json().catch(()=>({}));return{status:r.status,...d};
+ }catch(e){return{status:0,error:e.name==='AbortError'?'La petición tarda demasiado.':(e.message||'Error de red')}} 
+ finally{clearTimeout(timer)}};
 const mdLite=t=>esc(t).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>')
  .replace(/^#{1,3} (.+)$/gm,'<b>$1</b>').replace(/^- (.+)$/gm,'• $1');
 function spendMiniHtml(sp){if(!sp)return'';
@@ -2404,7 +2456,11 @@ function syncComposer(){
 }
 async function loadChat(force){
  if(chatLoaded&&!force)return;chatLoaded=true;
- const d=await chatApi('/api/chat/state');chatState=d;
+ const d=await chatApi('/api/chat/state');
+ if(d.error&&!d.configured){chatLoaded=false;
+  $('chatMsgs').innerHTML='<div class="chat-empty"><p class="sub">No se pudo cargar el chat. '
+   +'<button type="button" class="ghost" onclick="loadChat(true)">Reintentar</button></p></div>';return}
+ chatState=d;
  setSpend(d.spend);
  const sel=$('chatModel');
  sel.value=localStorage.getItem('chat_model')||d.model||'claude-sonnet-5-5';syncModelLabel();
@@ -2455,7 +2511,7 @@ async function sendChat(){
   images:photos.map(ph=>({thumb:{media_type:'image/jpeg',data:ph.preview.split(',')[1]}}))})
   +'<div class="msg-row assistant" id="chatTyping"><div class="msg assistant"><span class="typing"><i></i><i></i><i></i></span></div></div>');
  wireMsgImgs(box);scrollChat();
- const r=await chatApi('/api/chat/message',{method:'POST',body:JSON.stringify(
+ const r=await chatApi('/api/chat/message',{method:'POST',timeoutMs:180000,body:JSON.stringify(
   {conversation_id:chatConvId,message:text,model:$('chatModel')?.value,
    images:photos.map(ph=>({name:ph.name,media_type:ph.media_type,data:ph.data,thumb:ph.thumb}))})});
  chatSending=false;syncComposer();
