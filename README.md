@@ -63,6 +63,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.36.0
+
+- Tendencias de las gráficas con periodo explícito («media de los últimos 7 días vs 7 anteriores», etc.) y unidad interpretable: forma, fatiga y frescura en puntos (el porcentaje en series que cruzan cero o valen poco engaña), sueño en minutos, FC en reposo en ppm, predicciones en tiempo y VO2máx en valor absoluto; el porcentaje se mantiene en HRV, volumen y calorías.
+- Zonas de FC por semana: segmentos de colores pegados dentro de cada barra, sin huecos entre ellos (se mantiene el detalle pulsable por semana).
+
 ## Novedades v7.35.0
 
 - Chat: gasto del mes, selector de modelo, nueva conversación, archivos de memoria e historial pasan a un panel lateral que se abre desde arriba a la izquierda (botón ☰), deslizando desde el lado con fondo oscurecido para cerrar tocando fuera. La conversación gana ese espacio y además va con fuente y márgenes más compactos, así que el chat se ve más grande.
