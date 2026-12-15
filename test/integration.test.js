@@ -76,7 +76,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.60.0");
+  assert.equal(h.version, "7.61.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1869,7 +1869,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.60.0");
+  assert.equal(health.version, "7.61.0");
   mock.state.fail.length = 0;
 });
 
@@ -1922,4 +1922,96 @@ test("v7.60: 429 en frío sin copias espera y recupera perfil/chat/predicciones"
     const ins = await (await fetch(`${base2}/api/insights`, auth)).json();
     assert.ok(Array.isArray(ins.predictions), "predicciones recuperadas solas");
   } finally { child2.kill(); await mock2.close(); }
+});
+
+test("v7.61: el fondo no pide a Intervals ni reabre el enfriamiento", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  const spawnChild = async (mockX, extraEnv = {}) => {
+    const portX = await freePort();
+    const childX = spawn(process.execPath, ["server.js"], {
+      cwd: new URL("..", import.meta.url).pathname,
+      env: { ...process.env, PORT: String(portX),
+        INTERVALS_API_KEY: "test-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+        INTERVALS_BASE_URL: mockX.url, INTERVALS_TIMEOUT_MS: "400",
+        INTERVALS_COOLDOWN_MS: "30000", INTERVALS_COOLDOWN_MAX_MS: "30000",
+        INTERVALS_ESSENTIAL_PROBE_MS: "200", PUSH_CHECK_INTERVAL_MS: "200",
+        MCP_AUTH_TOKEN: TOKEN, APP_ENABLED: "true", ...extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let log = "";
+    childX.stdout.on("data", d => { log += d; });
+    childX.stderr.on("data", d => { log += d; });
+    const baseX = `http://127.0.0.1:${portX}`;
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return { childX, baseX, log: () => log };
+  };
+
+  // Sin suscripciones conocidas: la comprobación periódica (cada 200 ms
+  // aquí, 10 min en producción; ~30 min simulados) no pide nada, aunque
+  // Intervals esté limitando todo.
+  const mockA = await startMock(createState());
+  mockA.state.fail.push({ method: "GET", includes: "/athlete/",
+    status: 429, remaining: 99, retryAfter: 30 });
+  const a = await spawnChild(mockA);
+  try {
+    await new Promise(r => setTimeout(r, 1500));
+    assert.equal(mockA.requests.length, 0,
+      "sin suscripciones, cero peticiones de fondo");
+    // Una petición del atleta sí pide, recibe 429 y abre la ventana.
+    const prof = await fetch(`${a.baseX}/api/profile`, auth);
+    assert.equal(prof.status, 429, "perfil limitado responde 429");
+    const retry1 = (await prof.json()).retry_after_ms;
+    assert.ok(retry1 > 0, "ventana abierta con cuándo reintentar");
+    const reqs = mockA.requests.length;
+    await new Promise(r => setTimeout(r, 1500));
+    assert.equal(mockA.requests.length, reqs,
+      "durante el enfriamiento el fondo no sondea ni reabre");
+    const health = await (await fetch(`${a.baseX}/health`)).json();
+    assert.equal(health.intervals.rate_limited, true, "health avisa del límite");
+    assert.ok(health.intervals.retry_after_ms < retry1,
+      "la ventana no se extiende: la cuenta atrás baja");
+  } finally { a.childX.kill(); await mockA.close(); }
+
+  // Con suscripciones en memoria y enfriamiento activo: cero peticiones.
+  const stateB = createState();
+  stateB.wellness.push({ id: "2000-01-04", comments: `[push] ${JSON.stringify({
+    vapid: { publicKey: "pub-test", privateKey: "priv-test",
+      subject: "mailto:notificaciones@example.com" },
+    subscriptions: [{ endpoint: "https://push.example.com/sub",
+      keys: { p256dh: "A".repeat(87), auth: "B".repeat(22) } }],
+    notified_activities: [], spend_alerts: {} })}` });
+  const mockB = await startMock(stateB);
+  const b = await spawnChild(mockB);
+  try {
+    const st = await (await fetch(`${b.baseX}/api/push/state`, auth)).json();
+    assert.equal(st.subscriptions, 1, "suscripción cargada en memoria");
+    mockB.state.fail.push({ method: "GET", includes: "/athlete/",
+      status: 429, remaining: 99, retryAfter: 30 });
+    const prof = await fetch(`${b.baseX}/api/profile`, auth);
+    assert.equal(prof.status, 429, "429 abre el enfriamiento");
+    await prof.json();
+    const reqs = mockB.requests.length;
+    await new Promise(r => setTimeout(r, 1500));
+    assert.equal(mockB.requests.length, reqs,
+      "con suscripciones y enfriamiento, cero peticiones de fondo");
+  } finally { b.childX.kill(); await mockB.close(); }
+
+  // Tres lecturas simultáneas con 429: una sola ventana, un solo aviso.
+  const mockC = await startMock(createState());
+  mockC.state.fail.push({ method: "GET", includes: "/athlete/",
+    status: 429, remaining: 3, retryAfter: 30 });
+  const c = await spawnChild(mockC, { PUSH_CHECK_INTERVAL_MS: "off" });
+  try {
+    await Promise.all([
+      fetch(`${c.baseX}/api/profile`, auth).then(r => r.json()),
+      fetch(`${c.baseX}/api/chat/state`, auth).then(r => r.json()),
+      fetch(`${c.baseX}/api/calendar?year=2097`, auth).then(r => r.json()),
+    ]);
+    await new Promise(r => setTimeout(r, 300));
+    const windows = (c.log().match(/enfriamiento global/g) || []).length;
+    assert.equal(windows, 1, "tres 429 a la vez cuentan como una ventana");
+  } finally { c.childX.kill(); await mockC.close(); }
 });
