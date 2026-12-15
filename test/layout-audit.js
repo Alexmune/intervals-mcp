@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.40.0).
+// Auditoría automática de solapes (v7.41.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -69,7 +69,24 @@ check(/detailReturn=\{y:scrollY\}/.test(html) && /scrollTo\(0,detailReturn\.y\)/
 check(!/async function detail\(id\)\{[^}]*showView\('entrenos'\)/.test(html),
   "detail() no debe incrustarse en Entrenos (nada de showView('entrenos'))");
 
-// 5. Auditor en navegador real disponible en la propia app.
+// 5. Engranaje en la cabecera (v7.41.0): sin fila propia sobre las gráficas,
+//    visible solo en la pestaña Gráficas y con target táctil cómodo.
+check(/<header>[\s\S]*?id="cfgBtn"[\s\S]*?<\/header>/.test(html),
+  "El ⚙ debe ir dentro de la cabecera, alineado con el título");
+check(!html.includes('text-align:right"><button id="cfgBtn"'),
+  "El ⚙ no debe ocupar una fila propia sobre la primera gráfica");
+check(html.includes("$('cfgBtn').hidden=v!=='graficas'"),
+  "El ⚙ solo debe verse en la pestaña Gráficas");
+const cfgW = px(/#cfgBtn\{[^}]*width:(\d+)px/);
+check(cfgW != null && cfgW >= 42, `El ⚙ debe mantener target táctil >=42px (hay ${cfgW})`);
+
+// 6. Tirada larga (v7.41.0): tarjeta con deriva, ayuda «?» y nutrición.
+check(html.includes("function longRunHtml") && html.includes("'deriva':["),
+  "Falta la tarjeta de tirada larga con su ayuda de deriva cardiaca");
+check(html.includes("Sin registrar"),
+  "La nutrición sin registro debe mostrarse como «Sin registrar»");
+
+// 7. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
   "Falta auditOverlaps() en la app para la comprobación en navegador real");
 
