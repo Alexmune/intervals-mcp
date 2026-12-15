@@ -18,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.57.0";
+const VERSION    = "7.58.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -48,7 +48,7 @@ function releaseSlot() {
 }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-async function callIntervals(path, method = "GET", body = null) {
+async function callIntervalsRaw(path, method = "GET", body = null) {
   const credentials = Buffer.from(`API_KEY:${API_KEY}`).toString("base64");
   const options = {
     method,
@@ -93,6 +93,33 @@ async function callIntervals(path, method = "GET", body = null) {
     if (res.status !== 404) console.warn(`⚠️ intervals ${res.status} en ${method} ${path.split("?")[0]}`);
     throw new Error(`Intervals API ${res.status}: ${text}`);
   }
+}
+
+// Deduplicación de lecturas idénticas a Intervals en vuelo Causa de la lentitud general:
+// al abrir la app competían dashboard, calendario, perfil, insights e
+// histórico por solo 3 huecos simultáneos, repitiendo las mismas lecturas
+// (wellness, eventos, actividades) en cada pestaña y tras cada despliegue.
+// Toda escritura invalida la caché y la de insights.
+const getCache = new Map(); // path -> {at, data, promise}
+function invalidateReadCaches() {
+  getCache.clear();
+  try { insightsCache = { at: 0, data: null, promise: null }; } catch (_) {}
+}
+async function callIntervals(path, method = "GET", body = null) {
+  if (method !== "GET") {
+    const out = await callIntervalsRaw(path, method, body);
+    invalidateReadCaches();
+    return out;
+  }
+  // Solo deduplicación en vuelo: servir datos viejos rompería la frescura
+  // tras cambios externos (sincronización de Garmin, edición en Intervals).
+  const hit = getCache.get(path);
+  if (hit?.promise) return hit.promise;
+  const promise = callIntervalsRaw(path)
+    .then(data => { getCache.delete(path); return data; })
+    .catch(err => { getCache.delete(path); throw err; });
+  getCache.set(path, { promise });
+  return promise;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -501,9 +528,9 @@ async function computeBestEfforts(days = 90, maxActivities = 40) {
     .slice(0, Math.min(maxActivities, 80));
   const DIST = [1000, 3000, 5000, 10000, 15000, 21097.5, 30000, 42195];
   const best = {};
-  for (let i = 0; i < acts.length; i += 3) {
-    const results = await Promise.all(acts.slice(i, i + 3).map(a =>
-      fetchStreams(a.id, "time,distance").then(st => ({ a, st })).catch(() => null)));
+  for (let i = 0; i < acts.length; i += 6) {
+    const results = await Promise.all(acts.slice(i, i + 6).map(a =>
+      fetchTimeDistance(a.id).then(st => ({ a, st })).catch(() => null)));
     for (const r of results) {
       if (!r) continue;
       for (const m of DIST) {
@@ -589,6 +616,19 @@ async function fetchStreams(activity_id, _types) {
       grade: byType.grade_smooth || [],
       types: Object.keys(byType),
     };
+  });
+}
+
+// Streams ligeros (solo tiempo y distancia) para mejores esfuerzos: pedir el
+// conjunto completo de 60 actividades con la caché fría tras un despliegue
+// dejaba las predicciones en "Calculando..." durante minutos.
+async function fetchTimeDistance(activity_id) {
+  return cached(streamCache, `bst:${cleanId(activity_id)}`, 24 * HOUR, async () => {
+    const raw = await activityGet(activity_id, `/streams?${new URLSearchParams({ types: "time,distance" })}`);
+    const streams = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+    const byType = {};
+    streams.forEach(x => { if (x.type) byType[x.type] = x.data || []; });
+    return { time: byType.time || [], dist: byType.distance || [] };
   });
 }
 
@@ -1168,7 +1208,26 @@ const garminTs = (v) => {
   const t = Date.parse(String(v).replace(" ", "T"));
   return Number.isFinite(t) ? t : null;
 };
+const garminCache = new Map(); // "days:to" -> {at, data, promise}
 async function fetchGarminSummary(days, to) {
+  const ckey = `${days}:${to}`;
+  const hit = garminCache.get(ckey);
+  if (hit?.data !== undefined) {
+    if (Date.now() - hit.at > 5 * 60 * 1000 && !hit.promise) {
+      hit.promise = fetchGarminSummaryRaw(days, to)
+        .then(data => { garminCache.set(ckey, { at: Date.now(), data, promise: null }); return data; })
+        .catch(() => { hit.promise = null; });
+    }
+    return hit.data;
+  }
+  if (hit?.promise) return hit.promise;
+  const promise = fetchGarminSummaryRaw(days, to)
+    .then(data => { garminCache.set(ckey, { at: Date.now(), data, promise: null }); return data; })
+    .catch(err => { garminCache.delete(ckey); throw err; });
+  garminCache.set(ckey, { at: 0, data: undefined, promise });
+  return promise;
+}
+async function fetchGarminSummaryRaw(days, to) {
   const key = process.env.GARMIN_API_KEY;
   if (!key) return null;
   const base = process.env.GARMIN_API_BASE || "https://personal.connectapi.garmin.com";
@@ -4399,7 +4458,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     // Honesto: "ok" solo si esta carga leyó Garmin bien; sin clave o con
     // error se dice, y la hora mostrada es la de la última lectura buena.
     const garminStatus = !process.env.GARMIN_API_KEY ? "sin_clave"
-      : lastFetchAt.garmin && lastFetchAt.garmin !== garminBefore ? "ok" : "error";
+      : garmin ? "ok" : "error";
     const readiness = assessReadiness({ d, wl, sessionType: classifySession(todayEv || {}), yRpe: null, garmin });
     const garminToday = garmin ? {
       body_battery_pct: garmin.body_battery?.find(x => x.fecha === d)?.actual_pct ?? null,
@@ -5047,8 +5106,11 @@ app.post("/api/profile/import", requireApp, requireAuth, async (req, res) => {
 
 // Predicciones e insights para el panel: 5K/10K/media/maratón desde mejores
 // esfuerzos (Riegel) + CS, marcas, zonas, consistencia, riesgo y fuerza.
-app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
-  try {
+// Caché de insights: el cálculo (mejores esfuerzos de 60 actividades) es
+// pesado con la caché fría tras cada despliegue. Se sirve el último resultado
+// al instante y se refresca en segundo plano; en frío se espera con límite.
+let insightsCache = { at: 0, data: null, promise: null };
+async function computeInsights() {
     const d = today();
     const [be, cfg, acts, eData, wData] = await Promise.all([
       computeBestEfforts(180, 60), getRunConfig().catch(() => null),
@@ -5102,7 +5164,7 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
     const history = wl.flatMap(w => [...String(w.comments || "").matchAll(/\[pred\] date=([\d-]+) p5=(\d*) p10=(\d*) phm=(\d*) pm=(\d*) vo2=([\d.]*)/g)]
       .map(m => ({ date: m[1], p5: +m[2] || null, p10: +m[3] || null, phm: +m[4] || null, pm: +m[5] || null, vo2: +m[6] || null })));
     if (!history.some(h => h.date === d)) history.push({ date: d, p5: preds[0]?.secs ?? null, p10: preds[1]?.secs ?? null, phm: preds[2]?.secs ?? null, pm: preds[3]?.secs ?? null, vo2: vo2max });
-    res.json({
+    return {
       vo2max, vo2_source: garminVo2 ? "Garmin" : "estimado", vo2_history: toArray(wData, "wellness").filter(w => w.vo2max > 0).map(w => ({ date: w.id, vo2: w.vo2max })), history: history.sort((a, b) => a.date.localeCompare(b.date)),
       predictions: preds,
       best_efforts: entries.map(e => ({ distance_m: e.m, secs: Math.round(e.t), date: e.date,
@@ -5155,7 +5217,29 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
             hours: +(acts.filter(a => actDate(a).startsWith(d.slice(0, 4))).reduce((s2, a) => s2 + (a.moving_time || 0), 0) / 3600).toFixed(0),
             climb: Math.round(runs.filter(a => actDate(a).startsWith(d.slice(0, 4))).reduce((s2, a) => s2 + (a.total_elevation_gain || 0), 0)) } };
       })(),
-    });
+    };
+}
+app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
+  const TTL = 10 * 60 * 1000;
+  const refresh = () => {
+    if (!insightsCache.promise) {
+      insightsCache.promise = computeInsights()
+        .then(data => { insightsCache = { at: Date.now(), data, promise: null }; return data; })
+        .catch(err => { insightsCache.promise = null; throw err; });
+    }
+    return insightsCache.promise;
+  };
+  try {
+    if (insightsCache.data) {
+      if (Date.now() - insightsCache.at > TTL) refresh().catch(() => {});
+      return res.json(insightsCache.data);
+    }
+    const data = await Promise.race([
+      refresh(),
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error("El cálculo tarda demasiado; inténtalo de nuevo en unos segundos.")), 25000)),
+    ]);
+    res.json(data);
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 

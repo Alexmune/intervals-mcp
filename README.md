@@ -66,6 +66,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.58.0
+
+- **Las predicciones ya no se quedan en «Calculando...»**: el cálculo de insights (mejores esfuerzos de 60 actividades) era pesado con la caché fría tras cada despliegue y el cliente no tenía timeout. Ahora los streams de mejores esfuerzos piden solo tiempo y distancia, en tandas más anchas; el servidor cachea el resultado de `/api/insights` y lo sirve al instante refrescando en segundo plano (en frío espera con límite y error claro); y la app guarda la última copia en el dispositivo, pone timeout a sus peticiones y, si algo falla, muestra error con botón de reintentar en predicciones, riesgo, deuda de sueño, marcas y perfil en vez de quedarse cargando.
+- **Carga general más rápida en todas las pestañas**: la causa era que al abrir la app se lanzaban a la vez dashboard, calendario de tres años, perfil, insights e histórico, compitiendo por solo 3 peticiones simultáneas a Intervals y repitiendo las mismas lecturas. Ahora cada pestaña carga sus datos al abrirla, el calendario pide solo el año visible (y el adyacente en enero/diciembre), las lecturas idénticas en vuelo se deduplican en el servidor, el resumen de Garmin se cachea 5 minutos y chat/calendario/dashboard también tienen timeout con error y reintento en vez de quedarse cargando.
+
 ## Novedades v7.57.0
 
 - **Fuera la gráfica «Sueño · 7 días» de Gráficas**: estaba repetida, porque las barras de horas de sueño ya se ven en «HRV y sueño · 7 días» (y la deuda de sueño sigue en su tarjeta). Se retiran también su ayuda, su entrada en la configuración de tarjetas y el dato de servidor que solo alimentaba esa gráfica; una configuración guardada que la mencione se poda sin romper el orden del resto.
