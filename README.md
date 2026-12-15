@@ -50,6 +50,9 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 | `CHAT_MODEL` | No | Modelo del chat (default `claude-sonnet-5-5`; p. ej. `claude-opus-5-5`) |
 | `CHAT_MONTHLY_CAP_USD` | No | Tope mensual duro de gasto del chat en USD (default 10). Al alcanzarlo el chat se pausa hasta el mes siguiente |
 | `CHAT_PRICES_JSON` | No | Precios por millón de tokens para el contador de gasto, si Anthropic los cambia |
+| `PUSH_VAPID_SUBJECT` | No | Contacto VAPID para Web Push (`mailto:` o URL https del despliegue). Sin ella se usa el origen https de la app al generar las claves |
+| `PUSH_CHECK_INTERVAL_MS` | No | Cada cuánto busca el servidor entrenamientos sin revisar para avisar por push (defecto 600000, 10 min; `off` desactiva la comprobación periódica) |
+| `PUSH_QUIET_HOURS` | No | Horas sin avisos push del formulario, en la zona horaria del atleta (defecto `23-7`; `off` desactiva el silencio nocturno) |
 
 ### Migración a v7.3.0
 
@@ -62,6 +65,11 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.55.0
+
+- **Notificaciones push reales en el móvil (Web Push)**: botón en Perfil para activarlas o desactivarlas en cada dispositivo, con estado visible. Solo dos avisos: entrenamiento terminado con el formulario post-entreno pendiente (comprobación periódica en el servidor, una sola vez por actividad y sin avisar de madrugada) y gasto del chat al acercarse al tope mensual (80/95/100 %, una vez por umbral y mes). Al tocar el aviso se abre la app en Hoy (formulario) o en Chat (gasto).
+- Para recibirlas hay que instalar la app en la pantalla de inicio (PWA) y aceptar el permiso de notificaciones; si el navegador no soporta push, la propia tarjeta lo dice. Las claves VAPID se generan en el servidor y, junto con las suscripciones y los avisos ya enviados, se guardan fuera del repo (comentario wellness de fecha fija, como el perfil); las suscripciones caducadas se limpian solas. Nueva dependencia `web-push`. Variables opcionales: `PUSH_VAPID_SUBJECT`, `PUSH_CHECK_INTERVAL_MS` (defecto 10 min, `off` desactiva la comprobación periódica) y `PUSH_QUIET_HOURS` (defecto `23-7`, `off` desactiva el silencio nocturno).
 
 ## Novedades v7.54.0
 
