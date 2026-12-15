@@ -63,6 +63,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.46.0
+
+- **Botón «Nuevo evento» más pequeño** y con aire alrededor en Calendario y Entrenos, sin casi tocar la fila de navegación del mes.
+- **Carga y riesgo sin frescura**: quedan monotonía, tensión, carga de 7 días y días sin descanso, más molestias. La frescura sigue en Hoy como palabra visual y en la tarjeta Forma · Fatiga · Frescura con su dato TSB numérico.
+- **Indicador de última actualización** bajo el título del panel: cuándo leyó el servidor por última vez datos de Garmin («Garmin actualizado hace X min · hora»). Si Garmin no responde se dice y se muestra la última lectura buena y la de Intervals; sin clave de Garmin se muestra la de Intervals etiquetada como tal. La hora es la de la lectura en el servidor de los datos que se están viendo, no la de sincronización del reloj.
+
 ## Novedades v7.45.0
 
 - **Carga y riesgo que se entiende sin abrir la ayuda**: cada métrica (monotonía, tensión, carga de 7 días, días sin descanso, tirada larga, frescura y molestias) lleva estado con color —Bien, Atención o Alto— y una frase corta de qué significa ese valor; tensión y carga se interpretan frente a la semana anterior. La ayuda «?» recoge los rangos de referencia de cada métrica y de los puntos de factores.

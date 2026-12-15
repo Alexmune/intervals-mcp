@@ -638,13 +638,18 @@ body:not([data-view="graficas"]) #cfgBtn{display:none!important}
 .risk-pain{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .risk-pain h3{margin:0 0 8px;font-size:10px;font-weight:850;letter-spacing:.1em;text-transform:uppercase;color:var(--mut2)}
 @media(max-width:640px){.risk-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.risk-metric{padding:9px 10px}.risk-metric-value{font-size:16px}}
+/* v7.46.0: botón nuevo evento más pequeño con aire, indicador de actualización */
+.cal-head{margin-bottom:10px}
+.cal-head h2{margin:0}
+.new-event-btn{min-height:36px;height:36px;padding:5px 11px;border-radius:10px;font-size:12.5px;line-height:1;flex:0 0 auto}
+.updated-at{margin-top:3px;color:var(--mut2);font-size:11.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
 <div class="row"><input id="tok" type="password" placeholder="Token" style="flex:1"><button id="go">Entrar</button></div>
 <p id="lerr" class="err"></p></div>
 <div id="app" hidden>
-<header><div><div class="eyebrow">Entrenamiento</div><h1>Tu panel</h1></div><button id="cfgBtn" title="Configurar gráficas" aria-label="Configurar gráficas" hidden>⚙️</button></header>
+<header><div><div class="eyebrow">Entrenamiento</div><h1>Tu panel</h1><div class="updated-at" id="updatedAt" hidden></div></div><button id="cfgBtn" title="Configurar gráficas" aria-label="Configurar gráficas" hidden>⚙️</button></header>
 <nav><div class="inner">
 <button data-view="hoy" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Hoy</span></button><button data-view="graficas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Gráficas</span></button>
 <button data-view="entrenos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17c3-1 4-7 8-7 3 0 3 4 8 3"/><path d="M4 21h16"/></svg><span>Entrenos</span></button><button data-view="calendario"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Calendario</span></button><button data-view="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg><span>Chat</span></button><button data-view="perfil"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg><span>Perfil</span></button>
@@ -817,7 +822,7 @@ const HELP={
  'zonas-detalle':['Tiempo en zonas de FC','<p>Minutos y porcentaje de esta sesión en cada zona de frecuencia cardiaca.</p><ul><li><b>Z1–Z2:</b> trabajo suave y aeróbico.</li><li><b>Z3:</b> intensidad media sostenida.</li><li><b>Z4–Z5:</b> esfuerzo alto o muy alto.</li><li><b>Qué mirar:</b> si el reparto coincide con el objetivo de la sesión.</li></ul>'],
  'deriva':['Deriva cardiaca','<p>También llamada desacoplamiento aeróbico. Compara tu eficiencia ritmo/frecuencia cardiaca de la primera mitad de la tirada con la segunda: si en la segunda necesitas más pulsaciones para el mismo ritmo (ajustado por pendiente), hay deriva.</p><ul><li><b>Menos del 5 %:</b> buena señal, base aeróbica sólida a ese ritmo.</li><li><b>5–8 %:</b> deriva moderada, habitual con calor o fatiga acumulada.</li><li><b>Más del 8 %:</b> deriva alta; puede influir calor, deshidratación, fatiga o un ritmo por encima de tu nivel aeróbico.</li><li><b>Qué mirar:</b> la tendencia entre tiradas parecidas, no una sesión aislada.</li></ul>'],
  'objetivos':['Cuenta atrás de objetivos','<p>Días que faltan para tus objetivos del perfil y las carreras del calendario, con la fase genérica de preparación y el próximo hito.</p><ul><li><b>Base:</b> volumen y consistencia.</li><li><b>Específico:</b> sesiones clave a ritmo objetivo.</li><li><b>Taper:</b> bajar volumen y llegar fresco.</li><li><b>Qué mirar:</b> si el objetivo no aparece, añade su fecha en tu perfil.</li></ul>'],
- 'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza carga, descanso, frescura y molestias registradas. No diagnostica: sirve para decidir si conviene vigilar o suavizar.</p><ul><li><b>Puntos de factores:</b> suma de señales; 0 sin factores, menos de 1,5 factores leves, de 1,5 a menos de 3 ámbar y 3 o más rojo.</li><li><b>Monotonía:</b> variedad de la carga diaria. Hasta 1,5 bien; 1,5–2 atención; más de 2 alto, faltan días fáciles reales.</li><li><b>Tensión:</b> carga de 7 días × monotonía. No tiene un límite universal: se interpreta frente a tu semana anterior; subir más del 30 % suma riesgo.</li><li><b>Carga 7 días:</b> suma de carga de la semana. Tampoco hay un máximo universal; importa el salto frente a la semana anterior.</li><li><b>Sin descanso:</b> días seguidos con actividad. Hasta 6 bien; 7–9 atención; 10 o más alto.</li><li><b>Tirada larga:</b> su peso en el volumen semanal. Hasta el 30 % bien; 30–40 % atención; más del 40 % alto.</li><li><b>Frescura (TSB):</b> muy fresco &gt;15; fresco 5–15; neutro −10 a 5; cargado −25 a −10; muy cargado &lt;−25.</li><li><b>Molestias:</b> máximo registrado en 28 días. 0–2 bien; 3–4 leve; 5–6 atención; 7–10 alto.</li></ul>'],
+ 'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza carga, descanso y molestias registradas. No diagnostica: sirve para decidir si conviene vigilar o suavizar.</p><ul><li><b>Puntos de factores:</b> suma de señales; 0 sin factores, menos de 1,5 factores leves, de 1,5 a menos de 3 ámbar y 3 o más rojo.</li><li><b>Monotonía:</b> variedad de la carga diaria. Hasta 1,5 bien; 1,5–2 atención; más de 2 alto, faltan días fáciles reales.</li><li><b>Tensión:</b> carga de 7 días × monotonía. No tiene un límite universal: se interpreta frente a tu semana anterior; subir más del 30 % suma riesgo.</li><li><b>Carga 7 días:</b> suma de carga de la semana. Tampoco hay un máximo universal; importa el salto frente a la semana anterior.</li><li><b>Sin descanso:</b> días seguidos con actividad. Hasta 6 bien; 7–9 atención; 10 o más alto.</li><li><b>Tirada larga:</b> su peso en el volumen semanal. Hasta el 30 % bien; 30–40 % atención; más del 40 % alto.</li><li><b>Molestias:</b> máximo registrado en 28 días. 0–2 bien; 3–4 leve; 5–6 atención; 7–10 alto.</li></ul>'],
  'deuda-sueno':['Deuda de sueño','<p>Diferencia acumulada entre lo dormido y tu objetivo en los últimos 7 días con registro. Dormir de más un día compensa solo en parte.</p><ul><li><b>Deuda pequeña:</b> semana razonable.</li><li><b>Deuda creciente:</b> adelanta la hora de acostarte unos días.</li><li><b>Qué mirar:</b> la media y la regularidad, no una noche.</li></ul>'],
  'calculadora':['Calculadora de nutrición','<p>Rangos genéricos de hidratos, líquidos y sodio según distancia, ritmo, temperatura y peso, ajustados por tu tolerancia registrada.</p><ul><li><b>Geles:</b> total de hidratos dividido entre los gramos de cada gel.</li><li><b>Sal:</b> sodio total dividido entre el sodio de cada pastilla.</li><li><b>Qué mirar:</b> entrena la ingesta en tiradas largas antes de competir.</li></ul>'],
  'modo-carrera':['Modo carrera','<p>Guarda el evento como carrera en Intervals y genera parciales por tramo, puntos de gel y checklist del día D.</p><ul><li><b>Salida controlada:</b> primer tramo algo más lento que el objetivo.</li><li><b>Geles:</b> repartidos según hidratos por hora.</li><li><b>Qué mirar:</b> el objetivo manda sobre el parcial si las sensaciones dicen otra cosa.</li></ul>'],
@@ -1064,7 +1069,25 @@ function freshnessState(tsb){
  if(tsb>=-25)return{label:'Cargado',cls:'mid',meaning:'Fatiga reciente acumulada'};
  return{label:'Muy cargado',cls:'high',meaning:'Frescura muy baja; prudencia'};
 }
+let updatedInfo=null,updatedTimer=null;
+function renderUpdated(u){
+ const el=$('updatedAt');if(!el)return;
+ if(u!==undefined)updatedInfo=u;
+ const info=updatedInfo;
+ if(!info||(!info.garmin_at&&!info.intervals_at)){el.hidden=true;return}
+ const rel=iso=>{const mins=Math.max(0,Math.floor((Date.now()-Date.parse(iso))/6e4));
+  const hora=new Date(iso).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+  return (mins<1?'ahora mismo':mins<60?'hace '+mins+' min':mins<1440?'hace '+Math.floor(mins/60)+' h':'el '+new Date(iso).toLocaleDateString('es-ES',{day:'numeric',month:'short'}))+' · '+hora};
+ let txt;
+ if(info.garmin_status==='ok'&&info.garmin_at)txt='Garmin actualizado '+rel(info.garmin_at);
+ else if(info.garmin_status==='error')txt='Garmin no respondió'+(info.garmin_at?' · última lectura '+rel(info.garmin_at):'')+(info.intervals_at?' · Intervals '+rel(info.intervals_at):'');
+ else txt='Intervals actualizado '+rel(info.intervals_at);
+ el.textContent=txt;el.hidden=false;
+ el.title='Última lectura de datos en el servidor'+(info.garmin_at?' · Garmin '+new Date(info.garmin_at).toLocaleString('es-ES'):'')+(info.intervals_at?' · Intervals '+new Date(info.intervals_at).toLocaleString('es-ES'):'');
+ if(!updatedTimer)updatedTimer=setInterval(()=>renderUpdated(),60000);
+}
 function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
+ renderUpdated(d.updated||null);
  const w=d.today||{},f=d.fitness||{},rd=d.readiness||{};
  const color=rd.level==='red'?'var(--red)':rd.level==='amber'?'var(--amb)':'var(--grn)';
  const levelEs={green:'Verde',amber:'Ámbar',red:'Rojo'}[rd.level]||rd.level;
@@ -1099,7 +1122,7 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).map(cap).join(' · ')||'Sin alertas','semaforo'],
   ['HRV hoy',(w.hrv??'—')+' <small>ms</small>','Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—'),'hrv'],
   ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm','sueno-hoy'],
-  ['Forma · Fatiga · Frescura',(f.ctl==null?'—':Math.round(f.ctl))+' / '+(f.atl==null?'—':Math.round(f.atl))+' / '+(f.tsb==null?'—':freshnessState(f.tsb).label),'CTL · ATL · Estado de frescura','forma-hoy'],
+  ['Forma · Fatiga · Frescura',(f.ctl==null?'—':Math.round(f.ctl))+' / '+(f.atl==null?'—':Math.round(f.atl))+' / '+(f.tsb==null?'—':Math.round(f.tsb)),'CTL · ATL · TSB','forma-hoy'],
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras')],
  ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
  const dates=d.wellness.map(x=>x.date.slice(5));const w7=d.wellness.slice(-7),w14=d.wellness.slice(-14);
@@ -1332,11 +1355,6 @@ function renderRisk(rp){
    :['good','Bien','Peso razonable dentro de la semana'];
   cards.push(riskMetric('Tirada larga',numEs(m.longest_km,1)+' km',s[0],s[1],
    share!=null?'Es el '+share+' % de tu volumen semanal':'Tirada más larga de la semana'));
- }
- if(m.tsb!=null){
-  const fr=freshnessState(m.tsb);
-  cards.push(riskMetric('Frescura',fr.label,fr.cls,fr.cls==='good'?'Bien':fr.cls==='neutral'?'Neutro':fr.cls==='mid'?'Atención':'Alto',
-   fr.meaning+' (TSB '+numEs(m.tsb,1)+')'));
  }
  const pain=(rp.pain_zones||[]).map(z=>{
   const s=z.max>=7?['high','Alto']:z.max>=5?['mid','Atención']:z.max>=3?['mid','Leve']:['good','Bien'];
