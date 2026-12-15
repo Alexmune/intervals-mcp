@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.38.0");
+  assert.equal(h.version, "7.39.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -522,12 +522,22 @@ test("perfil editable: se guarda, se lee por API y por la herramienta MCP", asyn
   const noAuth = await fetch(`${base}/api/profile`);
   assert.equal(noAuth.status, 401);
   const r = await fetch(`${base}/api/profile`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ profile: { objetivo_principal: "Mejorar 10K", notas: "Dormir 7h30" } }) });
+    body: JSON.stringify({ profile: { objetivo_principal: "Mejorar 10K", peso_kg: "70",
+      fc_max: "190", lthr: "170", cs: "4:10/km", notas: "Dormir 7h30" } }) });
   assert.equal(r.status, 200);
   const d = await (await fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   assert.equal(d.profile.objetivo_principal, "Mejorar 10K");
+  assert.equal(d.profile.peso_kg, "70");
+  // get_app_profile devuelve el perfil completo con etiquetas, marca lo vacío
+  // y declara que manda sobre instrucciones/memoria si hay contradicción.
   const tool = await callTool("get_app_profile");
-  assert.match(tool.text, /Mejorar 10K/);
+  assert.match(tool.text, /fuente de verdad/);
+  assert.match(tool.text, /Objetivo principal: Mejorar 10K/);
+  assert.match(tool.text, /Peso \(kg\): 70/);
+  assert.match(tool.text, /FC máxima \(ppm\): 190/);
+  assert.match(tool.text, /LTHR \(ppm\): 170/);
+  assert.match(tool.text, /Velocidad crítica \(ritmo\): 4:10\/km/);
+  assert.match(tool.text, /Lesiones \/ molestias a vigilar: \(sin rellenar\)/);
 });
 
 test("insights: predicciones 5K/10K/media/maratón y marcas", async () => {
@@ -538,6 +548,12 @@ test("insights: predicciones 5K/10K/media/maratón y marcas", async () => {
   assert.ok(d.predictions.every(p => p.secs > 0 && p.low < p.secs && p.high > p.secs));
   assert.ok(d.predictions[3].secs > d.predictions[2].secs);
   assert.ok(d.best_efforts.length > 0);
+  // Cada marca lleva la actividad donde se consiguió, para abrir su detalle.
+  for (const b of d.best_efforts) {
+    assert.ok(b.activity_id, `marca de ${b.distance_m} m sin actividad de origen`);
+    assert.ok(b.activity_name, `marca de ${b.distance_m} m sin nombre de actividad`);
+    assert.ok(b.date);
+  }
 });
 
 test("zonas de FC por actividad y en el perfil", async () => {
@@ -717,10 +733,18 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
       try { const r = await fetch(`${base2}/health`); if (r.ok) break; } catch (_) {}
       await new Promise(r => setTimeout(r, 100));
     }
-    // Subida de archivo de contexto (genérico) y lectura para editar
+    // Perfil de la app guardado: el chat debe leerlo automáticamente y
+    // tratarlo como fuente de verdad frente a los archivos de contexto.
+    const prof = await fetch(`${base2}/api/profile`, { method: "POST", headers: auth,
+      body: JSON.stringify({ profile: { objetivo_principal: "Objetivo de ejemplo",
+        peso_kg: "70", fc_max: "190", lthr: "170", cs: "4:10/km",
+        lesiones: "Molestia genérica de ejemplo" } }) });
+    assert.equal(prof.status, 200);
+    // Subida de archivo de contexto (genérico, con un peso contradictorio a
+    // propósito) y lectura para editar
     const up = await fetch(`${base2}/api/chat/context`, { method: "POST", headers: auth,
       body: JSON.stringify({ name: "instrucciones-ejemplo.md",
-        content: "# Entrenador de ejemplo\nRegla genérica: rodajes por frecuencia cardiaca." }) });
+        content: "# Entrenador de ejemplo\nRegla genérica: rodajes por frecuencia cardiaca.\nPeso antiguo en instrucciones: 80 kg." }) });
     assert.equal(up.status, 200);
     const st1 = await (await fetch(`${base2}/api/chat/state`, { headers: auth })).json();
     assert.equal(st1.configured, true);
@@ -747,6 +771,14 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
     assert.ok(first.tools.some(t => t.name === "create_events" && t.input_schema.properties.events));
     assert.match(JSON.stringify(first.system), /Regla genérica/);
     assert.ok(JSON.stringify(first.system).includes("cache_control"));
+    // El sistema lleva el perfil de la app y la regla de fuente de verdad:
+    // el peso del perfil (70) manda sobre el de las instrucciones (80).
+    const systemText = JSON.stringify(first.system);
+    assert.match(systemText, /Perfil del atleta \(app, fuente de verdad\)/);
+    assert.match(systemText, /Peso \(kg\): 70/);
+    assert.match(systemText, /FC máxima \(ppm\): 190/);
+    assert.match(systemText, /Molestia genérica de ejemplo/);
+    assert.match(systemText, /manda el perfil de la app/);
     // El resultado de la herramienta llegó de vuelta al modelo
     assert.match(JSON.stringify(anthropicRequests[1].messages), /SEMÁFORO/);
 
