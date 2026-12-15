@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.55.0");
+  assert.equal(h.version, "7.56.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1423,7 +1423,7 @@ test("v7.49: perfil deduplicado con migración, Garmin y fechas en español", as
   const page = await (await fetch(`${base}/app`)).text();
   assert.ok(!page.includes('body:not([data-view="graficas"]) #cfgBtn'),
     "la regla antigua que ocultaba el ⚙ en Hoy debe desaparecer");
-  assert.ok(page.includes('body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn'));
+  assert.ok(page.includes('body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]) #cfgBtn'));
   for (const needle of ["profile-auto", "function autoSizeProfileField",
     "function autoSizeProfileForm", "garminProfileRows", "Sin datos de Garmin"])
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
@@ -1760,4 +1760,22 @@ test("v7.55: push real de formulario una vez y gasto por umbrales una vez al mes
     await new Promise(r => anthropic.close(r));
     await new Promise(r => pushReceiver.close(r));
   }
+});
+
+test("v7.56: configuración de paneles en Perfil", async () => {
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ['id="profileCfgCard"', 'id="profileCfgPanel"',
+      "function applyProfileCfg", "profile_cfg", "profile_order",
+      "profile_section_order", 'data-profile-id="marcas"',
+      'data-profile-id="push"', 'data-profile-id="perfil"',
+      "data-profile-section=", "PROFILE_SECTION_IDS",
+      "Configurar paneles de perfil"])
+    assert.ok(page.includes(needle), `falta en la página: ${needle}`);
+  // El perfil siempre se ve (lápiz accesible) aunque se oculten secciones.
+  assert.ok(page.includes("delete cfg.perfil")
+    && page.includes("id!=='perfil'&&cfg[id]===false"),
+    "el panel del perfil no se puede ocultar");
+  assert.ok(page.includes("$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy'&&v!=='perfil'"),
+    "el ⚙ se ve en Hoy, Gráficas y Perfil");
+  assert.ok(page.includes('id="editProfile"'), "el lápiz de edición sigue presente");
 });

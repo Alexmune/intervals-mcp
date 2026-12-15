@@ -697,7 +697,7 @@ body.detail-on{overflow:hidden}
 .prep-select{max-width:100%}
 </style><style>
 /* v7.49.0: perfil deduplicado, Garmin en el perfil y engranaje en Hoy */
-body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!important}
+body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]) #cfgBtn{display:none!important}
 .cfg-sub{padding-left:28px}
 .cfg-sub label{color:var(--mut);font-size:13px}
 .profile-section{margin-top:14px}
@@ -824,13 +824,15 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 </section>
 </div>
 <div class="view" id="view-perfil">
-<section class="card" data-help="marcas"><h2>Mejores marcas recientes</h2><div id="best"><p class="sub">Cargando…</p></div></section>
-<section class="card" id="pushCard"><h2>Notificaciones push</h2>
+<section class="card" id="profileCfgCard" hidden><h2>Configurar paneles de perfil</h2>
+<p class="sub" style="margin:0 0 8px">Marca cuáles se ven y usa las flechas para cambiar su orden. El perfil del atleta siempre se ve para poder editarlo; oculta sus secciones si quieres.</p><div id="profileCfgPanel"></div></section>
+<section class="card" data-help="marcas" data-profile-id="marcas"><h2>Mejores marcas recientes</h2><div id="best"><p class="sub">Cargando…</p></div></section>
+<section class="card" id="pushCard" data-profile-id="push"><h2>Notificaciones push</h2>
 <p class="sub">Avisos reales en este móvil, solo dos: cuando termines un entrenamiento y quede el formulario post-entreno por rellenar, y cuando el gasto del chat se acerque a tu tope mensual.</p>
 <p class="sub">Para recibirlas instala primero la app en la pantalla de inicio y acepta el permiso de notificaciones.</p>
 <div class="row" style="align-items:center"><button id="pushBtn">Activar notificaciones push</button><span class="sub" id="pushStatus">Comprobando…</span></div>
 <p class="sub" id="pushMsg" style="margin-top:6px"></p></section>
-<section class="card"><h2>Perfil del atleta</h2>
+<section class="card" id="profileCard" data-profile-id="perfil"><h2>Perfil del atleta</h2>
 <p class="sub" style="margin:0 0 6px">Todos tus datos como inputs de la app, clasificados por secciones y editables en todo momento. Tu entrenador los lee de aquí en cada conversación.</p>
 <div id="profileView" class="profile-view"><p class="sub">Cargando…</p></div>
 <div id="profileForm" hidden></div>
@@ -1336,6 +1338,11 @@ const PROFILE_SECTIONS=[
  ['Preferencias y entrenador',[['preferencias_entrenamiento','Preferencias de entrenamiento','textarea'],
   ['notas','Notas e instrucciones para el entrenador','textarea']]]];
 const PROFILE_FIELDS=PROFILE_SECTIONS.flatMap(([,fields])=>fields);
+// Identificadores estables de cada sección para la configuración de
+// paneles de Perfil (mostrar/ocultar y reordenar en la vista; el editor
+// siempre muestra todas para poder rellenarlas).
+const PROFILE_SECTION_IDS=['datos-basicos','fisiologia','objetivos','disponibilidad',
+ 'lesiones','nutricion','sueno','material','preferencias'];
 let appProfile=null;let appGarmin=null;
 // Vista limpia de solo lectura por secciones: etiqueta y valor, sin cajas.
 // Lo vacío se muestra como "Sin rellenar"; el lápiz de abajo abre el editor.
@@ -1351,14 +1358,15 @@ function garminProfileRows(){
 }
 function renderProfileView(){
  const prof=appProfile||{};
- $('profileView').innerHTML=PROFILE_SECTIONS.map(([title,fields])=>
-  '<div class="profile-section"><h3>'+esc(title)+'</h3>'
+ $('profileView').innerHTML=PROFILE_SECTIONS.map(([title,fields],i)=>
+  '<div class="profile-section" data-profile-section="'+PROFILE_SECTION_IDS[i]+'"><h3>'+esc(title)+'</h3>'
   +fields.map(([k,label])=>{
    const v=String(prof[k]??'').trim();
    return '<div class="profile-row"><span>'+esc(label)+'</span>'
     +(v?'<b>'+esc(v)+'</b>':'<b class="empty">Sin rellenar</b>')+'</div>'}).join('')
   +(title==='Fisiología y umbrales'?garminProfileRows():'')
   +'</div>').join('');
+ applyProfileCfg();
 }
 // Cada campo crece con su contenido: sin scroll interno ni huecos enormes.
 function autoSizeProfileField(el,min=42){if(!el)return;el.style.height='auto';el.style.height=Math.max(min,el.scrollHeight+2)+'px'}
@@ -1943,7 +1951,7 @@ $('cnext').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMon
 $('ctoday').onclick=()=>{calState.cursor=new Date();loadCal()};
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
-function showView(v){document.body.classList.toggle('chat-on',v==='chat');document.body.dataset.view=v;$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy';$('cfgBtn').title=v==='hoy'?'Configurar tarjetas de inicio':'Configurar gráficas';$('cfgBtn').setAttribute('aria-label',$('cfgBtn').title);if(v!=='graficas')$('cfgCard').hidden=true;if(v!=='hoy')$('homeCfgCard').hidden=true;
+function showView(v){document.body.classList.toggle('chat-on',v==='chat');document.body.dataset.view=v;$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy'&&v!=='perfil';$('cfgBtn').title=v==='hoy'?'Configurar tarjetas de inicio':v==='perfil'?'Configurar paneles de perfil':'Configurar gráficas';$('cfgBtn').setAttribute('aria-label',$('cfgBtn').title);if(v!=='graficas')$('cfgCard').hidden=true;if(v!=='hoy')$('homeCfgCard').hidden=true;if(v!=='perfil')$('profileCfgCard').hidden=true;
  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
  if(v==='graficas')requestAnimationFrame(()=>autoSizeProfileField($('prepNotes'),64));
@@ -2691,10 +2699,72 @@ function applyChartCfg(){
   panel.appendChild(row);
  });
 }
+// Configuración de paneles de Perfil (v7.56.0): mostrar/ocultar y
+// reordenar mejores marcas, notificaciones push y el perfil del atleta,
+// y cada sección del perfil por separado, como en Hoy y Gráficas. El
+// panel del perfil siempre se ve (su lápiz de edición queda accesible
+// aunque se oculten todas sus secciones) y el editor muestra siempre
+// todas las secciones. Preferencia en el dispositivo.
+const PROFILE_PANELS=[['marcas','Mejores marcas recientes'],
+ ['push','Notificaciones push'],['perfil','Perfil del atleta']];
+function applyProfileCfg(){
+ const view=$('view-perfil');if(!view)return;
+ let cfg={};try{cfg=JSON.parse(localStorage.getItem('profile_cfg')||'{}')}catch(_){}
+ delete cfg.perfil; // el perfil siempre se ve: el lápiz queda accesible
+ const normOrder=(key,ids)=>{let o=[];try{o=JSON.parse(localStorage.getItem(key)||'[]')}catch(_){}
+  return [...o.filter(id=>ids.includes(id)),...ids.filter(id=>!o.includes(id))]};
+ let order=normOrder('profile_order',PROFILE_PANELS.map(b=>b[0]));
+ let sectionOrder=normOrder('profile_section_order',PROFILE_SECTION_IDS);
+ const save=()=>{localStorage.setItem('profile_cfg',JSON.stringify(cfg));
+  localStorage.setItem('profile_order',JSON.stringify(order));
+  localStorage.setItem('profile_section_order',JSON.stringify(sectionOrder))};
+ save();
+ for(const id of order){
+  const sec=view.querySelector(':scope > [data-profile-id="'+id+'"]');
+  if(!sec)continue;
+  sec.style.display=id!=='perfil'&&cfg[id]===false?'none':'';
+  view.appendChild(sec);
+ }
+ const pv=$('profileView');
+ if(pv)for(const id of sectionOrder){
+  const sec=pv.querySelector(':scope > [data-profile-section="'+id+'"]');
+  if(!sec)continue;
+  sec.style.display=cfg['sec-'+id]===false?'none':'';
+  pv.appendChild(sec);
+ }
+ const panel=$('profileCfgPanel');if(!panel)return;
+ panel.innerHTML='';
+ const rowFor=(id,title,i,list,setList,sub,lock)=>{
+  const row=document.createElement('div');row.className='cfg-row'+(sub?' cfg-sub':'');
+  const lab=document.createElement('label');
+  const cb=document.createElement('input');cb.type='checkbox';cb.checked=lock||cfg[id]!==false;
+  cb.disabled=!!lock;
+  cb.setAttribute('aria-label','Mostrar '+title);
+  cb.onchange=()=>{cfg[id]=cb.checked;save();applyProfileCfg()};
+  lab.append(cb,document.createTextNode(title));
+  const move=(dir,label)=>{
+   const b=document.createElement('button');b.type='button';b.className='ghost cfg-move';
+   b.textContent=label;b.disabled=dir<0?i===0:i===list.length-1;
+   b.setAttribute('aria-label',(dir<0?'Subir ':'Bajar ')+title);
+   b.onclick=()=>{const next=[...list];const j=i+dir;[next[i],next[j]]=[next[j],next[i]];
+    setList(next);save();applyProfileCfg()};
+   return b};
+  row.append(lab,move(-1,'↑'),move(1,'↓'));
+  panel.appendChild(row);
+ };
+ order.forEach((id,i)=>{
+  rowFor(id,PROFILE_PANELS.find(b=>b[0]===id)[1],i,order,v=>order=v,false,id==='perfil');
+  if(id==='perfil')sectionOrder.forEach((sid,j)=>{
+   const title=PROFILE_SECTIONS[PROFILE_SECTION_IDS.indexOf(sid)][0];
+   rowFor('sec-'+sid,title,j,sectionOrder,v=>sectionOrder=v,true,false);
+  });
+ });
+}
 $('cfgBtn').onclick=()=>{const v=document.body.dataset.view||'hoy';
  if(v==='hoy'){$('homeCfgCard').hidden=!$('homeCfgCard').hidden;applyHomeCfg()}
+ else if(v==='perfil'){$('profileCfgCard').hidden=!$('profileCfgCard').hidden;applyProfileCfg()}
  else{$('cfgCard').hidden=!$('cfgCard').hidden;applyChartCfg()}};
-setTimeout(()=>{applyChartCfg();applyHomeCfg()},1500);
+setTimeout(()=>{applyChartCfg();applyHomeCfg();applyProfileCfg()},1500);
 $('editProfile').onclick=()=>setProfileEditing(true);
 $('cancelProfile').onclick=()=>setProfileEditing(false);
 let ptrY=null;

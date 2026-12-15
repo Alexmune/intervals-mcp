@@ -175,8 +175,8 @@ for (const phrase of ["Carga variada, con días fáciles", "Carga × monotonía"
 check(html.includes("d+(d===1?' día':' días')"),
   "«Sin descanso» debe decir 1 día, no 1 días");
 // Engranaje solo donde configura: Gráficas, con doble defensa.
-check(html.includes('body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!important}'),
-  "El ⚙ debe estar oculto por CSS fuera de Hoy y Gráficas");
+check(html.includes('body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]) #cfgBtn{display:none!important}'),
+  "El ⚙ debe estar oculto por CSS fuera de Hoy, Gráficas y Perfil");
 check(html.includes("document.body.dataset.view=v"),
   "showView debe marcar la pestaña activa en body[data-view]");
 // Botón de nuevo evento compacto con target razonable y aire alrededor:
@@ -268,8 +268,8 @@ check(!html.includes("intervalsProfile") && !html.includes("(Intervals)"),
 // campos del perfil que crecen con el contenido y filas Garmin.
 check(!html.includes('body:not([data-view="graficas"]) #cfgBtn'),
   "La regla antigua que oculta el ⚙ fuera de Gráficas no debe volver (oculta Hoy)");
-check(html.includes('body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn'),
-  "El ⚙ debe ocultarse solo fuera de Hoy y Gráficas");
+check(html.includes('body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]) #cfgBtn'),
+  "El ⚙ debe ocultarse solo fuera de Hoy, Gráficas y Perfil");
 check(html.includes("profile-auto") && html.includes("function autoSizeProfileField")
   && html.includes("el.oninput=()=>autoSizeProfileField(el)"),
   "Los campos del perfil deben crecer con su contenido al abrir y al teclear");
@@ -360,3 +360,25 @@ if (problems.length) {
 }
 console.log("Auditoría de solapes: OK (defensas presentes; "
   + "para el layout real ejecuta auditOverlaps() en el navegador a ~390px)");
+
+// v7.56: configuración de paneles en Perfil (mostrar/ocultar y reordenar
+// paneles y secciones; el perfil siempre visible con su lápiz accesible).
+check(html.includes('id="profileCfgCard"') && html.includes('id="profileCfgPanel"')
+  && html.includes("function applyProfileCfg")
+  && html.includes("profile_cfg") && html.includes("profile_order")
+  && html.includes("profile_section_order"),
+  "Falta la configuración de paneles de Perfil (profileCfgCard/applyProfileCfg)");
+for (const id of ["marcas", "push", "perfil"])
+  check(html.includes(`data-profile-id="${id}"`),
+    `El panel ${id} de Perfil debe entrar en la configuración (data-profile-id)`);
+check(html.includes("data-profile-section=") && html.includes("PROFILE_SECTION_IDS"),
+  "Cada sección del perfil debe poder ocultarse/reordenarse");
+check(html.includes("delete cfg.perfil")
+  && html.includes("id!=='perfil'&&cfg[id]===false"),
+  "El panel del perfil siempre se ve: el lápiz queda accesible");
+check(html.indexOf('id="profileCfgCard"') < html.indexOf('id="best"')
+  && html.includes('id="editProfile"'),
+  "La configuración de Perfil va arriba y el lápiz sigue en su panel");
+check(html.includes("Configurar paneles de perfil")
+  && html.includes("if(v!=='perfil')$('profileCfgCard').hidden=true"),
+  "El ⚙ en Perfil abre su configuración y se cierra al salir");

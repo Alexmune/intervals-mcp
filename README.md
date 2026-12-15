@@ -66,6 +66,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.56.0
+
+- **Configuración de paneles en Perfil**: el engranaje ⚙ también aparece en Perfil, como en Hoy y Gráficas, para mostrar/ocultar y reordenar sus paneles (mejores marcas, notificaciones push y perfil del atleta) y cada sección del perfil por separado, con la preferencia guardada en el dispositivo. El panel del perfil siempre se ve, para que el lápiz de edición quede accesible aunque se oculten todas sus secciones; el editor sigue mostrando todas las secciones para poder rellenarlas.
+
 ## Novedades v7.55.0
 
 - **Notificaciones push reales en el móvil (Web Push)**: botón en Perfil para activarlas o desactivarlas en cada dispositivo, con estado visible. Solo dos avisos: entrenamiento terminado con el formulario post-entreno pendiente (comprobación periódica en el servidor, una sola vez por actividad y sin avisar de madrugada) y gasto del chat al acercarse al tope mensual (80/95/100 %, una vez por umbral y mes). Al tocar el aviso se abre la app en Hoy (formulario) o en Chat (gasto).
