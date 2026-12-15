@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.45.0");
+  assert.equal(h.version, "7.46.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -604,6 +604,11 @@ test("Garmin: Body Battery al despertar distinto del actual y sueño 7h59m -> 8h
     const d = await (await fetch(`${base2}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
     assert.equal(d.garmin.body_battery_wake_pct, 42, "al despertar = primera muestra tras fin del sueño");
     assert.equal(d.garmin.body_battery_pct, 90, "actual = última muestra");
+    assert.equal(d.updated.garmin_status, "ok", "Garmin respondió en esta carga");
+    assert.ok(Math.abs(Date.now() - Date.parse(d.updated.garmin_at)) < 60000,
+      "garmin_at es la hora de la última lectura correcta de Garmin");
+    assert.ok(Math.abs(Date.now() - Date.parse(d.updated.intervals_at)) < 60000,
+      "intervals_at es la hora de la última lectura correcta de Intervals");
     assert.ok(d.readiness.reasons.some(r => r.includes("Body Battery al despertar 42%")),
       "el semáforo usa el valor al despertar, no el actual");
     // get_garmin_health: sueño 7h59m40s debe formatearse 8h00, nunca 7h60
@@ -1184,6 +1189,10 @@ test("v7.44/v7.45: riesgo interpretado, deuda de sueño, objetivos, calculadora 
   assert.ok(dash.goals.some(g => g.source === "perfil" && g.days === 35 && g.phase));
   assert.ok(dash.goals.some(g => g.source === "calendario" && g.days === 21));
   assert.equal(dash.compare_activities, undefined, "comparador retirado en v7.45");
+  assert.equal(dash.updated.garmin_status, "sin_clave", "sin clave de Garmin se dice, no se inventa");
+  assert.equal(dash.updated.garmin_at, null);
+  assert.ok(Math.abs(Date.now() - Date.parse(dash.updated.intervals_at)) < 60000,
+    "intervals_at reciente tras cargar el dashboard");
 
   // Calculadora de nutrición: 21,1 km a 5:00/km, geles de 25 g.
   const calc = await (await fetch(`${base}/api/fueling-calc`, { method: "POST", headers: auth,
@@ -1248,10 +1257,13 @@ test("v7.44/v7.45: riesgo interpretado, deuda de sueño, objetivos, calculadora 
   for (const needle of ['data-chart-id="riesgo"', 'data-chart-id="deuda-sueno"',
     'id="goalsCard"', 'id="fcCalc"', "evRaceMode", "Modo carrera",
     "function freshnessState", "function riskMetric", "Frescura <b>",
-    "Carga variada, con días fáciles", "new-event-btn"])
+    "Carga variada, con días fáciles", "new-event-btn", 'id="updatedAt"',
+    "function renderUpdated", "Garmin actualizado", "Garmin no respondió",
+    "Intervals actualizado", "'CTL · ATL · TSB'"])
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
   for (const gone of ['data-chart-id="eficiencia"', 'id="compareBox"',
     "<h2>Eficiencia aeróbica histórica</h2>", "<h2>Comparador de entrenos</h2>",
+    "riskMetric('Frescura'", "'CTL · ATL · Estado de frescura'",
     "'<span class=\"chip\">TSB <b>'"])
     assert.ok(!page.includes(gone), `debe desaparecer ${gone} en v7.45`);
 });
