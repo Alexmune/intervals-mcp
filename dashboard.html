@@ -450,12 +450,38 @@ body.chat-on main{padding-top:72px;padding-bottom:16px}
 .ev-sports{gap:6px;margin:10px 0}.ev-sports button{min-height:56px}
 .ev-grid{gap:9px}.ev-block{padding:11px;border-radius:15px}.ev-blocks{gap:8px}
 .ev-preview{margin-top:12px;padding:11px}.ev-actions{margin-top:13px}
-.has-help{position:relative}.has-help>h2,.has-help .chart-head h3{padding-right:42px}
-.help-btn{position:absolute;top:10px;right:10px;z-index:6;width:34px;height:34px;min-height:34px;padding:0;
+.cfg-row{display:flex;align-items:center;gap:9px;padding:5px 0;font-size:13.5px}
+.cfg-row label{flex:1;display:flex;align-items:center;gap:9px;min-width:0;cursor:pointer}
+.cfg-row input{width:19px;height:19px;flex:0 0 auto}
+.cfg-move{width:38px;height:38px;min-height:38px;padding:0;border-radius:11px;font-size:16px;flex:0 0 auto}
+.cfg-move:disabled{opacity:.32}
+.best-list{display:grid;gap:7px}
+.best-row{display:grid;grid-template-columns:64px 76px 1fr auto;align-items:center;gap:9px;width:100%;
+ text-align:left;padding:9px 11px;border-radius:14px;background:#ffffff07;border:1px solid var(--line)}
+.best-row .bd{font-weight:850}.best-row .bt{font-weight:850;color:var(--acc)}
+.best-row .ba{min-width:0;color:var(--mut);font-size:12.5px;line-height:1.35}
+.best-row .ba b{display:block;color:var(--txt);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.best-row .bp{color:var(--mut);font-size:12.5px;white-space:nowrap}
+.profile-view{display:grid;gap:0}
+.profile-row{display:grid;grid-template-columns:minmax(118px,38%) 1fr;gap:12px;padding:8px 0;
+ border-bottom:1px solid var(--line);font-size:13.5px;align-items:start}
+.profile-row:last-child{border-bottom:0}
+.profile-row span{color:var(--mut)}
+.profile-row b{font-weight:650;white-space:pre-wrap;overflow-wrap:anywhere}
+.profile-row b.empty{color:var(--mut);font-weight:500;font-style:italic}
+.profile-actions{display:flex;gap:9px;align-items:center;margin-top:14px}
+.profile-actions .spacer{flex:1}
+@media(max-width:640px){.best-row{grid-template-columns:56px 68px 1fr}.best-row .bp{display:none}
+ .profile-row{grid-template-columns:minmax(104px,40%) 1fr}}
+.has-help{position:relative}.has-help>h2,.has-help .chart-head h3{padding-right:32px}
+/* Círculo e interrogación pequeños y discretos; el área táctil se amplía
+   con ::after para seguir tocándolo sin dificultad. */
+.help-btn{position:absolute;top:12px;right:12px;z-index:6;width:24px;height:24px;min-height:24px;padding:0;
  border-radius:99px;background:#ffffff0d;border:1px solid var(--line2);color:var(--mut);
- box-shadow:none;font-size:15px;font-weight:850;line-height:1}
+ box-shadow:none;font-size:12px;font-weight:850;line-height:1}
+.help-btn::after{content:"";position:absolute;inset:-10px;border-radius:99px}
 .help-btn:hover{background:#38bdf822;color:var(--txt)}
-.chart-block .help-btn{top:8px;right:0}
+.chart-block .help-btn{top:9px;right:1px}
 .hero .help-btn{top:12px;right:12px}
 .help-backdrop{position:fixed;inset:0;z-index:70;background:#02060cd9;opacity:0;pointer-events:none;transition:opacity .3s var(--ease)}
 .help-backdrop.on{opacity:1;pointer-events:auto}
@@ -488,7 +514,7 @@ body.chat-on main{padding-top:72px;padding-bottom:16px}
  body.chat-on main{padding:4px 4px calc(86px + env(safe-area-inset-bottom))}
  .chat-card{height:calc(100dvh - 92px - env(safe-area-inset-bottom));padding:8px 9px;border-radius:18px}
  .msg{font-size:14px;padding:9px 11px}.chat-msgs{gap:7px}
- .help-btn{top:8px;right:8px}.chart-block .help-btn{top:6px;right:0}
+ .help-btn{top:10px;right:10px}.chart-block .help-btn{top:7px;right:1px}
  .help-sheet{padding:14px 15px calc(15px + env(safe-area-inset-bottom))}
 }
 </style></head><body>
@@ -510,17 +536,18 @@ body.chat-on main{padding-top:72px;padding-bottom:16px}
 </div>
 <div class="view" id="view-graficas">
 <div style="text-align:right"><button id="cfgBtn" title="Configurar gráficas" style="padding:6px 12px;font-size:20px;background:#1a2432;border:1px solid var(--line);border-radius:12px">⚙️</button></div>
-<section class="card" id="cfgCard" hidden><h2>Mostrar gráficas</h2><div id="cfgPanel"></div></section>
-<section class="card" data-help="hrv-sueno"><h2>HRV y sueño · 7 días</h2><div id="ch1"></div></section>
-<section class="card" data-help="forma"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
-<section class="card" data-help="volumen"><h2>Volumen semanal</h2><div id="ch3"></div></section>
-<section class="card" data-help="zonas"><h2>Zonas de FC por semana</h2><div id="zoneWeeks"></div></section>
-<section class="card" data-help="fc-reposo"><h2>FC en reposo · 7 días</h2><div id="resting"></div></section>
-<section class="card" data-help="calorias"><h2>Calorías por semana</h2><div id="calWeeks"></div></section>
-<section class="card" data-help="predicciones"><h2>Evolución de predicciones</h2><div id="predHist"></div></section>
-<section class="card" data-help="vo2"><h2>VO2máx</h2><div id="vo2"></div></section>
-<section class="card" data-help="sueno"><h2>Sueño · 7 días</h2><div id="sleepCh"></div></section>
-<section class="card" data-help="marcas"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
+<section class="card" id="cfgCard" hidden><h2>Configurar gráficas</h2>
+<p class="sub" style="margin:0 0 8px">Marca cuáles se ven y usa las flechas para cambiar su orden.</p><div id="cfgPanel"></div></section>
+<section class="card" data-chart-id="hrv-sueno" data-help="hrv-sueno"><h2>HRV y sueño · 7 días</h2><div id="ch1"></div></section>
+<section class="card" data-chart-id="forma" data-help="forma"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
+<section class="card" data-chart-id="volumen" data-help="volumen"><h2>Volumen semanal</h2><div id="ch3"></div></section>
+<section class="card" data-chart-id="zonas" data-help="zonas"><h2>Zonas de FC por semana</h2><div id="zoneWeeks"></div></section>
+<section class="card" data-chart-id="fc-reposo" data-help="fc-reposo"><h2>FC en reposo · 7 días</h2><div id="resting"></div></section>
+<section class="card" data-chart-id="calorias" data-help="calorias"><h2>Calorías por semana</h2><div id="calWeeks"></div></section>
+<section class="card" data-chart-id="predicciones" data-help="predicciones"><h2>Evolución de predicciones</h2><div id="predHist"></div></section>
+<section class="card" data-chart-id="vo2" data-help="vo2"><h2>VO2máx</h2><div id="vo2"></div></section>
+<section class="card" data-chart-id="sueno" data-help="sueno"><h2>Sueño · 7 días</h2><div id="sleepCh"></div></section>
+<section class="card" data-chart-id="marcas" data-help="marcas"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
 </div>
 <div class="view" id="view-entrenos">
 <section class="card"><div class="cal-head"><h2>Esta semana · planificado</h2><button class="ghost" data-new-event="">＋ Nuevo evento</button></div><div id="week"></div></section>
@@ -590,10 +617,14 @@ body.chat-on main{padding-top:72px;padding-bottom:16px}
 <div class="view" id="view-perfil">
 <section class="card" data-help="predicciones"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
 <section class="card"><h2>App</h2><p class="sub">Añádela a la pantalla de inicio para usarla como app.</p><button onclick="enableNotifs()">Activar notificaciones</button></section>
-<section class="card"><h2>Perfil del atleta</h2><div id="profile"></div>
-<p class="sub">Tus datos y objetivos. Claude los lee directamente.</p>
-<div id="profileForm"></div>
-<div class="row" style="margin-top:12px"><button id="editProfile">✏️ Editar</button><button id="saveProfile" hidden>Guardar perfil</button><span class="sub" id="profileMsg"></span></div></section>
+<section class="card"><h2>Perfil del atleta</h2>
+<p class="sub" style="margin:0 0 6px">Tus datos y objetivos. Tu entrenador los lee de aquí en cada conversación.</p>
+<div id="profileView" class="profile-view"><p class="sub">Cargando…</p></div>
+<div id="profileForm" hidden></div>
+<div class="profile-actions"><span class="sub" id="profileMsg"></span><span class="spacer"></span>
+<button class="ghost" id="cancelProfile" hidden>Cancelar</button>
+<button id="saveProfile" hidden>Guardar perfil</button>
+<button id="editProfile" aria-label="Editar perfil">✏️ Editar</button></div></section>
 </div>
 <div class="view" id="view-calendario">
 <section class="card"><div class="cal-head"><h2>Calendario</h2><button data-new-event="">＋ Nuevo evento</button></div>
@@ -896,7 +927,6 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm','sueno-hoy'],
   ['CTL / ATL / TSB',[f.ctl,f.atl,f.tsb].map(v=>v==null?'—':Math.round(v)).join(' / '),'Forma · Fatiga · Frescura','forma-hoy'],
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras')],
-  ['Peso',w.weight?w.weight+' <small>kg</small>':'—',''],
  ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
  const dates=d.wellness.map(x=>x.date.slice(5));const w7=d.wellness.slice(-7),w14=d.wellness.slice(-14);
  const hrv7=w7.map(x=>x.hrv),sleep7=w7.map(x=>x.sleepSecs?x.sleepSecs/3600:null);
@@ -926,10 +956,10 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
    +'</div></article>'}).join('')
   ||'<p class="sub">Sin entrenamientos esta semana.</p>';
  document.querySelectorAll('[data-act]').forEach(el=>el.onclick=()=>detail(el.dataset.act));
- const p=d.profile||{};
- $('profile').innerHTML='<div class="kv"><div><span>FC máxima</span><b>'+(p.max_hr??'—')+' ppm</b></div><div><span>LTHR</span><b>'+(p.lthr??'—')+' ppm</b></div><div><span>Velocidad crítica</span><b>'+(p.cs_pace||'—')+'</b></div></div>'
- +(p.hr_zones?'<h3>Zonas de FC</h3><div class="sub" id="hrZonesView">'+p.hr_zones.map((u,i)=>'Z'+(i+1)+' ≤'+u).join(' · ')+' ppm</div><div id="hrZonesEdit" hidden>'+p.hr_zones.map((u,i)=>'<label class="sub">Z'+(i+1)+' <input class="hz" value="'+u+'" style="width:64px"></label> ').join('')+'</div>':'')
- +(p.pace_zones?'<h3>Zonas de ritmo (desde CS)</h3><div class="sub">'+String(p.pace_zones)+' /km</div>':'');
+ // Umbrales y zonas configurados en Intervals: se usan como referencia en la
+ // vista de Perfil cuando el campo del perfil está vacío.
+ intervalsProfile=d.profile||{};
+ if(appProfile)renderProfileView();
  showReview(d);loadCal();loadProfile();loadInsights();
 }
 
@@ -1007,20 +1037,46 @@ function showReview(d){
 const PROFILE_FIELDS=[
  ['objetivo_principal','Objetivo principal','text'],['proxima_carrera','Próxima carrera (fecha y distancia)','text'],
  ['objetivos_temporada','Objetivos de la temporada','textarea'],['peso_kg','Peso (kg)','text'],
- ['fc_max','FC máxima','text'],['lthr','LTHR','text'],['cs','Velocidad crítica (ritmo)','text'],
+ ['fc_max','FC máxima (ppm)','text'],['lthr','LTHR (ppm)','text'],['cs','Velocidad crítica (ritmo)','text'],
+ ['zonas_fc','Zonas de FC (límites Z1-Z5, ppm)','text'],
  ['lesiones','Lesiones / molestias a vigilar','textarea'],['protocolos','Protocolos (nutrición, fuerza, sueño…)','textarea'],
  ['disponibilidad','Disponibilidad semanal','textarea'],['notas','Notas para el entrenador','textarea'],['instrucciones','Instrucciones del entrenador','textarea']];
-async function loadProfile(){
- const d=await api('/api/profile');const prof=d.profile||{};
+let appProfile=null,intervalsProfile={};
+// Vista limpia de solo lectura: etiqueta y valor, sin cajas de formulario.
+// Lo vacío se muestra como "Sin rellenar"; el lápiz de abajo abre el editor.
+function renderProfileView(){
+ const prof=appProfile||{},ip=intervalsProfile||{};
+ const fallback={fc_max:ip.max_hr?ip.max_hr+' (Intervals)':'',lthr:ip.lthr?ip.lthr+' (Intervals)':'',
+  cs:ip.cs_pace?ip.cs_pace+' (Intervals)':'',
+  zonas_fc:ip.hr_zones?ip.hr_zones.map((u,i)=>'Z'+(i+1)+' ≤'+u).join(' · ')+' ppm (Intervals)':''};
+ $('profileView').innerHTML=PROFILE_FIELDS.map(([k,label])=>{
+  const v=String(prof[k]??'').trim()||fallback[k]||'';
+  return '<div class="profile-row"><span>'+esc(label)+'</span>'
+   +(v?'<b>'+esc(v)+'</b>':'<b class="empty">Sin rellenar</b>')+'</div>'}).join('')
+  +(ip.pace_zones?'<div class="profile-row"><span>Zonas de ritmo (desde CS)</span><b>'+esc(String(ip.pace_zones))+' /km</b></div>':'');
+}
+function buildProfileForm(){
+ const prof=appProfile||{};
  $('profileForm').innerHTML=PROFILE_FIELDS.map(([k,label,t])=>t==='textarea'
-  ?'<p><label class="sub">'+label+'</label><br><textarea disabled id="pf_'+k+'" rows="3" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0d141e;color:var(--txt)">'+(prof[k]||'')+'</textarea></p>'
-  :'<p><label class="sub">'+label+'</label><br><input disabled id="pf_'+k+'" value="'+(prof[k]||'').replace(/"/g,'&quot;')+'" style="width:100%"></p>').join('');
+  ?'<p><label class="sub">'+esc(label)+'</label><br><textarea id="pf_'+k+'" rows="3" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0d141e;color:var(--txt)">'+esc(prof[k]||'')+'</textarea></p>'
+  :'<p><label class="sub">'+esc(label)+'</label><br><input id="pf_'+k+'" value="'+esc(prof[k]||'')+'" style="width:100%"></p>').join('');
+}
+async function loadProfile(){
+ const d=await api('/api/profile');appProfile=d.profile||{};
+ renderProfileView();
+}
+function setProfileEditing(on){
+ if(on)buildProfileForm();
+ $('profileView').hidden=on;$('profileForm').hidden=!on;
+ $('editProfile').hidden=on;$('saveProfile').hidden=!on;$('cancelProfile').hidden=!on;
+ if(!on)$('profileMsg').textContent='';
 }
 $('saveProfile').onclick=async()=>{
- const profile={};PROFILE_FIELDS.forEach(([k])=>profile[k]=$('pf_'+k).value.trim());const hz=[...document.querySelectorAll('.hz')].map(e=>Number(e.value)).filter(v=>v>0);if(hz.length)profile.zonas_fc=hz.join(',');
+ const profile={};PROFILE_FIELDS.forEach(([k])=>profile[k]=$('pf_'+k).value.trim());
  $('profileMsg').textContent='Guardando…';
  const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify({profile})});
- $('profileMsg').textContent=r.ok?'✅ Guardado.':'Error al guardar.';if(r.ok){document.querySelectorAll('#profileForm input,#profileForm textarea').forEach(e=>e.disabled=true);$('saveProfile').hidden=true;$('editProfile').hidden=false;const ze=$('hrZonesEdit');if(ze)ze.hidden=true}
+ if(r.ok){const d=await r.json().catch(()=>({}));appProfile=d.profile||profile;renderProfileView();setProfileEditing(false);$('profileMsg').textContent='✅ Guardado.'}
+ else $('profileMsg').textContent='Error al guardar.';
 };
 
 
@@ -1032,9 +1088,18 @@ async function loadInsights(){
   $('preds').innerHTML='<div class="grid">'+d.predictions.map(p=>'<div class="card" style="padding:12px"><h2>'+names[p.distance_m]+'</h2>'
    +(p.secs?'<div class="big" style="font-size:21px">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
    +'</div><p class="sub">VO2máx ('+(d.vo2_source||'estimado')+'): <b>'+(d.vo2max??'—')+' ml/kg/min</b> · Estimación de forma actual desde tus mejores esfuerzos y velocidad crítica; no es el objetivo de carrera.</p>';
-  $('best').innerHTML=d.best_efforts.length?table(['Distancia','Marca','Ritmo','Fecha'],
-   d.best_efforts.map(b=>[(b.distance_m/1000).toFixed(b.distance_m%1000?1:0)+' km',hms(b.secs),paceFmt(b.secs/(b.distance_m/1000)),b.date]))
+  $('best').innerHTML=d.best_efforts.length?'<div class="best-list">'+d.best_efforts.map(b=>{
+    const dist=(b.distance_m/1000).toFixed(b.distance_m%1000?1:0)+' km';
+    const when=b.date?cap(new Date(b.date+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'})):'';
+    const inner='<span class="bd">'+esc(dist)+'</span><span class="bt">'+hms(b.secs)+'</span>'
+     +'<span class="ba"><b>'+esc(cap(b.activity_name||'Entrenamiento'))+'</b>'+esc(when)+'</span>'
+     +'<span class="bp">'+paceFmt(b.secs/(b.distance_m/1000))+'</span>';
+    return b.activity_id
+     ?'<button type="button" class="best-row" data-best-act="'+esc(b.activity_id)+'" aria-label="Ver entrenamiento de la marca de '+esc(dist)+'">'+inner+'</button>'
+     :'<div class="best-row">'+inner+'</div>'}).join('')+'</div>'
+   +'<p class="sub" style="margin:8px 0 0">Toca una marca para ver la carrera o entrenamiento donde se consiguió.</p>'
    :'<p class="sub">Sin marcas en la ventana.</p>';
+  document.querySelectorAll('[data-best-act]').forEach(el=>el.onclick=()=>detail(el.dataset.bestAct));
   const hist=d.history||[];
   if(hist.length)chart($('predHist'),{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'Tiempo (min)',format:v=>Math.round(v/60),
    note:'<span>Última predicción 10K <b>'+hms(hist[hist.length-1].p10)+'</b></span>'+trendNote(hist.map(h=>h.p5),{label:'5K',color:'#41c77d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.p10),{label:'10K',color:'#4da3ff',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.phm),{label:'Media',color:'#e0a83c',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.pm),{label:'Maratón',color:'#f26d6d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendPeriod(hist.map(h=>h.p10),{window:7,unit:'registros'}),
@@ -1733,19 +1798,50 @@ $('ctxUpload').addEventListener('change',async e=>{
  e.target.value='';
 });
 load();
-function applyChartCfg(){const cfg=JSON.parse(localStorage.getItem('chart_cfg')||'{}');
- document.querySelectorAll('#view-graficas > section.card').forEach((sec,i)=>{if(sec.id==='cfgCard')return;
-  const t=sec.querySelector('h2')?.textContent||('g'+i);sec.dataset.chart=t;sec.style.display=cfg[t]===false?'none':''});
+function applyChartCfg(){
+ const view=$('view-graficas');
+ const sections=[...view.querySelectorAll(':scope > section.card[data-chart-id]')];
+ const byId=new Map(sections.map(sec=>[sec.dataset.chartId,sec]));
+ // Visibilidad guardada en el dispositivo; se migra el formato antiguo,
+ // que guardaba por título, al identificador estable de cada gráfica.
+ let cfg={};try{cfg=JSON.parse(localStorage.getItem('chart_cfg')||'{}')}catch(_){}
+ for(const sec of sections){
+  const id=sec.dataset.chartId,title=sec.querySelector('h2')?.textContent||id;
+  if(cfg[id]===undefined&&cfg[title]!==undefined)cfg[id]=cfg[title];
+ }
+ // Orden guardado en el dispositivo; las gráficas nuevas van al final.
+ let order=[];try{order=JSON.parse(localStorage.getItem('chart_order')||'[]')}catch(_){}
+ order=[...order.filter(id=>byId.has(id)),...sections.map(s=>s.dataset.chartId).filter(id=>!order.includes(id))];
+ for(const id of order){
+  const sec=byId.get(id);
+  sec.style.display=cfg[id]===false?'none':'';
+  view.appendChild(sec);
+ }
+ const save=()=>{localStorage.setItem('chart_cfg',JSON.stringify(cfg));
+  localStorage.setItem('chart_order',JSON.stringify(order))};
  const panel=$('cfgPanel');panel.innerHTML='';
- document.querySelectorAll('#view-graficas > section.card').forEach((sec,i)=>{if(sec.id==='cfgCard')return;const t=sec.dataset.chart;
-  const lab=document.createElement('label');lab.className='sub';lab.style.display='block';lab.style.padding='6px 0';
-  const cb=document.createElement('input');cb.type='checkbox';cb.checked=cfg[t]!==false;
-  cb.onchange=()=>{cfg[t]=cb.checked;localStorage.setItem('chart_cfg',JSON.stringify(cfg));applyChartCfg()};
-  lab.append(cb,' '+t);panel.appendChild(lab)})}
+ order.forEach((id,i)=>{
+  const sec=byId.get(id),title=sec.querySelector('h2')?.textContent||id;
+  const row=document.createElement('div');row.className='cfg-row';
+  const lab=document.createElement('label');
+  const cb=document.createElement('input');cb.type='checkbox';cb.checked=cfg[id]!==false;
+  cb.setAttribute('aria-label','Mostrar '+title);
+  cb.onchange=()=>{cfg[id]=cb.checked;save();applyChartCfg()};
+  lab.append(cb,document.createTextNode(title));
+  const move=(dir,label)=>{
+   const b=document.createElement('button');b.type='button';b.className='ghost cfg-move';
+   b.textContent=label;b.disabled=dir<0?i===0:i===order.length-1;
+   b.setAttribute('aria-label',(dir<0?'Subir ':'Bajar ')+title);
+   b.onclick=()=>{const j=i+dir;[order[i],order[j]]=[order[j],order[i]];save();applyChartCfg()};
+   return b};
+  row.append(lab,move(-1,'↑'),move(1,'↓'));
+  panel.appendChild(row);
+ });
+}
 $('cfgBtn').onclick=()=>{$('cfgCard').hidden=!$('cfgCard').hidden;applyChartCfg()};
 setTimeout(applyChartCfg,1500);
-$('editProfile').onclick=()=>{document.querySelectorAll('#profileForm input,#profileForm textarea').forEach(e=>e.disabled=false);
- const ze=$('hrZonesEdit');if(ze)ze.hidden=false;$('saveProfile').hidden=false;$('editProfile').hidden=true};
+$('editProfile').onclick=()=>setProfileEditing(true);
+$('cancelProfile').onclick=()=>setProfileEditing(false);
 let ptrY=null;
 addEventListener('touchstart',e=>{ptrY=scrollY===0?e.touches[0].clientY:null},{passive:true});
 addEventListener('touchend',e=>{if(ptrY!=null&&e.changedTouches[0].clientY-ptrY>90)load();ptrY=null},{passive:true});
