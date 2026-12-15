@@ -678,6 +678,24 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 .profile-form-section:first-child{margin-top:2px}
 .profile-form textarea{resize:none;overflow:hidden;min-height:42px}
 .profile-form-section>h3{margin:0 0 4px;font-size:11px;font-weight:850;letter-spacing:.1em;text-transform:uppercase;color:var(--acc)}
+
+/* v7.52: hero de Hoy siempre íntegro. Causa del «bug» intermitente: el
+   hero heredaba la animación de entrada de la vista (rise con delay según
+   --i) y se repintaba dos veces (caché + datos frescos), así que a veces
+   se veía a mitad de animación, desplazado y con el título cortado; además
+   en móvil el bloque de texto caía a ancho completo bajo el anillo dejando
+   un hueco vacío a la derecha. Ahora: sin animación ni transform en el
+   hero, anillo y texto en una fila que no se rompe, «?» anclado al hero. */
+#hero{position:relative;overflow:hidden;animation:none!important;transform:none!important;
+ display:flex;flex-wrap:nowrap;align-items:center}
+#hero .ringwrap{flex:0 0 auto}
+#hero .meta{flex:1 1 auto;min-width:0;padding-right:30px}
+@media(max-width:640px){
+ #hero{gap:12px}
+ #hero .meta{flex-basis:auto;min-width:0}
+ #hero .action{font-size:17px}
+ #hero .chip{font-size:11.5px;padding:5px 9px}
+}
 </style></head><body data-view="hoy">
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
@@ -1025,7 +1043,7 @@ function drawMap(el,gps){
  route();
  if(prog<1){const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/1400);route();if(prog<1)requestAnimationFrame(step)})(t0)}
 }
-function barChart(el,{labels,values,ylabel,unit,fmt=null,note=''}){
+function barChart(el,{labels,values,ylabel,unit,fmt=null,note='',tipLabel=null}){
  el.innerHTML=(note?'<div class="chart-note">'+note+'</div>':'')+'<div class="chart"><canvas></canvas><div class="tip"></div></div>';
  const cv=el.querySelector('canvas'),tip=el.querySelector('.tip');
  let prog=REDUCED||el.dataset.animated?1:0;el.dataset.animated='1';
@@ -1050,7 +1068,7 @@ function barChart(el,{labels,values,ylabel,unit,fmt=null,note=''}){
  cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect(),g=cv._geom,i=Math.floor((e.clientX-r.left-g.L)/g.bw);
   if(i<0||i>=values.length){tip.style.display='none';return}
   tip.style.display='block';tip.style.left=(e.clientX-r.left+14)+'px';tip.style.top=(e.clientY-r.top-10)+'px';
-  tip.innerHTML='Semana del '+labels[i]+'<br><b>'+values[i].toFixed(1)+' '+unit+'</b>'});
+  tip.innerHTML=(tipLabel?tipLabel(i):'Semana del '+labels[i])+'<br><b>'+values[i].toFixed(1)+' '+unit+'</b>'});
  cv.addEventListener('pointerleave',()=>tip.style.display='none');
 }
 const avgOf=a=>{const v=a.filter(x=>x!=null&&!isNaN(x));return v.length?v.reduce((x,y)=>x+y,0)/v.length:null};
@@ -1297,7 +1315,8 @@ let appProfile=null;let appGarmin=null;
 function garminProfileRows(){
  const g=appGarmin||{};
  const stale=g.status==='ultimo_conocido'?' · último valor conocido':'';
- const vo2=g.vo2max!=null?g.vo2max+(g.vo2max_date?' · Garmin, '+g.vo2max_date:' · Garmin')+stale:'Sin datos de Garmin';
+ const vo2Src=g.vo2max_source||'Garmin';
+ const vo2=g.vo2max!=null?g.vo2max+' · '+vo2Src+(g.vo2max_date?', '+g.vo2max_date:'')+stale:'Sin datos de Garmin';
  const hrv=g.hrv_baseline?g.hrv_baseline+(g.hrv_weekly_avg!=null?' · media semanal '+g.hrv_weekly_avg:'')
   +(g.hrv_status?' · '+g.hrv_status:'')+(g.hrv_date?' · Garmin, '+g.hrv_date:' · Garmin')+stale:'Sin datos de Garmin';
  return '<div class="profile-row"><span>VO2máx</span><b'+(g.vo2max!=null?'':' class="empty"')+'>'+esc(vo2)+'</b></div>'
@@ -1566,7 +1585,7 @@ async function loadRacePrep(date){
  try{
   const d=await api('/api/race-prep'+(date?'?date='+encodeURIComponent(date):''));
   const s=d.summary;
-  if(!s){box.innerHTML='<p class="sub">Sin carrera pasada registrada todavía. Cuando corras una carrera larga, aquí verás cómo la preparaste.</p>';return}
+  if(!s){box.innerHTML='<p class="sub">Sin carreras registradas todavía. Aquí aparecerán solo tus carreras (eventos en modo carrera ya disputados) y cómo las preparaste.</p>';return}
   const opts=(d.candidates||[]).map(c=>'<option value="'+esc(c.date)+'"'+(c.date===s.race_date?' selected':'')+'>'
    +esc(cap(c.name))+' · '+esc(c.date)+(c.km?' · '+numEs(c.km,1)+' km':'')+'</option>').join('');
   const r=s.race,t=s.totals;
@@ -1587,7 +1606,7 @@ async function loadRacePrep(date){
    +'<label class="sub" style="display:block;margin:12px 0 4px" for="prepNotes">Notas y lecciones de esta preparación (tu entrenador las lee)</label>'
    +'<textarea id="prepNotes" class="prep-notes" maxlength="4000" placeholder="Qué funcionó, qué no, qué repetirías…">'+esc(d.note||'')+'</textarea>'
    +'<div class="util-actions"><button id="prepSave">Guardar notas</button><span class="sub" id="prepMsg"></span></div>';
-  barChart($('prepChart'),{labels:s.weekly.map(w=>w.week.slice(5)),
+  barChart($('prepChart'),{labels:s.weekly.map((w,i)=>String(i+1)),tipLabel:i=>'Semana '+(i+1)+' de '+s.weeks+' · desde '+s.weekly[i].week,
    values:s.weekly.map(w=>w.km),ylabel:'Km de running por semana',unit:'km',
    note:'<span>Preparación de <b>'+s.weeks+' semanas</b></span>'
     +(s.peak_week?'<span>Semana pico <b>'+numEs(s.peak_week.km,1)+' km</b></span>':'')});

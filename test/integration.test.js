@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.51.0");
+  assert.equal(h.version, "7.52.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1383,9 +1383,11 @@ test("v7.49: perfil deduplicado con migración, Garmin y fechas en español", as
     "disponibilidad", "dias_entreno", "geles", "cafeina", "suplementos",
     "instrucciones", "vo2max", "hrv_baseline"])
     assert.ok(!keys.includes(gone), `campo repetitivo retirado: ${gone}`);
-  // Sin clave de Garmin en el mock: se dice, no se inventa.
+  // Sin clave de Garmin en el mock: se dice, y el VO2máx sale de la serie
+  // del wellness (la de la gráfica), etiquetado con su fuente real.
   assert.equal(before.garmin.status, "sin_clave");
-  assert.equal(before.garmin.vo2max, null);
+  assert.equal(before.garmin.vo2max, 50);
+  assert.equal(before.garmin.vo2max_source, "Garmin vía Intervals");
 
   // Importar claves antiguas migra y fusiona sin duplicar líneas.
   const imp = await fetch(`${base}/api/profile/import`, { method: "POST", headers: auth,
@@ -1413,7 +1415,7 @@ test("v7.49: perfil deduplicado con migración, Garmin y fechas en español", as
     "fecha larga en español detectada");
 
   const tool = await callTool("get_app_profile");
-  assert.ok(tool.text.includes("VO2máx (Garmin): sin datos de Garmin"));
+  assert.ok(tool.text.includes("VO2máx (Garmin vía Intervals"), "VO2máx con fuente honesta en el perfil del entrenador");
   assert.ok(tool.text.includes("HRV basal (Garmin): sin datos de Garmin"));
 
   // Página: engranaje visible en Hoy (sin la regla antigua que lo ocultaba),
@@ -1519,4 +1521,53 @@ test("v7.51: notas autoajustables, formulario fijo arriba y marcas en Perfil", a
     "mejores marcas ya no duplican en Gráficas");
   assert.ok(page.includes("data-best-act") && page.includes("detail(el.dataset.bestAct)"),
     "cada marca sigue abriendo su actividad de origen");
+});
+
+test("v7.52: histórico solo carreras, semanas numeradas, hero íntegro y VO2máx con fuente", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const page = await (await fetch(`${base}/app`)).text();
+  // Semanas 1..18 en el eje, sin fechas solapadas.
+  assert.ok(page.includes("labels:s.weekly.map((w,i)=>String(i+1))"),
+    "eje del histórico numerado por semana");
+  assert.ok(page.includes("tipLabel:i=>'Semana '+(i+1)"),
+    "el tooltip dice qué semana es");
+  // Hero sin animación heredada ni ruptura en dos filas.
+  assert.ok(/#hero\{[^}]*animation:none!important;transform:none!important;[^}]*flex-wrap:nowrap/.test(page),
+    "el hero no hereda la animación de entrada ni se rompe");
+  assert.ok(page.includes("#hero .meta{flex-basis:auto"),
+    "en móvil el texto del hero no cae a ancho completo bajo el anillo");
+
+  // Solo carreras: una tirada larga reciente NO entra en el desplegable;
+  // una carrera futura en modo carrera tampoco, hasta disputarla.
+  const mk = (id, off, name, km, secs) => ({
+    id, name, type: "Run", start_date_local: `${day(off)}T09:00:00`,
+    distance: km * 1000, moving_time: secs, elapsed_time: secs,
+    average_speed: km * 1000 / secs, average_heartrate: 150, max_heartrate: 175,
+    icu_training_load: 200, icu_rpe: 8, description: "" });
+  mock.state.activities.push(mk("prep-long-only", -5, "Tirada larga de ejemplo", 35, 10500));
+  mock.state.events.push(
+    { id: "ev-race-future", name: "Carrera futura de ejemplo", type: "Run",
+      category: "RACE_A", start_date_local: `${day(30)}T09:00:00`,
+      distance: 42195, moving_time: 10800, description: "" },
+    { id: "ev-race-past", name: "Media de ejemplo", type: "Run",
+      category: "RACE_B", start_date_local: `${day(-60)}T09:00:00`,
+      distance: 21097, moving_time: 5400, description: "" });
+  mock.state.activities.push(mk("prep-half-race", -60, "Rodaje de ejemplo", 21.1, 5400));
+  const prep = await (await fetch(`${base}/api/race-prep`, { headers: auth })).json();
+  assert.ok(!prep.candidates.some(c => c.date === day(-5)),
+    "la tirada larga no es candidata al histórico");
+  assert.ok(!prep.candidates.some(c => c.date === day(30)),
+    "la carrera futura en modo carrera aún no entra");
+  assert.ok(prep.candidates.some(c => c.date === day(-60) && c.name === "Media de ejemplo"),
+    "la carrera pasada en modo carrera sí entra, con su nombre");
+  assert.equal(prep.summary.race_date, day(-30),
+    "por defecto sigue el maratón más reciente");
+
+  // VO2máx: sin Personal API, sale de la serie de la gráfica, etiquetado.
+  const prof = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
+  assert.equal(prof.garmin.vo2max, 50, "VO2máx de la serie del wellness");
+  assert.equal(prof.garmin.vo2max_source, "Garmin vía Intervals");
+  assert.ok(prof.garmin.vo2max_date, "con su fecha");
+  assert.ok(page.includes("g.vo2max_source||'Garmin'"),
+    "la fila del perfil muestra la fuente real");
 });
