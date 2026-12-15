@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.43.0).
+// Auditoría automática de solapes (v7.44.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -134,6 +134,32 @@ check(!html.includes("[['Máxima','max'],['Mínima','min']]"),
   "La gráfica de altitud no debe volver a máxima/mínima");
 check(html.includes("kind==='custom'?custom:fmt(statVal[kind])"),
   "addChart debe soportar estadísticas personalizadas (desnivel)");
+
+
+// 12. Utilidades v7.44.0: tarjetas nuevas en el sistema de orden/visibilidad,
+//     cuenta atrás, comparador, calculadora y modo carrera sin solapes.
+for (const id of ["riesgo", "deuda-sueno", "eficiencia"])
+  check(html.includes(`data-chart-id="${id}"`),
+    `La tarjeta ${id} debe entrar en el orden/visibilidad de ⚙ (data-chart-id)`);
+for (const key of ["objetivos", "riesgo", "deuda-sueno", "eficiencia", "calculadora", "comparador", "modo-carrera"])
+  check(html.includes(`'${key}':[`) || html.includes(`data-help="${key}"`),
+    `Falta la ayuda «?» de ${key}`);
+check(html.includes('id="goalsCard"') && html.includes("function renderGoals"),
+  "Falta la cuenta atrás de objetivos en Hoy");
+check(html.includes('id="compareBox"') && html.includes("function renderCompare")
+  && html.includes(".cmp-row{display:grid;grid-template-columns:minmax(92px,1.1fr) 1fr 1fr"),
+  "Falta el comparador de entrenos con filas acotadas");
+check(html.includes('id="fcCalc"') && html.includes("function runFuelingCalc")
+  && html.includes(".util-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))"),
+  "Falta la calculadora de nutrición con formulario acotado");
+check(html.includes('id="evRaceMode"') || html.includes("evRaceMode"),
+  "Falta el interruptor de modo carrera en el editor");
+check(html.includes("function evRaceStrategyHtml") && html.includes("RACE_CHECKLIST"),
+  "Falta la estrategia/checklist del modo carrera");
+check(html.includes(".goal-main b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"),
+  "Los nombres de objetivo largos deben truncarse, no desbordar");
+check(html.includes(".cmp-row b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"),
+  "Los valores del comparador deben truncarse, no desbordar");
 
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),

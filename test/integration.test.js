@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.43.0");
+  assert.equal(h.version, "7.44.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1161,4 +1161,92 @@ test("app: ida y vuelta formato intervals — series 5→4 y cambio de ritmo", a
   assert.equal(again.event.parseable, true);
   assert.equal(again.event.blocks[1].reps, 4);
   assert.equal(again.event.blocks[1].work.pace, "4:00");
+});
+
+test("v7.44: riesgo, deuda de sueño, eficiencia, objetivos, calculadora y modo carrera", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  // Insights: panel de riesgo, noches para deuda y deriva histórica.
+  const ins = await (await fetch(`${base}/api/insights`, { headers: auth })).json();
+  assert.ok(["green", "amber", "red"].includes(ins.risk_panel.level));
+  assert.ok(Array.isArray(ins.risk_panel.reasons));
+  assert.ok(ins.risk_panel.metrics.weekly_load >= 0);
+  assert.equal(ins.sleep_debt.nights.length, 7);
+  assert.ok(ins.aerobic_history.length >= 3, "deriva de tiradas largas recientes");
+  assert.ok(ins.aerobic_history.every(h => Number.isFinite(h.decoupling_pct)));
+
+  // Cuenta atrás: objetivo del perfil con fecha + carrera del calendario mock.
+  const prof = await fetch(`${base}/api/profile`, { method: "POST", headers: auth,
+    body: JSON.stringify({ profile: { objetivo_principal: `Objetivo de ejemplo ${day(35)}`,
+      peso_kg: "70" } }) });
+  assert.equal(prof.status, 200);
+  const dash = await (await fetch(`${base}/api/dashboard`, { headers: auth })).json();
+  assert.ok(dash.goals.some(g => g.source === "perfil" && g.days === 35 && g.phase));
+  assert.ok(dash.goals.some(g => g.source === "calendario" && g.days === 21));
+  assert.ok(dash.compare_activities.length >= 2);
+  assert.ok(dash.compare_activities[0].pace_secs > 0);
+
+  // Calculadora de nutrición: 21,1 km a 5:00/km, geles de 25 g.
+  const calc = await (await fetch(`${base}/api/fueling-calc`, { method: "POST", headers: auth,
+    body: JSON.stringify({ distance_km: 21.1, pace: "5:00", temperature_c: 20,
+      weight_kg: 70, gel_carbs_g: 25, sodium_per_tablet_mg: 350 }) })).json();
+  assert.equal(calc.duration_mins, 106);
+  assert.deepEqual(calc.carbs_g_per_hour, [50, 85]);
+  assert.ok(calc.gels[0] >= 3 && calc.gels[1] > calc.gels[0]);
+  assert.ok(calc.salt_tablets[1] >= calc.salt_tablets[0]);
+  const badCalc = await fetch(`${base}/api/fueling-calc`, { method: "POST", headers: auth,
+    body: JSON.stringify({ distance_km: 10 }) });
+  assert.equal(badCalc.status, 400);
+
+  // Modo carrera: se guarda como RACE_A con estrategia tras los bloques.
+  const blocks = [
+    { kind: "warmup", unit: "min", value: 10, target: "hrzone", hr_zone: 1 },
+    { kind: "run", unit: "km", value: 10, target: "pace", pace: "5:00" },
+    { kind: "cooldown", unit: "min", value: 5, target: "hrzone", hr_zone: 1 },
+  ];
+  const createdRes = await fetch(`${base}/api/events`, { method: "POST", headers: auth,
+    body: JSON.stringify({ sport: "run", name: "Carrera modo ejemplo", date: day(14),
+      time: "09:00", blocks, notes: "Nota propia de ejemplo", race_mode: true,
+      race: { distance_km: 10, target_pace: "5:00", temperature_c: 20, gel_carbs_g: 25 } }) });
+  assert.equal(createdRes.status, 200);
+  const created = (await createdRes.json()).event;
+  assert.equal(created.category, "RACE_A");
+  assert.equal(created.race_mode, true);
+  assert.ok(created.race_strategy.splits.length >= 4);
+  assert.equal(created.notes, "Nota propia de ejemplo");
+  const inMock = mock.state.events.find(e => e.id === created.id);
+  assert.match(inMock.description, /\[race\] distance_km=10 target_pace=5:00/);
+  assert.match(inMock.description, /Modo carrera: 10 km a 5:00\/km/);
+  assert.match(inMock.description, /Checklist:/);
+
+  // Reeditar: bloques y nota se conservan, la estrategia no se duplica.
+  const got = await (await fetch(`${base}/api/events/${created.id}`, { headers: auth })).json();
+  assert.equal(got.event.parseable, true);
+  assert.equal(got.event.blocks.length, 3);
+  const upd = await fetch(`${base}/api/events/${created.id}`, { method: "PUT", headers: auth,
+    body: JSON.stringify({ sport: "run", name: got.event.name, date: got.event.date,
+      time: got.event.time, blocks: got.event.blocks, notes: got.event.notes,
+      race_mode: true, race: { ...got.event.race, checklist_done: [0, 2] } }) });
+  assert.equal(upd.status, 200);
+  const afterUpd = mock.state.events.find(e => e.id === created.id);
+  assert.equal((afterUpd.description.match(/\[race\]/g) || []).length, 1);
+  assert.match(afterUpd.description, /Nota propia de ejemplo/);
+  assert.match(afterUpd.description, /checklist=0,2/);
+
+  // Desactivar: vuelve a entrenamiento normal y la estrategia desaparece.
+  const off = await fetch(`${base}/api/events/${created.id}`, { method: "PUT", headers: auth,
+    body: JSON.stringify({ sport: "run", name: got.event.name, date: got.event.date,
+      time: got.event.time, blocks: got.event.blocks, notes: got.event.notes,
+      race_mode: false }) });
+  assert.equal(off.status, 200);
+  const offEvent = (await off.json()).event;
+  assert.equal(offEvent.category, "WORKOUT");
+  assert.equal(offEvent.race_mode, false);
+  assert.doesNotMatch(mock.state.events.find(e => e.id === created.id).description, /\[race\]/);
+
+  // La página lleva todas las utilidades.
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ['data-chart-id="riesgo"', 'data-chart-id="deuda-sueno"',
+    'data-chart-id="eficiencia"', 'id="goalsCard"', 'id="compareBox"',
+    'id="fcCalc"', "evRaceMode", "Modo carrera"])
+    assert.ok(page.includes(needle), `falta ${needle} en la app`);
 });
