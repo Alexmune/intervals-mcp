@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.48.0).
+// Auditoría automática de solapes (v7.49.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -262,6 +262,21 @@ for (const title of ["Datos básicos", "Fisiología y umbrales", "Objetivos y ca
   check(html.includes(title), `Falta la sección del perfil: ${title}`);
 check(!html.includes("intervalsProfile") && !html.includes("(Intervals)"),
   "El perfil no debe leer datos del atleta desde Intervals (v7.48)");
+
+// v7.49: el ⚙ debe verse en Hoy (la regla antigua de v7.45 lo ocultaba
+// fuera de Gráficas y pisaba a la de v7.48 en la pestaña de inicio),
+// campos del perfil que crecen con el contenido y filas Garmin.
+check(!html.includes('body:not([data-view="graficas"]) #cfgBtn'),
+  "La regla antigua que oculta el ⚙ fuera de Gráficas no debe volver (oculta Hoy)");
+check(html.includes('body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn'),
+  "El ⚙ debe ocultarse solo fuera de Hoy y Gráficas");
+check(html.includes("profile-auto") && html.includes("function autoSizeProfileField")
+  && html.includes("el.oninput=()=>autoSizeProfileField(el)"),
+  "Los campos del perfil deben crecer con su contenido al abrir y al teclear");
+check(/\.profile-form textarea\{resize:none;overflow:hidden/.test(html),
+  "Los textareas del perfil no deben llevar scroll interno");
+check(html.includes("garminProfileRows") && html.includes("Sin datos de Garmin"),
+  "VO2máx y HRV basal del perfil vienen de Garmin, con fuente y fecha");
 
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),

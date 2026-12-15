@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.48.0");
+  assert.equal(h.version, "7.49.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -526,18 +526,19 @@ test("perfil editable: se guarda, se lee por API y por la herramienta MCP", asyn
       fc_max: "190", lthr: "170", cs: "4:10/km", notas: "Dormir 7h30" } }) });
   assert.equal(r.status, 200);
   const d = await (await fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
-  assert.equal(d.profile.objetivo_principal, "Mejorar 10K");
+  assert.ok(d.profile.objetivos_temporada.includes("Mejorar 10K"), "objetivo_principal migra a objetivos");
+  assert.equal(d.profile.objetivo_principal, undefined);
   assert.equal(d.profile.peso_kg, "70");
   // get_app_profile devuelve el perfil completo con etiquetas, marca lo vacío
   // y declara que manda sobre instrucciones/memoria si hay contradicción.
   const tool = await callTool("get_app_profile");
   assert.match(tool.text, /fuente de verdad/);
-  assert.match(tool.text, /Objetivo principal: Mejorar 10K/);
-  assert.match(tool.text, /Peso \(kg\): 70/);
+  assert.match(tool.text, /Objetivos y carreras \(con fechas\): Mejorar 10K/);
+  assert.match(tool.text, /Peso \(kg\) y rango habitual: 70/);
   assert.match(tool.text, /FC máxima \(ppm\): 190/);
   assert.match(tool.text, /LTHR \(ppm\): 170/);
   assert.match(tool.text, /Velocidad crítica \(ritmo\): 4:10\/km/);
-  assert.match(tool.text, /Lesiones \/ molestias a vigilar: \(sin rellenar\)/);
+  assert.match(tool.text, /Lesiones, historial y molestias a vigilar: \(sin rellenar\)/);
 });
 
 test("insights: predicciones 5K/10K/media/maratón y marcas", async () => {
@@ -855,7 +856,7 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
     // el peso del perfil (70) manda sobre el de las instrucciones (80).
     const systemText = JSON.stringify(first.system);
     assert.match(systemText, /Perfil del atleta \(app, fuente de verdad\)/);
-    assert.match(systemText, /Peso \(kg\): 70/);
+    assert.match(systemText, /Peso \(kg\) y rango habitual: 70/);
     assert.match(systemText, /FC máxima \(ppm\): 190/);
     assert.match(systemText, /Molestia genérica de ejemplo/);
     assert.match(systemText, /manda el perfil de la app/);
@@ -1324,29 +1325,29 @@ test("v7.48: perfil por secciones, importación en bloque y tarjetas de Hoy", as
   const before = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
   assert.ok(Array.isArray(before.sections) && before.sections.length >= 8);
   const keys = before.sections.flatMap(sec => sec.fields.map(f => f.key));
-  for (const k of ["peso_kg", "fc_max", "objetivo_principal", "lesiones",
-    "disponibilidad", "notas", "instrucciones", "zonas_ritmo", "geles",
+  for (const k of ["peso_kg", "fc_max", "objetivos_temporada", "lesiones",
+    "notas", "zonas_ritmo", "nutricion_carrera",
     "objetivo_sueno", "zapatillas", "semana_tipo"])
     assert.ok(keys.includes(k), `falta el campo ${k} en las secciones del perfil`);
 
   // Importación parcial en bloque: fusiona sin borrar lo que ya había.
   const noAuth = await fetch(`${base}/api/profile/import`, { method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile: { geles: "Ejemplo genérico" } }) });
+    body: JSON.stringify({ profile: { nutricion_carrera: "Ejemplo genérico" } }) });
   assert.equal(noAuth.status, 401);
   const imp = await fetch(`${base}/api/profile/import`, { method: "POST", headers: auth,
-    body: JSON.stringify({ profile: { geles: "2 geles de ejemplo de 30 g",
+    body: JSON.stringify({ profile: { nutricion_carrera: "2 geles de ejemplo de 30 g",
       objetivo_sueno: "7 h 30 min", zonas_ritmo: "Z2 5:30-6:00/km",
       zapatillas: "Ejemplo de rotación" } }) });
   assert.equal(imp.status, 200);
   const impData = await imp.json();
   assert.deepEqual(impData.updated.sort(),
-    ["geles", "objetivo_sueno", "zapatillas", "zonas_ritmo"]);
-  assert.equal(impData.profile.geles, "2 geles de ejemplo de 30 g");
-  assert.ok(impData.profile.objetivo_principal, "la importación parcial conserva lo anterior");
+    ["nutricion_carrera", "objetivo_sueno", "zapatillas", "zonas_ritmo"]);
+  assert.equal(impData.profile.nutricion_carrera, "2 geles de ejemplo de 30 g");
+  assert.ok(impData.profile.objetivos_temporada, "la importación parcial conserva lo anterior");
 
   // Validación: clave desconocida, valor no textual y vacío se rechazan.
-  for (const bad of [{ campo_inventado: "x" }, { geles: ["lista"] }, {}]) {
+  for (const bad of [{ campo_inventado: "x" }, { nutricion_carrera: ["lista"] }, {}]) {
     const r = await fetch(`${base}/api/profile/import`, { method: "POST", headers: auth,
       body: JSON.stringify({ profile: bad }) });
     assert.equal(r.status, 400, `debe rechazar ${JSON.stringify(bad)}`);
@@ -1360,8 +1361,8 @@ test("v7.48: perfil por secciones, importación en bloque y tarjetas de Hoy", as
   const tool = await callTool("get_app_profile");
   for (const needle of ["## Datos básicos", "## Fisiología y umbrales",
     "## Objetivos y carreras", "## Nutrición e hidratación",
-    "## Sueño y recuperación", "Geles (tipo, g HC, cadencia): 2 geles de ejemplo de 30 g",
-    "Objetivo de sueño: 7 h 30 min"])
+    "## Sueño y recuperación", "Nutrición en carrera y tiradas (geles, sal, cafeína, hidratación): 2 geles de ejemplo de 30 g",
+    "Objetivo y horarios de sueño: 7 h 30 min"])
     assert.ok(tool.text.includes(needle), `falta «${needle}» en get_app_profile`);
 
   // Página: configuración de Hoy, perfil por secciones y nada de Intervals.
@@ -1376,4 +1377,57 @@ test("v7.48: perfil por secciones, importación en bloque y tarjetas de Hoy", as
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
   for (const gone of ["intervalsProfile", "(Intervals)", "Zonas de ritmo (desde CS)"])
     assert.ok(!page.includes(gone), `debe desaparecer ${gone} en v7.48`);
+});
+
+test("v7.49: perfil deduplicado con migración, Garmin y fechas en español", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const before = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
+  const keys = before.sections.flatMap(sec => sec.fields.map(f => f.key));
+  assert.ok(keys.length <= 30, `perfil corto: ${keys.length} campos`);
+  for (const gone of ["objetivo_principal", "proxima_carrera", "prioridades",
+    "disponibilidad", "dias_entreno", "geles", "cafeina", "suplementos",
+    "instrucciones", "vo2max", "hrv_baseline"])
+    assert.ok(!keys.includes(gone), `campo repetitivo retirado: ${gone}`);
+  // Sin clave de Garmin en el mock: se dice, no se inventa.
+  assert.equal(before.garmin.status, "sin_clave");
+  assert.equal(before.garmin.vo2max, null);
+
+  // Importar claves antiguas migra y fusiona sin duplicar líneas.
+  const imp = await fetch(`${base}/api/profile/import`, { method: "POST", headers: auth,
+    body: JSON.stringify({ profile: {
+      objetivo_principal: "Mejorar 10K",
+      proxima_carrera: "Carrera de ejemplo, 20 mar 2099",
+      objetivos_temporada: "Mejorar 10K\nMaratón de ejemplo, 5 de diciembre de 2099",
+      geles: "Gel de ejemplo", cafeina: "Cafeína de ejemplo",
+      vo2max: "55", hrv_baseline: "80" } }) });
+  assert.equal(imp.status, 200);
+  const d = await imp.json();
+  assert.equal(d.profile.objetivo_principal, undefined);
+  assert.equal(d.profile.vo2max, undefined, "VO2máx no se teclea: viene de Garmin");
+  assert.equal((d.profile.objetivos_temporada.match(/Mejorar 10K/g) || []).length, 1,
+    "la migración no duplica líneas ya presentes");
+  assert.ok(d.profile.objetivos_temporada.includes("20 mar 2099"));
+  assert.ok(d.profile.nutricion_carrera.includes("Gel de ejemplo")
+    && d.profile.nutricion_carrera.includes("Cafeína de ejemplo"));
+
+  // Cuenta atrás: fechas en español del perfil detectadas.
+  const dash = await (await fetch(`${base}/api/dashboard`, { headers: auth })).json();
+  assert.ok(dash.goals.some(g => g.date === "2099-03-20" && g.source === "perfil"),
+    `fecha "20 mar 2099" detectada: ${JSON.stringify(dash.goals)}`);
+  assert.ok(dash.goals.some(g => g.date === "2099-12-05" && g.source === "perfil"),
+    "fecha larga en español detectada");
+
+  const tool = await callTool("get_app_profile");
+  assert.ok(tool.text.includes("VO2máx (Garmin): sin datos de Garmin"));
+  assert.ok(tool.text.includes("HRV basal (Garmin): sin datos de Garmin"));
+
+  // Página: engranaje visible en Hoy (sin la regla antigua que lo ocultaba),
+  // campos que crecen con el contenido y filas Garmin en el perfil.
+  const page = await (await fetch(`${base}/app`)).text();
+  assert.ok(!page.includes('body:not([data-view="graficas"]) #cfgBtn'),
+    "la regla antigua que ocultaba el ⚙ en Hoy debe desaparecer");
+  assert.ok(page.includes('body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn'));
+  for (const needle of ["profile-auto", "function autoSizeProfileField",
+    "function autoSizeProfileForm", "garminProfileRows", "Sin datos de Garmin"])
+    assert.ok(page.includes(needle), `falta ${needle} en la app`);
 });
