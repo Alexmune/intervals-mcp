@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.47.0");
+  assert.equal(h.version, "7.48.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -556,13 +556,14 @@ test("insights: predicciones 5K/10K/media/maratón y marcas", async () => {
   }
 });
 
-test("zonas de FC por actividad y en el perfil", async () => {
+test("zonas de FC por actividad; el perfil ya no viene de intervals", async () => {
   const cal = await (await fetch(`${base}/api/calendar?year=${new Date().getFullYear()}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   const d = await (await fetch(`${base}/api/activity/${cal.activities[0].id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   assert.ok(Array.isArray(d.zones) && d.zones.some(z => z.secs > 0));
   const dash = await (await fetch(`${base}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
-  assert.ok(Array.isArray(dash.profile.hr_zones) && dash.profile.hr_zones.length >= 3);
-  assert.ok(dash.profile.pace_zones);
+  // v7.48: los datos del atleta son inputs de la app; el dashboard ya no
+  // devuelve umbrales/zonas leídos de Intervals para el perfil.
+  assert.equal(dash.profile, undefined);
 });
 
 test("PWA instalable", async () => {
@@ -1314,4 +1315,65 @@ test("v7.47: registrar molestia desde la app en la persistencia [pain]", async (
     "function openPainSheet", "data-pain-intensity", "'/api/pain'",
     "Otra zona (escribir)"])
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
+});
+
+test("v7.48: perfil por secciones, importación en bloque y tarjetas de Hoy", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+
+  // El esquema de secciones clasifica campos nuevos y antiguos.
+  const before = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
+  assert.ok(Array.isArray(before.sections) && before.sections.length >= 8);
+  const keys = before.sections.flatMap(sec => sec.fields.map(f => f.key));
+  for (const k of ["peso_kg", "fc_max", "objetivo_principal", "lesiones",
+    "disponibilidad", "notas", "instrucciones", "zonas_ritmo", "geles",
+    "objetivo_sueno", "zapatillas", "semana_tipo"])
+    assert.ok(keys.includes(k), `falta el campo ${k} en las secciones del perfil`);
+
+  // Importación parcial en bloque: fusiona sin borrar lo que ya había.
+  const noAuth = await fetch(`${base}/api/profile/import`, { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ profile: { geles: "Ejemplo genérico" } }) });
+  assert.equal(noAuth.status, 401);
+  const imp = await fetch(`${base}/api/profile/import`, { method: "POST", headers: auth,
+    body: JSON.stringify({ profile: { geles: "2 geles de ejemplo de 30 g",
+      objetivo_sueno: "7 h 30 min", zonas_ritmo: "Z2 5:30-6:00/km",
+      zapatillas: "Ejemplo de rotación" } }) });
+  assert.equal(imp.status, 200);
+  const impData = await imp.json();
+  assert.deepEqual(impData.updated.sort(),
+    ["geles", "objetivo_sueno", "zapatillas", "zonas_ritmo"]);
+  assert.equal(impData.profile.geles, "2 geles de ejemplo de 30 g");
+  assert.ok(impData.profile.objetivo_principal, "la importación parcial conserva lo anterior");
+
+  // Validación: clave desconocida, valor no textual y vacío se rechazan.
+  for (const bad of [{ campo_inventado: "x" }, { geles: ["lista"] }, {}]) {
+    const r = await fetch(`${base}/api/profile/import`, { method: "POST", headers: auth,
+      body: JSON.stringify({ profile: bad }) });
+    assert.equal(r.status, 400, `debe rechazar ${JSON.stringify(bad)}`);
+    assert.ok((await r.json()).error);
+  }
+  const badSave = await fetch(`${base}/api/profile`, { method: "POST", headers: auth,
+    body: JSON.stringify({ profile: { campo_inventado: "x" } }) });
+  assert.equal(badSave.status, 400);
+
+  // get_app_profile devuelve el perfil clasificado por secciones.
+  const tool = await callTool("get_app_profile");
+  for (const needle of ["## Datos básicos", "## Fisiología y umbrales",
+    "## Objetivos y carreras", "## Nutrición e hidratación",
+    "## Sueño y recuperación", "Geles (tipo, g HC, cadencia): 2 geles de ejemplo de 30 g",
+    "Objetivo de sueño: 7 h 30 min"])
+    assert.ok(tool.text.includes(needle), `falta «${needle}» en get_app_profile`);
+
+  // Página: configuración de Hoy, perfil por secciones y nada de Intervals.
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ['id="homeCfgCard"', 'id="homeCfgPanel"',
+    'data-home-id="objetivos"', 'data-home-id="metricas"',
+    'data-home-id="formulario"', "function applyHomeCfg",
+    "home_cfg", "home_order", "home_metric_order",
+    "Configurar tarjetas de inicio", "PROFILE_SECTIONS",
+    "Fisiología y umbrales", "Nutrición e hidratación",
+    "profile-section", "profile-form-section"])
+    assert.ok(page.includes(needle), `falta ${needle} en la app`);
+  for (const gone of ["intervalsProfile", "(Intervals)", "Zonas de ritmo (desde CS)"])
+    assert.ok(!page.includes(gone), `debe desaparecer ${gone} en v7.48`);
 });

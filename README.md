@@ -63,6 +63,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.48.0
+
+- **Configuración de tarjetas en Hoy**: el ⚙ de la cabecera también aparece en la pestaña de inicio para mostrar/ocultar y reordenar las tarjetas de abajo (cuenta atrás de objetivos, tarjetas de métricas —cada una por separado— y formulario post-entreno), con la preferencia guardada en el dispositivo como en Gráficas. El panel superior de Body Battery/semáforo siempre se ve. El ⚙ sigue apareciendo solo donde configura algo: Hoy y Gráficas.
+- **Perfil del atleta por secciones, todo como inputs de la app**: datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, lesiones y protocolos, nutrición e hidratación, sueño y recuperación, material, y preferencias y entrenador. Vista limpia de solo lectura por secciones, campos vacíos como «Sin rellenar» y lápiz abajo para editarlo todo en todo momento. Ya no se lee ningún dato del atleta desde Intervals para el perfil (fuera los valores de referencia «(Intervals)»): lo que no esté en el perfil está vacío. Las actividades, el wellness y las gráficas siguen viniendo de Intervals/Garmin como hasta ahora. Las claves antiguas se conservan en su sección, sin perder datos guardados.
+- **Importación en bloque del perfil**: `POST /api/profile/import` (token de la app) acepta el perfil completo o parcial clasificado por las claves de las secciones, lo valida (claves desconocidas o valores no textuales se rechazan con error claro) y fusiona solo los campos que trae, para volcar de una vez la información del atleta sin teclear campo a campo. `GET /api/profile` devuelve además el esquema de secciones y campos. El chat sigue leyendo el perfil completo y clasificado en cada mensaje como fuente de verdad, y `get_app_profile` lo devuelve igual a Claude.
+
 ## Novedades v7.47.0
 
 - **Molestias a todo el ancho** en el panel de carga y riesgo: cada zona ocupa una fila completa y su nombre ya no se trunca; si hay varias zonas, se apilan a todo ancho.
