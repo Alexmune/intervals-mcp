@@ -63,6 +63,15 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.39.0
+
+- Botón «?» de ayuda de cada gráfica más pequeño y discreto, con el área táctil ampliada para seguir tocándolo sin dificultad.
+- Configuración ⚙ de Gráficas con orden: además de mostrar u ocultar cada gráfica, flechas para subirla o bajarla. Visibilidad y orden se guardan en el dispositivo.
+- Mejores marcas con la carrera o entrenamiento donde se consiguió cada una (nombre y fecha); al tocar una marca se abre el detalle de esa actividad.
+- El peso ya no aparece como tarjeta en el panel principal (Hoy); sigue en el perfil del atleta.
+- Perfil rediseñado: vista limpia de solo lectura con todos los datos del atleta (lo vacío se muestra como «Sin rellenar», sin cajas de formulario) y botón lápiz «Editar» abajo del todo que abre el formulario completo. Todos los datos son editables y se guardan fuera del repo, como hasta ahora.
+- El perfil de la app es la fuente de verdad de los datos del atleta: el chat lo incluye automáticamente en su contexto en cada conversación y, si un archivo de instrucciones o memoria dice otra cosa sobre peso, umbrales, objetivos, lesiones, protocolos o disponibilidad, manda el perfil. `get_app_profile` devuelve el perfil completo con etiquetas y los campos vacíos marcados, para Claude vía MCP. Si el perfil está vacío, el entrenador lo sabe y sugiere rellenarlo sin inventar datos.
+
 ## Novedades v7.38.0
 
 - Espacio optimizado en toda la app: paneles, píldoras, márgenes, huecos y fuentes más compactos para que quepa más contenido por pantalla en el móvil, sin reducir los botones ni la navegación por debajo de un tamaño cómodo al tacto.

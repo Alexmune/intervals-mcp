@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.38.0";
+const VERSION    = "7.39.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3451,13 +3451,15 @@ function createServer() {
 
 
   srv.tool("get_app_profile",
-    "Read the athlete profile the user maintains in the training app (goals, notes, protocols, personal inputs). Use it as athlete context alongside the coach instructions; the user edits it in the app instead of repeating it in chat.",
+    "Read the complete athlete profile the user maintains in the training app (goals, next race, weight, max HR, LTHR, critical speed, HR zones, injuries, protocols, availability, notes). This profile is the source of truth for athlete data: if it contradicts coach instructions or memory files, the app profile wins. Call it whenever you need athlete data instead of relying on older instructions; empty fields come back marked as not filled in, so never invent them.",
     {},
     async () => {
       try {
-        const profile = await readAppProfile();
-        const lines = Object.entries(profile).filter(([, v]) => v).map(([k, v]) => `- ${k}: ${v}`);
-        return { content: [{ type: "text", text: lines.length ? `Perfil de la app:\n${lines.join("\n")}` : "El perfil de la app está vacío todavía." }] };
+        const { lines, filled } = formatAppProfile(await readAppProfile());
+        const head = filled
+          ? "Perfil del atleta en la app (fuente de verdad; manda sobre instrucciones y memoria si hay contradicción):"
+          : "El perfil del atleta en la app está vacío todavía. No inventes estos datos; sugiere rellenarlo en la pestaña Perfil de la app.";
+        return { content: [{ type: "text", text: `${head}\n${lines.join("\n")}` }] };
       } catch (err) { return { content: [{ type: "text", text: `❌ get_app_profile: ${err.message}` }] }; }
     }
   );
@@ -3628,6 +3630,34 @@ async function writeAppProfile(profile) {
   await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${PROFILE_DATE}`, "PUT",
     { id: PROFILE_DATE, comments: `[profile] ${JSON.stringify(clean)}` });
   return clean;
+}
+// Etiquetas genéricas del perfil de la app, en el orden en que se presenta.
+// El perfil es la fuente de verdad de los datos del atleta: el chat lo lee
+// en cada conversación y get_app_profile lo devuelve completo a Claude.
+const PROFILE_LABELS = [
+  ["objetivo_principal", "Objetivo principal"],
+  ["proxima_carrera", "Próxima carrera (fecha y distancia)"],
+  ["objetivos_temporada", "Objetivos de la temporada"],
+  ["peso_kg", "Peso (kg)"],
+  ["fc_max", "FC máxima (ppm)"],
+  ["lthr", "LTHR (ppm)"],
+  ["cs", "Velocidad crítica (ritmo)"],
+  ["zonas_fc", "Zonas de FC (límites Z1-Z5, ppm)"],
+  ["lesiones", "Lesiones / molestias a vigilar"],
+  ["protocolos", "Protocolos (nutrición, fuerza, sueño…)"],
+  ["disponibilidad", "Disponibilidad semanal"],
+  ["notas", "Notas para el entrenador"],
+  ["instrucciones", "Instrucciones del entrenador"],
+];
+function formatAppProfile(profile) {
+  const p = profile || {};
+  const known = new Set(PROFILE_LABELS.map(([k]) => k));
+  const lines = PROFILE_LABELS.map(([k, label]) =>
+    `- ${label}: ${String(p[k] ?? "").trim() || "(sin rellenar)"}`);
+  for (const [k, v] of Object.entries(p))
+    if (!known.has(k) && String(v ?? "").trim()) lines.push(`- ${k}: ${v}`);
+  const filled = PROFILE_LABELS.some(([k]) => String(p[k] ?? "").trim());
+  return { lines, filled };
 }
 
 // ── Panel web (fase 1: solo lectura) ─────────────────────────────────────────
@@ -4176,7 +4206,8 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
       callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`).catch(() => []),
       callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -180), newest: d })}`).catch(() => []),
     ]);
-    const entries = Object.entries(be.best).map(([m, b]) => ({ m: Number(m), t: b.t, date: b.date })).sort((a, b) => a.m - b.m);
+    const entries = Object.entries(be.best).map(([m, b]) => ({ m: Number(m), t: b.t, date: b.date,
+      activity_id: b.a?.id ?? null, activity_name: b.a?.name || b.a?.type || null })).sort((a, b) => a.m - b.m);
     const csMps = cfg?.threshold_pace ? parseFloat(cfg.threshold_pace) : null;
     const predict = (targetM) => {
       const est = [];
@@ -4224,7 +4255,8 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
     res.json({
       vo2max, vo2_source: garminVo2 ? "Garmin" : "estimado", vo2_history: toArray(wData, "wellness").filter(w => w.vo2max > 0).map(w => ({ date: w.id, vo2: w.vo2max })), history: history.sort((a, b) => a.date.localeCompare(b.date)),
       predictions: preds,
-      best_efforts: entries.map(e => ({ distance_m: e.m, secs: Math.round(e.t), date: e.date })),
+      best_efforts: entries.map(e => ({ distance_m: e.m, secs: Math.round(e.t), date: e.date,
+        activity_id: e.activity_id, activity_name: e.activity_name })),
       zones_secs: zoneSecs,
       consistency: { planned: events.length, done: acts.length,
         strength_sessions: acts.filter(a => /weight|strength|gym/i.test(a.type || "")).length,
@@ -4522,20 +4554,29 @@ async function callAnthropic(body) {
   return data;
 }
 
-function chatSystemBlocks(state) {
+function chatSystemBlocks(state, profile = {}) {
   const context = (state.context_files || []).map(f =>
     `## Archivo de contexto: ${f.name}\n\n${f.content}`).join("\n\n---\n\n");
   const base = [
     "Eres el entrenador personal del atleta en su app de entrenamiento.",
     "Responde en el idioma del atleta, breve y directo salvo que pida detalle.",
     "Tienes herramientas para leer y modificar sus datos de entrenamiento (intervals.icu y Garmin) y búsqueda web para información actual (tiempo, carreras, normativa). Úsalas antes de afirmar datos: no inventes cifras de entrenamiento, salud ni calendario.",
-    "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra.",
+    "El perfil del atleta de la app, que recibes en cada conversación, es la fuente de verdad para sus datos (peso, FC máxima, LTHR, velocidad crítica, zonas de FC, objetivos, próxima carrera, lesiones, protocolos y disponibilidad). Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
+    "Si el perfil está vacío o le faltan datos que necesitas, dilo y sugiere rellenarlo en la pestaña Perfil de la app; no inventes esos datos.",
+    "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra salvo que contradigan el perfil de la app.",
     "Si el atleta adjunta fotos (comida, material, una molestia, una captura), analízalas y responde sobre lo que se ve en ellas.",
     "Antes de escribir cambios importantes en el calendario, confirma con el atleta salvo que te lo haya pedido expresamente en el mensaje.",
     context ? `\n# Contexto del atleta (archivos que ha subido)\n\n${context}` : "",
   ].join("\n");
   const blocks = [{ type: "text", text: base, cache_control: { type: "ephemeral" } }];
-  const dynamic = [`Fecha de hoy: ${today()} (zona horaria ${TZ}).`,
+  // El perfil va en el bloque dinámico (sin caché): así un cambio en la
+  // pestaña Perfil se refleja en la siguiente respuesta sin invalidar la
+  // caché de instrucciones y archivos de contexto.
+  const { lines, filled } = formatAppProfile(profile);
+  const profileText = filled
+    ? `\n# Perfil del atleta (app, fuente de verdad)\n${lines.join("\n")}`
+    : "\n# Perfil del atleta (app, fuente de verdad)\nVacío todavía: no inventes peso, umbrales, objetivos ni lesiones; sugiere rellenarlo en la pestaña Perfil.";
+  const dynamic = [`Fecha de hoy: ${today()} (zona horaria ${TZ}).`, profileText,
     state.summary ? `\n# Resumen vivo de conversaciones anteriores\n${state.summary}` : ""].join("\n");
   blocks.push({ type: "text", text: dynamic });
   return blocks;
@@ -4744,6 +4785,7 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
         ...(im.thumb ? { thumb: im.thumb } : {}) })) } : {}) });
 
     const tools = chatToolsForApi();
+    const athleteProfile = await readAppProfile().catch(() => ({}));
     const messages = windowMessages(conv, images);
     const toolsUsed = [];
     let reply = "";
@@ -4751,7 +4793,7 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
       if (spendView(state).paused) { reply = reply || "He alcanzado el tope mensual de gasto a mitad de respuesta. Seguimos el mes que viene o sube el tope en Railway."; break; }
       const data = await callAnthropic({
         model, max_tokens: Math.max(256, Math.min(16384, Number(process.env.CHAT_MAX_TOKENS) || 4096)),
-        system: chatSystemBlocks(state), tools, messages,
+        system: chatSystemBlocks(state, athleteProfile), tools, messages,
       });
       addSpend(state, model, data.usage);
       const blocks = data.content || [];
