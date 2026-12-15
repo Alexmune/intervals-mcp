@@ -350,6 +350,14 @@ check(!html.includes("enableNotifs"),
   "Fuera el antiguo botón de notificaciones locales");
 
 // v7.57: fuera la gráfica Sueño · 7 días, repetida con HRV y sueño.
+// v7.64: adherencia al plan configurable, con ayuda y barras pegadas.
+check(html.includes('data-chart-id="adherencia"') && html.includes("'adherencia':[")
+  && html.includes("function renderAdherence"),
+  "Adherencia debe ser tarjeta configurable de Gráficas con ayuda y render");
+check(/\.adh-bar\{[^}]*gap:0/.test(html),
+  "Las barras de adherencia no deben llevar gap entre segmentos");
+check(/\.adh-sess span:first-child\{[^}]*text-overflow:ellipsis/.test(html),
+  "El detalle de adherencia debe truncar nombres largos sin desbordar");
 check(!html.includes('data-chart-id="sueno"') && !html.includes('id="sleepCh"')
   && html.includes('data-chart-id="hrv-sueno"')
   && html.includes('data-chart-id="deuda-sueno"')

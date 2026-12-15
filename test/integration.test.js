@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.63.0");
+  assert.equal(h.version, "7.64.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1874,7 +1874,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.63.0");
+  assert.equal(health.version, "7.64.0");
   mock.state.fail.length = 0;
 });
 
@@ -2082,7 +2082,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.63.0");
+    assert.equal(health.version, "7.64.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2180,4 +2180,102 @@ test("v7.63: histórico con caché de resultado, segunda vez sin pedir", async (
   assert.equal(second.status, 200);
   await second.json();
   assert.equal(mock.requests.length, reqs, "segunda lectura del histórico sin peticiones");
+});
+
+test("v7.64: adherencia al plan por semana sin peticiones extra", async () => {
+  const state = createState();
+  state.activities = []; state.events = [];
+  const monday = (ds) => { const d = new Date(`${ds}T12:00:00Z`);
+    const dow = d.getUTCDay(); d.setUTCDate(d.getUTCDate() + (dow === 0 ? -6 : 1 - dow));
+    return d.toISOString().split("T")[0]; };
+  const add = (ds, n) => { const d = new Date(`${ds}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n); return d.toISOString().split("T")[0]; };
+  const mon = monday(day(0));
+  const act = (id, date, mins, load) => state.activities.push({
+    id, name: "Fuerza de ejemplo", type: "WeightTraining",
+    start_date_local: `${date}T18:00:00`, distance: 0,
+    moving_time: mins * 60, elapsed_time: mins * 60, average_speed: 0,
+    average_heartrate: 110, icu_training_load: load, _segments: [] });
+  const ev = (id, date, name = "Fuerza de ejemplo", load = 40) => state.events.push({
+    id, name, type: "WeightTraining", category: "WORKOUT",
+    start_date_local: `${date}T19:00:00`, description: "",
+    moving_time: 2700, distance: null, load, icu_training_load: load });
+  // Semana perfecta (hace dos semanas): dos cumplidas.
+  ev("adh-p1", add(mon, -13)); act("adh-a1", add(mon, -13), 45, 40);
+  ev("adh-p2", add(mon, -11)); act("adh-a2", add(mon, -11), 45, 40);
+  // Semana mixta: una modificada (20 min frente a 45) y una saltada.
+  ev("adh-m1", add(mon, -6)); act("adh-a3", add(mon, -6), 20, 18);
+  ev("adh-m2", add(mon, -4));
+  // Descanso planificado ayer y sesión de hoy aún pendiente: no penalizan.
+  ev("adh-rest", day(-1), "Descanso", 0);
+  ev("adh-today", day(0));
+  const mockX = await startMock(state);
+  const port = await freePort();
+  const childX = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+      INTERVALS_API_KEY: "test-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mockX.url, INTERVALS_TIMEOUT_MS: "400",
+      INTERVALS_MIN_GAP_MS: "0", INTERVALS_SOFT_START_MS: "0",
+      MCP_AUTH_TOKEN: TOKEN, TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  try {
+    const baseX = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+    const ins = await (await fetch(`${baseX}/api/insights`, auth)).json();
+    const ad = ins.adherence;
+    assert.ok(ad && ad.weeks.length === 8, "ocho semanas de adherencia");
+    const perfect = ad.weeks.find(w => w.week === add(mon, -14));
+    assert.equal(perfect.adherence_pct, 100, "semana perfecta al 100 %");
+    assert.equal(perfect.done, 2);
+    const mixed = ad.weeks.find(w => w.week === add(mon, -7));
+    assert.equal(mixed.modified, 1, "una modificada por desvío >25 %");
+    assert.equal(mixed.missed, 1, "una saltada");
+    assert.equal(mixed.adherence_pct, 50);
+    const current = ad.weeks[ad.weeks.length - 1];
+    assert.equal(current.missed, 0, "hoy pendiente y descanso no penalizan");
+    assert.ok(current.upcoming >= 1, "la de hoy consta pendiente");
+    assert.equal(ad.summary.planned, 4, "descanso y pendiente fuera del denominador");
+    assert.equal(ad.summary.done, 2);
+    assert.equal(ad.summary.adherence_pct, 75);
+    assert.ok(ad.summary.planned_load > 0 && ad.summary.actual_load > 0,
+      "carga planificada frente a real");
+    const reqs = mockX.requests.length;
+    await fetch(`${baseX}/api/insights`, auth).then(r => r.json());
+    assert.equal(mockX.requests.length, reqs,
+      "adherencia sin peticiones extra: sale de la caché de insights");
+  } finally { childX.kill(); await mockX.close(); }
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  for (const needle of ['data-chart-id="adherencia"', "'adherencia':[",
+    "function renderAdherence", "data-adh-week"])
+    assert.ok(html.includes(needle), `falta en la app: ${needle}`);
+  const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  assert.match(srv, /adherenceContext\(\)/, "resumen de adherencia para el chat sin lecturas extra");
+});
+
+test("v7.64: mapa de ruta con el formato GPS real de Intervals (data/data2)", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  // El mock devuelve latlng como Intervals: latitudes en data y
+  // longitudes en data2. Antes el servidor esperaba pares y el mapa
+  // nunca aparecía con datos reales.
+  const d = await (await fetch(`${base}/api/activity/quality1`, auth)).json();
+  assert.ok(d.streams.gps_points > 10, `puntos GPS válidos: ${d.streams.gps_points}`);
+  const withGps = d.streams.points.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  assert.ok(withGps.length > 10, "detalle con coordenadas para dibujar el mapa");
+  assert.ok(withGps[0].lat > 40 && withGps[0].lat < 41, "latitud plausible");
+  assert.ok(withGps[0].lng < -3 && withGps[0].lng > -4, "longitud plausible");
+  // Sin GPS (fuerza): ningún punto y ningún hueco de mapa vacío.
+  const s = await (await fetch(`${base}/api/activity/strength-leg-1`, auth)).json();
+  assert.equal(s.streams.gps_points, 0, "fuerza sin GPS");
+  assert.ok(s.streams.points.every(p => p.lat == null && p.lng == null));
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  assert.match(html, /if\(gps\.length>1\)drawMap/, "mapa solo con GPS, sin hueco vacío");
+  assert.match(html, /Number\.isFinite\(p\.lat\)/, "coordenadas validadas antes de dibujar");
 });
