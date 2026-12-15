@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.47.0).
+// Auditoría automática de solapes (v7.48.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -75,8 +75,8 @@ check(/<header>[\s\S]*?id="cfgBtn"[\s\S]*?<\/header>/.test(html),
   "El ⚙ debe ir dentro de la cabecera, alineado con el título");
 check(!html.includes('text-align:right"><button id="cfgBtn"'),
   "El ⚙ no debe ocupar una fila propia sobre la primera gráfica");
-check(html.includes("$('cfgBtn').hidden=v!=='graficas'"),
-  "El ⚙ solo debe verse en la pestaña Gráficas");
+check(html.includes("$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy'"),
+  "El ⚙ solo debe verse en Hoy y Gráficas, donde configura algo");
 const cfgW = px(/#cfgBtn\{[^}]*width:(\d+)px/);
 check(cfgW != null && cfgW >= 42, `El ⚙ debe mantener target táctil >=42px (hay ${cfgW})`);
 
@@ -175,8 +175,8 @@ for (const phrase of ["Carga variada, con días fáciles", "Carga × monotonía"
 check(html.includes("d+(d===1?' día':' días')"),
   "«Sin descanso» debe decir 1 día, no 1 días");
 // Engranaje solo donde configura: Gráficas, con doble defensa.
-check(html.includes('body:not([data-view="graficas"]) #cfgBtn{display:none!important}'),
-  "El ⚙ debe estar oculto por CSS fuera de Gráficas");
+check(html.includes('body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!important}'),
+  "El ⚙ debe estar oculto por CSS fuera de Hoy y Gráficas");
 check(html.includes("document.body.dataset.view=v"),
   "showView debe marcar la pestaña activa en body[data-view]");
 // Botón de nuevo evento compacto con target razonable y aire alrededor:
@@ -238,6 +238,30 @@ check(html.includes('id="painSheet"') && html.includes("function openPainSheet")
   "Falta la hoja de registro con selector visual de intensidad 0-10");
 check(html.includes("'/api/pain'") && html.includes("Otra zona (escribir)"),
   "La hoja debe guardar vía /api/pain y permitir zona libre acotada");
+
+// v7.48: configuración de tarjetas en Hoy (mostrar/ocultar y reordenar
+// bloques y métricas, hero siempre visible) y perfil por secciones sin
+// datos leídos de Intervals.
+check(html.includes('id="homeCfgCard"') && html.includes('id="homeCfgPanel"')
+  && html.includes("function applyHomeCfg"),
+  "Falta la configuración de tarjetas de Hoy (homeCfgCard/applyHomeCfg)");
+for (const id of ["objetivos", "metricas", "formulario"])
+  check(html.includes(`data-home-id="${id}"`),
+    `El bloque ${id} de Hoy debe entrar en la configuración (data-home-id)`);
+check(html.includes('data-home-metric="') && html.includes("home_metric_order")
+  && html.includes("home_cfg") && html.includes("home_order"),
+  "Cada tarjeta de métrica de Hoy debe poder ocultarse/reordenarse (home_cfg)");
+check(!html.includes('data-home-id="hero"'),
+  "El hero de Body Battery/semáforo no debe poder ocultarse");
+check(html.includes("PROFILE_SECTIONS") && html.includes("profile-section")
+  && html.includes("profile-form-section"),
+  "El perfil debe presentarse y editarse por secciones");
+for (const title of ["Datos básicos", "Fisiología y umbrales", "Objetivos y carreras",
+  "Disponibilidad y semana tipo", "Lesiones y protocolos", "Nutrición e hidratación",
+  "Sueño y recuperación", "Material", "Preferencias y entrenador"])
+  check(html.includes(title), `Falta la sección del perfil: ${title}`);
+check(!html.includes("intervalsProfile") && !html.includes("(Intervals)"),
+  "El perfil no debe leer datos del atleta desde Intervals (v7.48)");
 
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
