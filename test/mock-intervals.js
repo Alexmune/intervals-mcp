@@ -185,22 +185,33 @@ export function startMock(state) {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(/^\/api\/v1/, "");
     const q = Object.fromEntries(url.searchParams);
-    requests.push({ method: req.method, path });
+    requests.push({ method: req.method, path, at: Date.now() });
     let body = "";
     for await (const chunk of req) body += chunk;
     const json = body ? JSON.parse(body) : null;
 
+    const quotaHeaders = () => {
+      if (!state.quota) return {};
+      const q = state.quota;
+      const headers = {
+        "X-RateLimit-Limit": `${q.limit15 ?? 2500},${q.limitDaily ?? 5000}`,
+        "X-RateLimit-Remaining": `${q.remaining15},${q.remainingDaily}`,
+      };
+      q.remaining15 = Math.max(0, q.remaining15 - 1);
+      q.remainingDaily = Math.max(0, q.remainingDaily - 1);
+      return headers;
+    };
     const f = state.fail.find(x => x.remaining > 0 && x.method === req.method && path.includes(x.includes));
     if (f) {
       f.remaining--;
       if (f.delayMs) await new Promise(r => setTimeout(r, f.delayMs));
       if (f.status) {
-        const headers = { "Content-Type": "text/plain" };
+        const headers = { "Content-Type": "text/plain", ...quotaHeaders() };
         if (f.retryAfter != null) headers["Retry-After"] = String(f.retryAfter);
         res.writeHead(f.status, headers); return res.end("mock failure");
       }
     }
-    const send = (obj, code = 200) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
+    const send = (obj, code = 200) => { res.writeHead(code, { "Content-Type": "application/json", ...quotaHeaders() }); res.end(JSON.stringify(obj)); };
 
     let m;
     if (req.method === "GET" && /^\/athlete\/[^/]+$/.test(path)) return send(state.athlete);
