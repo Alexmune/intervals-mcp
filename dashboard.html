@@ -1155,8 +1155,11 @@ const waitHtml=ms=>'<p class="sub">Intervals está limitando · reintentando '+r
 function scheduleRetry(key,fn,err){
  const ms=Number(err&&err.retryAfterMs);
  const wait=Math.min(Math.max(Number.isFinite(ms)&&ms>0?ms:15000,3000),65000);
+ // Reintentos escalonados por cargador: al expirar el enfriamiento no
+ // vuelven todas las tarjetas en el mismo segundo contra Intervals.
+ const stagger=[...String(key)].reduce((a,c)=>a+c.charCodeAt(0),0)%8*900;
  clearTimeout(retryTimers[key]);
- retryTimers[key]=setTimeout(()=>{delete retryTimers[key];fn()},wait+400);
+ retryTimers[key]=setTimeout(()=>{delete retryTimers[key];fn()},wait+400+stagger);
  return wait;
 }
 const isRateErr=e=>!!(e&&(e.rateLimited||e.status===429));

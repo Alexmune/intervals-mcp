@@ -49,6 +49,7 @@ before(async () => {
       INTERVALS_BASE_URL: mock.url,
       INTERVALS_TIMEOUT_MS: "400",
       INTERVALS_COOLDOWN_MS: "300", INTERVALS_COOLDOWN_MAX_MS: "1200",
+      INTERVALS_MIN_GAP_MS: "0", INTERVALS_SOFT_START_MS: "0",
       MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "", ANTHROPIC_API_KEY: "",
       TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
     },
@@ -76,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.61.0");
+  assert.equal(h.version, "7.62.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1869,7 +1870,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.61.0");
+  assert.equal(health.version, "7.62.0");
   mock.state.fail.length = 0;
 });
 
@@ -1881,8 +1882,10 @@ test("v7.60: 429 en frío sin copias espera y recupera perfil/chat/predicciones"
     assert.ok(page.includes(needle), `falta en la página: ${needle}`);
   // Servidor nuevo en frío, sin ninguna copia, con Intervals limitando.
   const mock2 = await startMock(createState());
+  // Un solo 429: con el ritmo de salida serializado, la segunda lectura
+  // paralela ya no sale durante el enfriamiento y no consume otro 429.
   mock2.state.fail.push({ method: "GET", includes: "/athlete/",
-    status: 429, remaining: 2, retryAfter: 1 });
+    status: 429, remaining: 1, retryAfter: 1 });
   const port2 = await freePort();
   const child2 = spawn(process.execPath, ["server.js"], {
     cwd: new URL("..", import.meta.url).pathname,
@@ -2013,5 +2016,119 @@ test("v7.61: el fondo no pide a Intervals ni reabre el enfriamiento", async () =
     await new Promise(r => setTimeout(r, 300));
     const windows = (c.log().match(/enfriamiento global/g) || []).length;
     assert.equal(windows, 1, "tres 429 a la vez cuentan como una ventana");
+  } finally { c.childX.kill(); await mockC.close(); }
+});
+
+test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  const spawnChild = async (mockX, extraEnv = {}) => {
+    const portX = await freePort();
+    const childX = spawn(process.execPath, ["server.js"], {
+      cwd: new URL("..", import.meta.url).pathname,
+      env: { ...process.env, PORT: String(portX),
+        INTERVALS_API_KEY: "test-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+        INTERVALS_BASE_URL: mockX.url, INTERVALS_TIMEOUT_MS: "2000",
+        INTERVALS_COOLDOWN_MS: "400", INTERVALS_COOLDOWN_MAX_MS: "2000",
+        INTERVALS_ESSENTIAL_PROBE_MS: "200", PUSH_CHECK_INTERVAL_MS: "off",
+        INTERVALS_MIN_GAP_MS: "120", INTERVALS_SOFT_START_MS: "600",
+        MCP_AUTH_TOKEN: TOKEN, APP_ENABLED: "true", ...extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const baseX = `http://127.0.0.1:${portX}`;
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return { childX, baseX };
+  };
+
+  // 429 con Retry-After exacto (1 s, aunque la base sea 400 ms), cola
+  // descartada durante el enfriamiento y recuperación espaciada.
+  const mockA = await startMock(createState());
+  mockA.state.quota = { remaining15: 2000, remainingDaily: 4000 };
+  mockA.state.fail.push({ method: "GET", includes: "/athlete/",
+    status: 429, remaining: 1, retryAfter: 1 });
+  const a = await spawnChild(mockA);
+  try {
+    const prof = await fetch(`${a.baseX}/api/profile`, auth);
+    assert.equal(prof.status, 429, "429 abre el enfriamiento");
+    const retryMs = (await prof.json()).retry_after_ms;
+    assert.ok(retryMs > 500 && retryMs <= 1000,
+      `Retry-After exacto respetado: ${retryMs} ms`);
+    const reqs = mockA.requests.length;
+    // Muchas lecturas pendientes durante el enfriamiento: caducan, no
+    // salen de golpe ni golpean Intervals.
+    await Promise.all(["long24", "long17", "long10", "long3", "easy26", "easy22"]
+      .map(id => fetch(`${a.baseX}/api/activity/${id}`, auth).then(r => r.json())));
+    assert.equal(mockA.requests.length, reqs,
+      "durante el enfriamiento no sale ninguna petición encolada");
+    await new Promise(r => setTimeout(r, retryMs + 300));
+    // Solo sale la sonda única del atleta; el resto espera a que se levante.
+    const probeRes = await fetch(`${a.baseX}/api/profile`, auth);
+    assert.equal(probeRes.status, 200, "la sonda única recupera");
+    await probeRes.json();
+    const before = mockA.requests.length;
+    await Promise.all(["long24", "long17", "long10", "long3", "easy26", "easy22"]
+      .map(id => fetch(`${a.baseX}/api/activity/${id}`, auth).then(r => r.json())));
+    const starts = mockA.requests.slice(before).map(r => r.at);
+    assert.ok(starts.length >= 6, "las lecturas nuevas sí salen tras expirar");
+    const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+    assert.ok(Math.min(...gaps) >= 70,
+      `arranques espaciados, sin ráfaga: huecos ${gaps.join(",")}`);
+    assert.ok(gaps[0] >= 250,
+      `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
+    const health = await (await fetch(`${a.baseX}/health`)).json();
+    assert.equal(health.version, "7.62.0");
+    assert.equal(health.intervals.daily.count, mockA.requests.length,
+      "contador diario visible en /health y exacto");
+    assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
+    assert.equal(health.intervals.quota.limit_15m, 2500, "límite oficial 15 min");
+    assert.equal(health.intervals.quota.limit_daily, 5000, "límite oficial diario");
+    assert.equal(health.intervals.quota.remaining_daily,
+      4000 - (mockA.requests.length - 1), "restante diario de cabeceras en /health");
+    assert.ok(health.intervals.quota.daily_reset_at, "hora de reinicio diario");
+  } finally { a.childX.kill(); await mockA.close(); }
+
+  // Restante de 15 min bajo el margen: lo no esencial no pide; una sonda
+  // por ventana refresca cabeceras.
+  const mockB = await startMock(createState());
+  mockB.state.quota = { remaining15: 100, remainingDaily: 4000 };
+  const b = await spawnChild(mockB, { INTERVALS_QUOTA_PROBE_MS: "1000",
+    INTERVALS_MIN_GAP_MS: "0", INTERVALS_SOFT_START_MS: "0" });
+  try {
+    const prof = await (await fetch(`${b.baseX}/api/profile`, auth)).json();
+    assert.ok(prof.profile, "lo esencial sigue cargando");
+    const reqs = mockB.requests.length;
+    const cal = await fetch(`${b.baseX}/api/calendar?year=2096`, auth);
+    const calBody = await cal.json();
+    assert.equal(calBody.rate_limited, true,
+      "cuota de 15 min baja frena lo no esencial y avisa");
+    assert.ok(calBody.partial.length, "calendario parcial sin pedir");
+    assert.equal(mockB.requests.length, reqs,
+      "sin pedir a Intervals con la cuota baja");
+    const health = await (await fetch(`${b.baseX}/health`)).json();
+    assert.equal(health.intervals.quota.low_15m, true, "health avisa cuota baja");
+    await new Promise(r => setTimeout(r, 1200));
+    await fetch(`${b.baseX}/api/calendar?year=2096`, auth).then(r => r.json());
+    assert.ok(mockB.requests.length > reqs,
+      "una sonda refresca cabeceras al pasar la ventana");
+  } finally { b.childX.kill(); await mockB.close(); }
+
+  // Restante diario bajo el margen: aviso con reinicio y sin pedir.
+  const mockC = await startMock(createState());
+  mockC.state.quota = { remaining15: 2000, remainingDaily: 100 };
+  const c = await spawnChild(mockC, { INTERVALS_MIN_GAP_MS: "0",
+    INTERVALS_SOFT_START_MS: "0" });
+  try {
+    await fetch(`${c.baseX}/api/profile`, auth).then(r => r.json());
+    const reqs = mockC.requests.length;
+    const cal = await fetch(`${c.baseX}/api/calendar?year=2095`, auth);
+    const body = await cal.json();
+    assert.equal(body.rate_limited, true, "cuota diaria baja frena lo no esencial");
+    assert.equal(body.daily_budget, true, "avisa de cuota diaria");
+    assert.ok(body.retry_after_ms > 60000, "reintento al reinicio diario");
+    assert.equal(mockC.requests.length, reqs, "sin pedir con cuota diaria baja");
+    const health = await (await fetch(`${c.baseX}/health`)).json();
+    assert.equal(health.intervals.quota.low_daily, true, "health avisa cuota diaria");
   } finally { c.childX.kill(); await mockC.close(); }
 });

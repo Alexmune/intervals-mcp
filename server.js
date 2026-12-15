@@ -18,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.61.0";
+const VERSION    = "7.62.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -48,8 +48,23 @@ if (!API_KEY || !ATHLETE_ID) {
 // para trabajo pesado en segundo plano, espera en cola con límite y plazo
 // total por lectura. Ninguna promesa queda colgada: o responde o falla
 // claro en tiempo acotado, y el hueco se libera siempre (finally).
-const MAX_CONCURRENT = 3;
+const MAX_CONCURRENT = Math.min(3, Math.max(1,
+  Number(process.env.INTERVALS_MAX_CONCURRENT) || 2));
 const QUEUE_MAX_WAITERS = 90;
+// Ritmo de salida permanente y conservador hacia Intervals: además de la
+// concurrencia baja, los arranques de petición se espacian (token bucket
+// de un solo token: máx. ~4 arranques/s, muy por debajo del límite
+// oficial de 10 llamadas/s por IP). Tras
+// un 429 el arranque es suave: el hueco empieza grande y se reduce a la
+// mitad con cada respuesta correcta hasta volver al ritmo normal.
+const MIN_GAP_MS = Math.max(0,
+  process.env.INTERVALS_MIN_GAP_MS == null ? 250
+    : Number(process.env.INTERVALS_MIN_GAP_MS) || 0);
+const SOFT_START_MS = Math.max(MIN_GAP_MS,
+  process.env.INTERVALS_SOFT_START_MS == null ? 2000
+    : Number(process.env.INTERVALS_SOFT_START_MS) || 0);
+let softGapMs = 0, nextStartAt = 0, paceChain = Promise.resolve();
+const currentGapMs = () => Math.max(MIN_GAP_MS, softGapMs);
 const PRIORITY = { high: 0, normal: 1, low: 2 };
 let inFlight = 0; const waiters = [];
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -91,6 +106,18 @@ function releaseSlot() {
   }
   inFlight = Math.max(0, inFlight - 1);
 }
+// Al abrirse el enfriamiento, lo encolado caduca: nada de cola acumulada
+// que salga de golpe al expirar. Solo saldrá la sonda única del atleta y
+// después las peticiones nuevas, ya con ritmo limitado.
+function discardQueued() {
+  while (waiters.length) {
+    const w = waiters.shift();
+    if (w.settled) continue;
+    w.settled = true;
+    clearTimeout(w.timer);
+    w.reject(rateLimitError());
+  }
+}
 // Persistencia en wellness de fechas fijas (perfil 2000-01-01, notas
 // 2000-01-03, push 2000-01-04, chat 2000-02..05): ligera y prioritaria.
 const isPersistencePath = (path) =>
@@ -122,10 +149,132 @@ const intervalsRateLimited = () => Date.now() < cooldownUntil;
 // chat hasta 15 minutos.
 const ESSENTIAL_PROBE_MS = Math.max(1000,
   Number(process.env.INTERVALS_ESSENTIAL_PROBE_MS) || 25000);
+// Presupuesto diario prudente de peticiones a Intervals (contador en
+// memoria, día local del atleta). Al acercarse al tope (90 %) las
+// lecturas no esenciales dejan de pedir y se sirven copias con aviso; el
+// 10 % restante queda reservado a persistencia y escrituras. El contador
+// se expone en /health sin pedir nada a Intervals.
+const DAILY_BUDGET = process.env.INTERVALS_DAILY_BUDGET == null ? 4500
+  : Math.max(0, Number(process.env.INTERVALS_DAILY_BUDGET) || 0);
+let budgetDay = "", budgetCount = 0;
+function budgetRoll() {
+  const d = new Date().toISOString().split("T")[0]; // reinicio oficial: medianoche UTC
+  if (d !== budgetDay) { budgetDay = d; budgetCount = 0; }
+}
+function dailyBudgetInfo() {
+  budgetRoll();
+  const soft = DAILY_BUDGET ? Math.ceil(DAILY_BUDGET * 0.9) : 0;
+  return { day: budgetDay, count: budgetCount, budget: DAILY_BUDGET,
+    soft_limit: soft, remaining: DAILY_BUDGET ? Math.max(0, DAILY_BUDGET - budgetCount) : null,
+    near_limit: !!DAILY_BUDGET && budgetCount >= soft };
+}
+const budgetSoftReached = () => dailyBudgetInfo().near_limit;
+function msToUtcMidnight() {
+  const now = new Date();
+  const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return Math.max(60000, next - now.getTime());
+}
+const dailyResetAt = () => new Date(Date.now() + msToUtcMidnight()).toISOString();
+const localTimeText = (iso) => new Date(iso).toLocaleTimeString("es-ES",
+  { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+function dailyBudgetError() {
+  const err = new Error("Presupuesto diario de peticiones a Intervals alcanzado; " +
+    "se muestran los datos guardados hasta mañana.");
+  err.rateLimited = true;
+  err.dailyBudget = true;
+  err.retryAfterMs = msToUtcMidnight();
+  return err;
+}
+function checkDailyBudget(path, method) {
+  if (!DAILY_BUDGET) return;
+  const info = dailyBudgetInfo();
+  const essential = method !== "GET" || isPersistencePath(path);
+  if (!essential && info.count >= info.soft_limit) throw dailyBudgetError();
+}
+// Límites oficiales con API key: 5000/día (reinicio medianoche UTC),
+// 2500 por ventana móvil de 15 min y 10 llamadas/s por IP. Cada respuesta
+// trae X-RateLimit-Limit y X-RateLimit-Remaining como "<15m>,<diario>".
+// Si el restante baja del margen seguro, las lecturas no esenciales dejan
+// de pedir (se sirven copias) antes de llegar al límite; la ventana de
+// 15 min se sondea como mucho una vez por minuto para refrescar cabeceras.
+const QUOTA_MARGIN_15M = Math.max(0,
+  process.env.INTERVALS_QUOTA_MARGIN_15M == null ? 250
+    : Number(process.env.INTERVALS_QUOTA_MARGIN_15M) || 0);
+const QUOTA_MARGIN_DAILY = Math.max(0,
+  process.env.INTERVALS_QUOTA_MARGIN_DAILY == null ? 500
+    : Number(process.env.INTERVALS_QUOTA_MARGIN_DAILY) || 0);
+const QUOTA_PROBE_MS = Math.max(1000,
+  Number(process.env.INTERVALS_QUOTA_PROBE_MS) || 60000);
+let quota = { limit15: null, limitDaily: null, remaining15: null,
+  remainingDaily: null, at: null };
+let nextQuotaProbeAt = 0;
+function parseQuotaPair(v) {
+  if (!v) return [null, null];
+  const parts = String(v).split(",").map(x => Number(x.trim()));
+  return [Number.isFinite(parts[0]) ? parts[0] : null,
+    Number.isFinite(parts[1]) ? parts[1] : null];
+}
+function noteQuotaHeaders(headers) {
+  try {
+    const [l15, lDaily] = parseQuotaPair(headers.get("x-ratelimit-limit"));
+    const [r15, rDaily] = parseQuotaPair(headers.get("x-ratelimit-remaining"));
+    if (r15 == null && rDaily == null) return;
+    quota = { limit15: l15 ?? quota.limit15, limitDaily: lDaily ?? quota.limitDaily,
+      remaining15: r15, remainingDaily: rDaily, at: new Date().toISOString() };
+    // Al detectarse la cuota baja empieza la espera de sonda: la primera
+    // lectura no esencial no se cuela como sonda inmediata.
+    if (quotaLow15() && nextQuotaProbeAt <= Date.now())
+      nextQuotaProbeAt = Date.now() + QUOTA_PROBE_MS;
+  } catch (_) {}
+}
+const quotaLow15 = () => quota.remaining15 != null && quota.remaining15 <= QUOTA_MARGIN_15M;
+const quotaLowDaily = () => quota.remainingDaily != null
+  && quota.remainingDaily <= QUOTA_MARGIN_DAILY;
+function quotaInfo() {
+  return { limit_15m: quota.limit15, remaining_15m: quota.remaining15,
+    limit_daily: quota.limitDaily, remaining_daily: quota.remainingDaily,
+    at: quota.at, margin_15m: QUOTA_MARGIN_15M, margin_daily: QUOTA_MARGIN_DAILY,
+    low_15m: quotaLow15(), low_daily: quotaLowDaily(),
+    daily_reset_at: dailyResetAt() };
+}
+// Aviso para respuestas servidas de copia: enfriamiento, cuota baja o
+// presupuesto diario casi agotado cuentan igual para el cliente.
+function limitedFields() {
+  const info = rateLimitInfo();
+  const daily = quotaLowDaily() || budgetSoftReached();
+  const limited = info.rate_limited || daily || quotaLow15();
+  return { rate_limited: limited, daily_budget: daily,
+    retry_after_ms: info.rate_limited ? info.retry_after_ms
+      : daily ? msToUtcMidnight()
+      : quotaLow15() ? Math.max(1000, nextQuotaProbeAt - Date.now()) : 0 };
+}
+function quotaError(daily) {
+  const err = new Error(daily
+    ? `Cuota diaria de Intervals casi agotada; se muestran los datos guardados. ` +
+      `Se reinicia a las ${localTimeText(dailyResetAt())}.`
+    : "Cuota de 15 minutos de Intervals casi agotada; se muestran los datos guardados " +
+      "mientras la ventana se libera.");
+  err.rateLimited = true;
+  err.dailyBudget = !!daily;
+  err.quotaLow = true;
+  err.retryAfterMs = daily ? msToUtcMidnight()
+    : Math.max(1000, nextQuotaProbeAt - Date.now());
+  return err;
+}
+function checkQuota(path, method, probeAlreadyAllowed = false) {
+  const essential = method !== "GET" || isPersistencePath(path);
+  if (essential) return;
+  if (quotaLowDaily()) throw quotaError(true);
+  if (quotaLow15() && !probeAlreadyAllowed) {
+    if (Date.now() < nextQuotaProbeAt) throw quotaError(false);
+    nextQuotaProbeAt = Date.now() + QUOTA_PROBE_MS; // una sonda por minuto
+  }
+}
 function rateLimitInfo() {
   const retry = Math.max(0, cooldownUntil - Date.now());
   return { rate_limited: retry > 0, retry_after_ms: retry,
-    retry_at: retry > 0 ? new Date(cooldownUntil).toISOString() : null };
+    retry_at: retry > 0 ? new Date(cooldownUntil).toISOString() : null,
+    daily: dailyBudgetInfo(), quota: quotaInfo() };
 }
 function rateLimitError() {
   // Con sonda en vuelo el enfriamiento ya expiró: reintento corto, nunca 0
@@ -146,6 +295,7 @@ function appError(res, err) {
   return res.status(limited ? 429 : 502).json({
     error: err?.message || "Error inesperado.",
     rate_limited: limited,
+    daily_budget: !!err?.dailyBudget,
     retry_after_ms: err?.retryAfterMs ?? info.retry_after_ms,
     retry_at: info.retry_at,
   });
@@ -167,15 +317,18 @@ function openCooldown(retryAfterMs) {
   // ventana nueva. Solo al expirar y volver a recibir 429 se reabre.
   if (Date.now() < cooldownUntil) return;
   const backoff = Math.min(COOLDOWN_BASE_MS * 2 ** cooldownStreak, COOLDOWN_MAX_MS);
+  // Retry-After oficial en segundos: se respeta exacto, sin suelo ni tope
+  // (un límite diario puede pedir horas; recortarlo reabriría el 429).
   const duration = retryAfterMs != null && retryAfterMs > 0
-    ? Math.min(Math.max(retryAfterMs, Math.min(COOLDOWN_BASE_MS, COOLDOWN_MAX_MS)), COOLDOWN_MAX_MS)
-    : backoff;
+    ? retryAfterMs : backoff;
   cooldownStreak++;
   cooldownProbes = 0;
+  softGapMs = SOFT_START_MS; // arranque suave al recuperarse
   if (Date.now() >= cooldownUntil) cooldownOpenedAt = Date.now();
   cooldownUntil = Math.max(cooldownUntil, Date.now() + duration);
   console.warn(`⏸️ intervals 429: enfriamiento global de ${Math.round(duration / 1000)} s ` +
     `(ventana ${cooldownStreak}); no saldrán peticiones hasta que expire.`);
+  discardQueued(); // lo encolado caduca: sin ráfaga al expirar
 }
 // Puerta del breaker: devuelve true si esta petición es la sonda única tras
 // el enfriamiento. Lanza rateLimitError si hay que esperar.
@@ -203,6 +356,30 @@ function cooldownGate(path = "", method = "GET", opts = {}) {
 }
 function cooldownSuccess(wasProbe) {
   if (wasProbe) { cooldownUntil = 0; cooldownStreak = 0; cooldownProbes = 0; }
+  // Arranque suave: cada respuesta correcta acerca el ritmo al normal.
+  if (softGapMs > MIN_GAP_MS)
+    softGapMs = Math.max(MIN_GAP_MS, Math.floor(softGapMs / 2));
+}
+// Espaciado de arranques (token bucket FIFO). Si el enfriamiento se abre
+// mientras se espera turno, la petición caduca en vez de salir en ráfaga
+// al expirar; solo la sonda (esencial o de recuperación) puede pasar.
+async function waitPaceTurn(deadlineAt, probe) {
+  let release;
+  const prev = paceChain;
+  paceChain = new Promise(r => { release = r; });
+  await prev;
+  try {
+    if (!probe && (intervalsRateLimited() || cooldownUntil > 0))
+      throw rateLimitError();
+    const now = Date.now();
+    const startAt = Math.max(now, nextStartAt);
+    if (startAt > deadlineAt)
+      throw new Error("Intervals tarda demasiado en responder; inténtalo de nuevo en unos segundos.");
+    nextStartAt = startAt + currentGapMs();
+    if (startAt > now) await sleep(startAt - now);
+    if (!probe && (intervalsRateLimited() || cooldownUntil > 0))
+      throw rateLimitError();
+  } finally { release(); }
 }
 function cooldownProbeFailed(wasProbe) {
   if (wasProbe === true) cooldownProbes = Math.max(0, cooldownProbes - 1);
@@ -254,11 +431,17 @@ async function callIntervalsRaw(path, method = "GET", body = null, opts = {}) {
     } catch (e) { releaseSlot(); throw e; }
     let res = null, text = "", retryWait = 0;
     try {
+      checkDailyBudget(path, method); checkQuota(path, method);
+      await waitPaceTurn(deadlineAt, probe);
+      checkDailyBudget(path, method); checkQuota(path, method, true);
+      budgetRoll(); budgetCount++; // cada intento real cuenta
       const remaining = Math.max(100, deadlineAt - Date.now());
       res = await fetch(`${BASE_URL}${path}`, { ...options,
         signal: AbortSignal.timeout(Math.min(INTERVALS_TIMEOUT_MS, remaining)) });
+      noteQuotaHeaders(res.headers);
       text = await res.text();
     } catch (e) {
+      if (e.rateLimited) { cooldownProbeFailed(probe); throw e; }
       const timedOut = e.name === "TimeoutError" || e.name === "AbortError";
       const msg = timedOut ? `timeout tras ${INTERVALS_TIMEOUT_MS} ms` : e.message;
       if (!timedOut && attempt < MAX_RETRIES && Date.now() < deadlineAt - 300) {
@@ -275,7 +458,7 @@ async function callIntervalsRaw(path, method = "GET", body = null, opts = {}) {
     }
     if (retryWait > 0) { await sleep(retryWait); continue; }
     if (res.ok) {
-      cooldownSuccess(probe);
+      cooldownSuccess(probe); // también acelera el arranque suave
       if (method === "GET") lastFetchAt.intervals = Date.now();
       if (!text || text.trim() === "") return {};
       return JSON.parse(text);
@@ -355,7 +538,9 @@ async function callIntervals(path, method = "GET", body = null, opts = {}) {
   const ttl = getCacheTtlMs(path);
   const copy = ttl ? getResponseCache.get(path) : null;
   if (copy && !opts.fresh && Date.now() - copy.at < ttl) return cloneData(copy.data);
-  if (copy && intervalsRateLimited()) return cloneData(copy.data);
+  if (copy && (intervalsRateLimited() || budgetSoftReached()
+      || quotaLow15() || quotaLowDaily()))
+    return cloneData(copy.data);
   const queueRef = {};
   const promise = callIntervalsRaw(path, method, body, { ...opts, _queueRef: queueRef })
     .then(data => {
@@ -4824,7 +5009,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     const cur = weeks[weeks.length - 1] || { km: 0, runs: 0 };
     const payload = {
       version: VERSION, date: d, readiness, garmin: garminToday,
-      rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
+      ...limitedFields(),
       updated: {
         garmin_at: lastFetchAt.garmin ? new Date(lastFetchAt.garmin).toISOString() : null,
         intervals_at: lastFetchAt.intervals ? new Date(lastFetchAt.intervals).toISOString() : null,
@@ -4851,7 +5036,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     res.json(payload);
   } catch (err) {
     if (dashboardCache)
-      return res.json({ ...dashboardCache.data, rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
+      return res.json({ ...dashboardCache.data, ...limitedFields(),
         stale_at: new Date(dashboardCache.at).toISOString() });
     return appError(res, err);
   }
@@ -4988,7 +5173,7 @@ app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
         .catch(() => { partial.push("wellness"); return []; }),
     ]);
     const payload = { year, partial,
-      rate_limited: intervalsRateLimited(),
+      ...limitedFields(),
       activities: acts.map(a => ({ id: a.id, date: actDate(a), name: a.name || a.type || "", type: a.type || "",
         km: a.distance ? +(a.distance / 1000).toFixed(2) : null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null })),
       events: toArray(eData, "events").map(e => ({ id: e.id ?? null, date: (e.start_date_local || "").split("T")[0], time: (e.start_date_local || "").split("T")[1]?.slice(0, 5) || null,
@@ -5001,7 +5186,7 @@ app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
     else if (calendarCache.has(year)) {
       const c = calendarCache.get(year);
       return res.json({ ...c.data, partial,
-        rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
+        ...limitedFields(),
         stale_at: new Date(c.at).toISOString() });
     }
     res.json(payload);
@@ -5009,7 +5194,7 @@ app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
     if (calendarCache.has(year)) {
       const c = calendarCache.get(year);
       return res.json({ ...c.data, partial: ["límite de Intervals"],
-        rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
+        ...limitedFields(),
         stale_at: new Date(c.at).toISOString() });
     }
     return appError(res, err);
@@ -5630,7 +5815,7 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
     return insightsCache.promise;
   };
   const send = (data) => res.json({ ...data,
-    rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
+    ...limitedFields(),
     stale_at: insightsCache.at ? new Date(insightsCache.at).toISOString() : null });
   try {
     if (insightsCache.data) {
