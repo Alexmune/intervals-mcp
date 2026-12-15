@@ -24,7 +24,9 @@ function makeActivity(id, offset, name, segments, extra = {}) {
     distance: Math.round(dist), moving_time: secs, elapsed_time: secs,
     average_speed: dist / secs, average_heartrate: Math.round(hrAvg),
     max_heartrate: Math.max(...segments.map(x => x.hr)) + 4,
-    average_cadence: 172, total_elevation_gain: 60, average_temp: 16,
+    average_cadence: 172, total_elevation_gain: extra.elevation_gain ?? 60,
+    ...(extra.elevation_loss != null ? { total_elevation_loss: extra.elevation_loss } : {}),
+    average_temp: 16,
     icu_training_load: extra.load ?? Math.round(secs / 60 * 1.1),
     icu_rpe: extra.rpe ?? 5, feel: 3, trainer: false,
     description: extra.description || "",
@@ -148,7 +150,11 @@ function streamsFor(a) {
   for (const seg of a._segments) {
     for (let i = 0; i < seg.secs; i++) {
       time.push(t); hr.push(seg.hr); vel.push(seg.speed); dist.push(d);
-      cad.push(172); alt.push(600); watts.push(250);
+      const baseAlt = seg.altFrom != null
+        ? seg.altFrom + ((seg.altTo ?? seg.altFrom) - seg.altFrom) * (seg.secs > 1 ? i / (seg.secs - 1) : 0)
+        : 600;
+      cad.push(172); alt.push(baseAlt + (seg.altNoise ? (i % 2 ? seg.altNoise : -seg.altNoise) : 0));
+      watts.push(250);
       t++; d += seg.speed;
     }
   }

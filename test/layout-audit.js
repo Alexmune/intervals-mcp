@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.42.0).
+// Auditoría automática de solapes (v7.43.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -126,7 +126,16 @@ check(html.includes('class="lr-fuels"') && html.includes('class="lr-fuel"'),
 check(html.includes('class="lr-label">Deriva cardiaca</div>'),
   "La etiqueta «Deriva cardiaca» debe ir alineada bajo el valor");
 
-// 10. Auditor en navegador real disponible en la propia app.
+// 10. Altitud (v7.43.0): el resumen es el desnivel total (+/−), no la cota
+//     máxima/mínima, y cabe en la cabecera con el hueco del «?».
+check(html.includes("['Desnivel +','custom'") && html.includes("['Desnivel −','custom'"),
+  "La gráfica de altitud debe resumir el desnivel total +/−");
+check(!html.includes("[['Máxima','max'],['Mínima','min']]"),
+  "La gráfica de altitud no debe volver a máxima/mínima");
+check(html.includes("kind==='custom'?custom:fmt(statVal[kind])"),
+  "addChart debe soportar estadísticas personalizadas (desnivel)");
+
+// 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
   "Falta auditOverlaps() en la app para la comprobación en navegador real");
 

@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.42.0");
+  assert.equal(h.version, "7.43.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -708,6 +708,40 @@ test("v7.41: tirada larga con deriva calculada y nutrición registrada; sin dato
   assert.ok(page.indexOf('id="cfgBtn"') < page.indexOf('id="view-graficas"'),
     "el ⚙ va en la cabecera, no en una fila sobre las gráficas");
   assert.ok(page.includes("'deriva':[") && page.includes("longRunHtml"));
+});
+
+test("v7.43: desnivel total en altitud, de intervals o del stream sin ruido", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  // Sin campos de desnivel: se calcula del stream. Sube 500→620 (+120),
+  // baja 620→502 (−118) y luego oscila ±0,7 m (ruido, no debe sumar).
+  mock.state.activities.push({
+    id: "hill-stream", name: "Rodaje con cuestas", type: "Run", trainer: false,
+    start_date_local: `${day(-29)}T18:00:00`, distance: 9000,
+    moving_time: 1800, elapsed_time: 1800, average_speed: 5,
+    _segments: [
+      { secs: 600, speed: 5, hr: 150, type: "WORK", altFrom: 500, altTo: 620 },
+      { secs: 600, speed: 5, hr: 140, type: "WORK", altFrom: 620, altTo: 502 },
+      { secs: 600, speed: 5, hr: 135, type: "WORK", altFrom: 502, altTo: 502, altNoise: 0.7 },
+    ],
+  });
+  const det = await (await fetch(`${base}/api/activity/hill-stream`, auth)).json();
+  assert.equal(det.elevation.source, "stream");
+  assert.ok(Math.abs(det.elevation.gain_m - 120) <= 2, `desnivel + ≈120: ${det.elevation.gain_m}`);
+  assert.ok(Math.abs(det.elevation.loss_m - 118) <= 2, `desnivel − ≈118: ${det.elevation.loss_m}`);
+  // Con campos de intervals, mandan ellos aunque el stream sea plano.
+  mock.state.activities.push({
+    id: "hill-field", name: "Rodaje con desnivel de intervals", type: "Run", trainer: false,
+    start_date_local: `${day(-28)}T18:00:00`, distance: 9000,
+    moving_time: 1800, elapsed_time: 1800, average_speed: 5,
+    total_elevation_gain: 200, total_elevation_loss: 190,
+    _segments: [{ secs: 1800, speed: 5, hr: 140, type: "WORK" }],
+  });
+  const detF = await (await fetch(`${base}/api/activity/hill-field`, auth)).json();
+  assert.deepEqual(detF.elevation, { gain_m: 200, loss_m: 190, source: "intervals" });
+  // La página resume desnivel +/− y ya no máxima/mínima en altitud.
+  const page = await (await fetch(`${base}/app`)).text();
+  assert.ok(page.includes("['Desnivel +','custom'") && page.includes("['Desnivel −','custom'"));
+  assert.ok(!page.includes("[['Máxima','max'],['Mínima','min']]"));
 });
 
 // ── Chat de entrenador v7.33.0 (mock de Anthropic, sin claves reales) ────────
