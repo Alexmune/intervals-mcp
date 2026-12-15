@@ -18,12 +18,16 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.58.0";
+const VERSION    = "7.59.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
 const RACE_NAME  = (process.env.RACE_NAME || "").trim() || null;
-const INTERVALS_TIMEOUT_MS = Math.max(100, Number(process.env.INTERVALS_TIMEOUT_MS) || 25000);
+const INTERVALS_TIMEOUT_MS = Math.max(100, Number(process.env.INTERVALS_TIMEOUT_MS) || 10000);
+// Plazo total por lectura a Intervals (cola + intentos). Antes una lectura
+// podía tardar 5 intentos x 25 s y bloquear detrás de ella perfil, chat y
+// calendario: la app pintaba la copia local y nunca refrescaba.
+const INTERVALS_DEADLINE_MS = Math.max(1000, Number(process.env.INTERVALS_DEADLINE_MS) || 15000);
 // Última lectura correcta de cada fuente (epoch ms), para el indicador
 // "actualizado hace X" de la app. Solo se sella cuando la fuente responde
 // bien; si falla, se conserva la hora anterior (o null si nunca respondió).
@@ -35,20 +39,151 @@ if (!API_KEY || !ATHLETE_ID) {
 }
 
 // ─── Intervals API helper ─────────────────────────────────────────────────────
-// Límite de peticiones simultáneas a intervals + reintentos ante 429/5xx (solo GET) + timeout
+// Cola prioritaria y acotada hacia Intervals. Causa raíz v7.59: una sola
+// cola FIFO de 3 huecos, sin límite de espera, con hasta 4 reintentos de
+// 25 s por lectura. Los streams de insights/histórico ocupaban los huecos
+// y la persistencia ligera (perfil, chat, push, notas: wellness de fechas
+// fijas) esperaba detrás hasta agotar el timeout del cliente en todas las
+// pestañas. Ahora: prioridad alta para persistencia y escrituras, baja
+// para trabajo pesado en segundo plano, espera en cola con límite y plazo
+// total por lectura. Ninguna promesa queda colgada: o responde o falla
+// claro en tiempo acotado, y el hueco se libera siempre (finally).
 const MAX_CONCURRENT = 3;
+const QUEUE_MAX_WAITERS = 90;
+const PRIORITY = { high: 0, normal: 1, low: 2 };
 let inFlight = 0; const waiters = [];
-async function acquireSlot() {
-  if (inFlight < MAX_CONCURRENT) { inFlight++; return; }
-  await new Promise(r => waiters.push(r)); // el hueco se transfiere directamente
-}
-function releaseSlot() {
-  const next = waiters.shift();
-  if (next) next(); else inFlight--;
-}
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-async function callIntervalsRaw(path, method = "GET", body = null) {
+function queueWaitMs(priority, deadlineAt) {
+  const base = priority === "high" ? 10000 : priority === "low" ? 6000 : 8000;
+  return Math.max(0, Math.min(base, deadlineAt - Date.now()));
+}
+function acquireSlot(priority, deadlineAt, queueRef) {
+  if (inFlight < MAX_CONCURRENT && !waiters.length) { inFlight++; return Promise.resolve(); }
+  if (waiters.length >= QUEUE_MAX_WAITERS)
+    return Promise.reject(new Error("Intervals está saturado ahora mismo; inténtalo de nuevo en unos segundos."));
+  return new Promise((resolve, reject) => {
+    const waiter = { priority: PRIORITY[priority] ?? 1, resolve, reject, settled: false, timer: null };
+    if (queueRef) queueRef.waiter = waiter;
+    const wait = queueWaitMs(priority, deadlineAt);
+    waiter.timer = setTimeout(() => {
+      if (waiter.settled) return;
+      waiter.settled = true;
+      const i = waiters.indexOf(waiter);
+      if (i >= 0) waiters.splice(i, 1);
+      reject(new Error("Intervals tarda demasiado en responder; inténtalo de nuevo en unos segundos."));
+    }, wait);
+    waiter.timer.unref?.();
+    // Inserción ordenada por prioridad; a igualdad, orden de llegada.
+    let i = waiters.findIndex(w => w.priority > waiter.priority);
+    if (i < 0) i = waiters.length;
+    waiters.splice(i, 0, waiter);
+  });
+}
+function releaseSlot() {
+  while (waiters.length) {
+    const next = waiters.shift();
+    if (next.settled) continue;
+    next.settled = true;
+    clearTimeout(next.timer);
+    next.resolve(); // el hueco se transfiere: inFlight no cambia
+    return;
+  }
+  inFlight = Math.max(0, inFlight - 1);
+}
+// Persistencia en wellness de fechas fijas (perfil 2000-01-01, notas
+// 2000-01-03, push 2000-01-04, chat 2000-02..05): ligera y prioritaria.
+const isPersistencePath = (path) =>
+  /\/wellness(?:\?|\/)(?:oldest=)?2000-0[1-5]-/.test(path)
+  || /\/wellness\/2000-0[1-5]-/.test(path);
+function inferPriority(path, method, opts = {}) {
+  if (opts.priority && opts.priority in PRIORITY) return opts.priority;
+  if (method !== "GET" || isPersistencePath(path)) return "high";
+  if (path.includes("/streams")) return "low";
+  return "normal";
+}
+
+// ─── Circuit breaker ante 429 de Intervals ────────────────────────────────
+// Evidencia 15/12/2026: ~1.100 respuestas 429 en 24 h. Reintentar por
+// petición perpetúa el límite: al primer 429 se abre una ventana global de
+// enfriamiento compartida por TODAS las lecturas y escrituras. Durante la
+// ventana no sale ninguna petición a Intervals: se sirve la copia en caché
+// si existe y, si no, un error claro. Al expirar, una sola sonda prueba la
+// recuperación; si vuelve el 429, la ventana se reabre con backoff mayor.
+const COOLDOWN_BASE_MS = Number(process.env.INTERVALS_COOLDOWN_MS) || 60000;
+const COOLDOWN_MAX_MS = Number(process.env.INTERVALS_COOLDOWN_MAX_MS) || 15 * 60000;
+let cooldownUntil = 0, cooldownStreak = 0, cooldownProbe = false;
+const intervalsRateLimited = () => Date.now() < cooldownUntil;
+function rateLimitError() {
+  const mins = Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 60000));
+  const err = new Error(`Intervals está limitando las peticiones (429). ` +
+    `Se reintentará en unos ${mins} min; mientras tanto se muestran los datos guardados.`);
+  err.rateLimited = true;
+  err.retryAfterMs = Math.max(0, cooldownUntil - Date.now());
+  return err;
+}
+function parseRetryAfterMs(v) {
+  if (!v) return null;
+  const n = Number(v);
+  if (Number.isFinite(n) && n > 0) {
+    if (n > 1e12) return n - Date.now();          // epoch en ms
+    if (n > 1e9) return n * 1000 - Date.now();    // epoch en s
+    return n * 1000;                              // segundos
+  }
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t - Date.now() : null;
+}
+function openCooldown(retryAfterMs) {
+  const backoff = Math.min(COOLDOWN_BASE_MS * 2 ** cooldownStreak, COOLDOWN_MAX_MS);
+  const duration = retryAfterMs != null && retryAfterMs > 0
+    ? Math.min(Math.max(retryAfterMs, Math.min(COOLDOWN_BASE_MS, COOLDOWN_MAX_MS)), COOLDOWN_MAX_MS)
+    : backoff;
+  cooldownStreak++;
+  cooldownProbe = false;
+  cooldownUntil = Math.max(cooldownUntil, Date.now() + duration);
+  console.warn(`⏸️ intervals 429: enfriamiento global de ${Math.round(duration / 1000)} s ` +
+    `(ventana ${cooldownStreak}); no saldrán peticiones hasta que expire.`);
+}
+// Puerta del breaker: devuelve true si esta petición es la sonda única tras
+// el enfriamiento. Lanza rateLimitError si hay que esperar.
+function cooldownGate() {
+  const now = Date.now();
+  if (now < cooldownUntil) throw rateLimitError();
+  if (cooldownUntil > 0) {
+    if (cooldownProbe) throw rateLimitError();
+    cooldownProbe = true;
+    return true;
+  }
+  return false;
+}
+function cooldownSuccess(wasProbe) {
+  if (wasProbe) { cooldownUntil = 0; cooldownStreak = 0; cooldownProbe = false; }
+}
+function cooldownProbeFailed(wasProbe) {
+  if (wasProbe) cooldownProbe = false;
+}
+// Copia de lecturas GET para servir durante el enfriamiento (y caché breve
+// en caliente). La persistencia 2000-* no entra: tiene su propia caché.
+const getResponseCache = new Map(); // path -> {at, data}
+function getCacheTtlMs(path) {
+  if (isPersistencePath(path)) return 0;
+  if (/\/sport-settings/.test(path)) return 10 * 60000;
+  if (/\/streams|\/intervals(\?|$)/.test(path)) return 10 * 60000;
+  if (/\/activity\//.test(path)) return 10 * 60000;
+  if (/\/events\/[^/?]+/.test(path)) return 0; // editar: siempre fresco
+  if (/\/(activities|events|wellness|gear)(\?|$)/.test(path)) {
+    const m = path.match(/oldest=([\d-]+)&newest=([\d-]+)/);
+    if (m && m[1] === m[2]) return 0; // un solo día: base de escrituras
+    return 120000;
+  }
+  if (/\/athlete\/[^/?]+$/.test(path)) return 5 * 60000;
+  return 0;
+}
+const cloneData = (d) => { try { return structuredClone(d); } catch (_) { return d; } };
+
+async function callIntervalsRaw(path, method = "GET", body = null, opts = {}) {
+  const priority = inferPriority(path, method, opts);
+  const deadlineAt = Date.now() + Math.max(500, opts.deadlineMs || INTERVALS_DEADLINE_MS);
   const credentials = Buffer.from(`API_KEY:${API_KEY}`).toString("base64");
   const options = {
     method,
@@ -58,68 +193,152 @@ async function callIntervalsRaw(path, method = "GET", body = null) {
     },
   };
   if (body) options.body = JSON.stringify(body);
-  // Solo se reintentan lecturas: reintentar una escritura tras un fallo de red
-  // podría duplicar eventos si la petición original sí llegó a intervals.
-  const MAX_RETRIES = method === "GET" ? 4 : 0;
+  // Solo se reintentan lecturas, y como máximo una vez: reintentar una
+  // escritura podría duplicar eventos, y reintentar un timeout solo
+  // satura más la cola que ya va lenta.
+  const MAX_RETRIES = method === "GET" ? Math.min(1, opts.retries ?? 1) : 0;
   for (let attempt = 0; ; attempt++) {
-    await acquireSlot();
-    let res;
+    if (Date.now() >= deadlineAt)
+      throw new Error("Intervals tarda demasiado en responder; inténtalo de nuevo en unos segundos.");
+    let probe = cooldownGate();
+    await acquireSlot(priority, deadlineAt, opts._queueRef);
     try {
-      res = await fetch(`${BASE_URL}${path}`, { ...options, signal: AbortSignal.timeout(INTERVALS_TIMEOUT_MS) });
+      // El enfriamiento pudo abrirse mientras esperábamos en cola: en ese
+      // caso no se pide nada, aunque ya tengamos hueco.
+      if (!probe) probe = cooldownGate();
+    } catch (e) { releaseSlot(); throw e; }
+    let res = null, text = "", retryWait = 0;
+    try {
+      const remaining = Math.max(100, deadlineAt - Date.now());
+      res = await fetch(`${BASE_URL}${path}`, { ...options,
+        signal: AbortSignal.timeout(Math.min(INTERVALS_TIMEOUT_MS, remaining)) });
+      text = await res.text();
     } catch (e) {
-      releaseSlot();
-      if (attempt < MAX_RETRIES) { await sleep(500 * 2 ** attempt); continue; }
-      const msg = e.name === "TimeoutError" || e.name === "AbortError"
-        ? `timeout tras ${INTERVALS_TIMEOUT_MS} ms` : e.message;
+      const timedOut = e.name === "TimeoutError" || e.name === "AbortError";
+      const msg = timedOut ? `timeout tras ${INTERVALS_TIMEOUT_MS} ms` : e.message;
+      if (!timedOut && attempt < MAX_RETRIES && Date.now() < deadlineAt - 300) {
+        retryWait = Math.min(500 * 2 ** attempt, Math.max(0, deadlineAt - Date.now() - 200));
+      } else {
+      cooldownProbeFailed(probe);
       console.warn(`⚠️ intervals ${method} ${path.split("?")[0]}: ${msg}`);
-      throw new Error(`Intervals API: ${msg}`);
+      throw new Error(timedOut
+        ? "Intervals tarda demasiado en responder (timeout); inténtalo de nuevo en unos segundos."
+        : `Intervals API: ${msg}`);
+      }
+    } finally {
+      releaseSlot();
     }
-    releaseSlot();
+    if (retryWait > 0) { await sleep(retryWait); continue; }
     if (res.ok) {
+      cooldownSuccess(probe);
       if (method === "GET") lastFetchAt.intervals = Date.now();
-      const text = await res.text();
       if (!text || text.trim() === "") return {};
       return JSON.parse(text);
     }
-    const retryable = res.status === 429 || res.status >= 500;
-    if (retryable && attempt < MAX_RETRIES) {
-      const ra = parseFloat(res.headers.get("retry-after"));
-      const wait = !isNaN(ra) ? ra * 1000 : 600 * 2 ** attempt + Math.random() * 300;
+    if (res.status === 429) {
+      // Nunca reintentar un 429: abre el enfriamiento global compartido.
+      openCooldown(parseRetryAfterMs(res.headers.get("retry-after")));
+      throw rateLimitError();
+    }
+    cooldownProbeFailed(probe);
+    const retryable = res.status >= 500;
+    if (retryable && attempt < MAX_RETRIES && Date.now() < deadlineAt - 300
+        && !intervalsRateLimited()) {
+      const wait = Math.min(600 * 2 ** attempt + Math.random() * 300,
+        Math.max(0, deadlineAt - Date.now() - 200));
       console.warn(`⏳ intervals ${res.status} en ${path.split("?")[0]} — reintento ${attempt + 1} en ${Math.round(wait)} ms`);
       await sleep(wait);
       continue;
     }
-    const text = await res.text();
     if (res.status !== 404) console.warn(`⚠️ intervals ${res.status} en ${method} ${path.split("?")[0]}`);
     throw new Error(`Intervals API ${res.status}: ${text}`);
   }
 }
 
-// Deduplicación de lecturas idénticas a Intervals en vuelo Causa de la lentitud general:
-// al abrir la app competían dashboard, calendario, perfil, insights e
-// histórico por solo 3 huecos simultáneos, repitiendo las mismas lecturas
-// (wellness, eventos, actividades) en cada pestaña y tras cada despliegue.
-// Toda escritura invalida la caché y la de insights.
-const getCache = new Map(); // path -> {at, data, promise}
-function invalidateReadCaches() {
-  getCache.clear();
-  try { insightsCache = { at: 0, data: null, promise: null }; } catch (_) {}
+// Deduplicación de lecturas idénticas a Intervals en vuelo. Si una lectura
+// prioritaria se suma a otra idéntica ya encolada en baja prioridad, el
+// hueco en cola sube de prioridad en vez de esperar detrás del trabajo
+// pesado. Las escrituras invalidan insights sin cancelar lo que ya vuela:
+// borrar la deduplicación en vuelo solo lanzaba lecturas duplicadas.
+const getCache = new Map(); // path -> {promise, queueRef}
+let insightsGeneration = 0;
+function invalidateReadCaches(path = "", body = null) {
+  // Persistencia (perfil/chat/push/notas) y el snapshot [pred] no cambian
+  // los insights: invalidarlos forzaba un recálculo tras cada guardado.
+  if (isPersistencePath(path)) return;
+  if (/\/wellness\//.test(path) && String(body?.comments || "").includes("[pred]")) return;
+  insightsGeneration++;
+  try { if (insightsCache) insightsCache.at = 0; } catch (_) {}
+  // Actividades/eventos cambian listados; perfil/chat/push no deben
+  // forzar a recargar actividades en cada guardado.
+  if (/\/(activity|events)(\/|\?|$)/.test(path)) {
+    try { dataCache.del(k => k.startsWith("acts:") || k.startsWith("mp:")); } catch (_) {}
+  }
+  const actWrite = path.match(/\/activity\/([^/?]+)/);
+  if (actWrite) {
+    for (const k of [...getResponseCache.keys()])
+      if (k.includes(`/activity/${actWrite[1]}`)) getResponseCache.delete(k);
+  }
+  if (!isPersistencePath(path)) {
+    for (const k of [...getResponseCache.keys()])
+      if (/\/(activities|events|wellness|sport-settings|gear)(\?|$)/.test(k)
+          || /\/athlete\/[^/?]+$/.test(k)) getResponseCache.delete(k);
+  }
 }
-async function callIntervals(path, method = "GET", body = null) {
+async function callIntervals(path, method = "GET", body = null, opts = {}) {
   if (method !== "GET") {
-    const out = await callIntervalsRaw(path, method, body);
-    invalidateReadCaches();
+    const out = await callIntervalsRaw(path, method, body, opts);
+    invalidateReadCaches(path, body);
     return out;
   }
-  // Solo deduplicación en vuelo: servir datos viejos rompería la frescura
-  // tras cambios externos (sincronización de Garmin, edición en Intervals).
   const hit = getCache.get(path);
-  if (hit?.promise) return hit.promise;
-  const promise = callIntervalsRaw(path)
-    .then(data => { getCache.delete(path); return data; })
-    .catch(err => { getCache.delete(path); throw err; });
-  getCache.set(path, { promise });
+  if (hit?.promise) {
+    const wanted = PRIORITY[inferPriority(path, method, opts)] ?? 1;
+    const waiter = hit.queueRef?.waiter;
+    if (waiter && !waiter.settled && wanted < waiter.priority) {
+      waiter.priority = wanted;
+      const i = waiters.indexOf(waiter);
+      if (i >= 0) {
+        waiters.splice(i, 1);
+        let j = waiters.findIndex(w => w.priority > wanted);
+        if (j < 0) j = waiters.length;
+        waiters.splice(j, 0, waiter);
+      }
+    }
+    return hit.promise;
+  }
+  const ttl = getCacheTtlMs(path);
+  const copy = ttl ? getResponseCache.get(path) : null;
+  if (copy && !opts.fresh && Date.now() - copy.at < ttl) return cloneData(copy.data);
+  if (copy && intervalsRateLimited()) return cloneData(copy.data);
+  const queueRef = {};
+  const promise = callIntervalsRaw(path, method, body, { ...opts, _queueRef: queueRef })
+    .then(data => {
+      if (getCache.get(path)?.promise === promise) getCache.delete(path);
+      if (ttl) {
+        getResponseCache.set(path, { at: Date.now(), data: cloneData(data) });
+        if (getResponseCache.size > 300)
+          getResponseCache.delete(getResponseCache.keys().next().value);
+      }
+      return data;
+    })
+    .catch(err => {
+      if (getCache.get(path)?.promise === promise) getCache.delete(path);
+      // En enfriamiento se sirve la copia aunque esté caducada.
+      if (copy && (err.rateLimited || intervalsRateLimited()))
+        return cloneData(copy.data);
+      throw err;
+    });
+  getCache.set(path, { promise, queueRef });
   return promise;
+}
+// Plazo para trabajo auxiliar (Garmin, histórico en el chat): si no llega,
+// se sigue sin él en vez de bloquear la respuesta principal.
+function withDeadline(promise, ms, fallback = null) {
+  return Promise.race([
+    Promise.resolve(promise).catch(() => fallback),
+    sleep(ms).then(() => fallback),
+  ]);
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -521,12 +740,28 @@ function gearKind(g) {
   return "otro";
 }
 // Mejores esfuerzos estándar desde streams recientes (compartido por predicción)
-async function computeBestEfforts(days = 90, maxActivities = 40) {
-  const acts = (await listActivities(daysAgo(Math.min(days, 180)), today()))
-    .filter(a => a.type === "Run" && (a.distance || 0) >= 1000 && !a.trainer)
+async function computeBestEfforts(days = 90, maxActivities = 40, providedActs = null) {
+  // En enfriamiento no se piden streams: las predicciones salen de la
+  // copia de insights o de la velocidad crítica, sin golpear el límite.
+  if (intervalsRateLimited()) return { best: {}, acts: [] };
+  const cutoff = daysAgo(Math.min(days, 180));
+  const pool = (providedActs || await listActivities(cutoff, today(), { priority: "low" }))
+    .filter(a => a.type === "Run" && (a.distance || 0) >= 1000 && !a.trainer
+      && actDate(a) >= cutoff);
+  const DIST = [1000, 3000, 5000, 10000, 15000, 21097.5, 30000, 42195];
+  // Streams solo de candidatas a marca: por distancia, las más rápidas
+  // entre las que la cubren. Antes se pedían los streams de las 60
+  // actividades recientes, la mayor fuente de peticiones tras desplegar.
+  const chosen = new Map();
+  for (const m of DIST) {
+    pool.filter(a => (a.distance || 0) >= m * 0.98)
+      .sort((a, b) => (b.average_speed || 0) - (a.average_speed || 0))
+      .slice(0, 6)
+      .forEach(a => chosen.set(String(a.id), a));
+  }
+  const acts = [...chosen.values()]
     .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local)))
     .slice(0, Math.min(maxActivities, 80));
-  const DIST = [1000, 3000, 5000, 10000, 15000, 21097.5, 30000, 42195];
   const best = {};
   for (let i = 0; i < acts.length; i += 6) {
     const results = await Promise.all(acts.slice(i, i + 6).map(a =>
@@ -569,7 +804,7 @@ class LRU {
   del(pred) { for (const k of [...this.m.keys()]) if (pred(k)) this.m.delete(k); }
   get size() { return this.m.size; }
 }
-const streamCache = new LRU(Number(process.env.STREAM_CACHE_MAX) || 50); // pesados
+const streamCache = new LRU(Number(process.env.STREAM_CACHE_MAX) || 200); // pesados
 const dataCache   = new LRU(1000);                                        // ligeros
 
 async function cached(store, key, ttl, fn) {
@@ -582,11 +817,11 @@ async function cached(store, key, ttl, fn) {
 }
 
 // GET sobre /activity/{id}{suffix}: prueba el ID tal cual y, ante 404, sin la "i"
-async function activityGet(activity_id, suffix = "") {
-  try { return await callIntervals(`/activity/${activity_id}${suffix}`); }
+async function activityGet(activity_id, suffix = "", opts = {}) {
+  try { return await callIntervals(`/activity/${activity_id}${suffix}`, "GET", null, opts); }
   catch (e) {
     if (String(activity_id) === cleanId(activity_id) || !/ 404/.test(e.message)) throw e;
-    return await callIntervals(`/activity/${cleanId(activity_id)}${suffix}`);
+    return await callIntervals(`/activity/${cleanId(activity_id)}${suffix}`, "GET", null, opts);
   }
 }
 
@@ -624,7 +859,7 @@ async function fetchStreams(activity_id, _types) {
 // dejaba las predicciones en "Calculando..." durante minutos.
 async function fetchTimeDistance(activity_id) {
   return cached(streamCache, `bst:${cleanId(activity_id)}`, 24 * HOUR, async () => {
-    const raw = await activityGet(activity_id, `/streams?${new URLSearchParams({ types: "time,distance" })}`);
+    const raw = await activityGet(activity_id, `/streams?${new URLSearchParams({ types: "time,distance" })}`, { priority: "low", retries: 0 });
     const streams = Array.isArray(raw) ? raw : (raw ? [raw] : []);
     const byType = {};
     streams.forEach(x => { if (x.type) byType[x.type] = x.data || []; });
@@ -641,9 +876,10 @@ async function fetchIntervals(activity_id) {
 }
 
 // Lista de actividades de un rango (caché 60 s: evita pedirla dos veces en la misma consulta)
-async function listActivities(oldest, newest) {
-  return cached(dataCache, `acts:${oldest}:${newest}`, 60 * 1000, async () =>
-    toArray(await callIntervals(`/athlete/${ATHLETE_ID}/activities?${new URLSearchParams({ oldest, newest })}`), "activities")
+async function listActivities(oldest, newest, opts = {}) {
+  if (opts.fresh) dataCache.del(k => k === `acts:${oldest}:${newest}`);
+  return cached(dataCache, `acts:${oldest}:${newest}`, 120 * 1000, async () =>
+    toArray(await callIntervals(`/athlete/${ATHLETE_ID}/activities?${new URLSearchParams({ oldest, newest })}`, "GET", null, opts), "activities")
       .sort((a, b) => String(a.start_date_local).localeCompare(String(b.start_date_local))));
 }
 
@@ -1232,13 +1468,13 @@ async function fetchGarminSummaryRaw(days, to) {
   if (!key) return null;
   const base = process.env.GARMIN_API_BASE || "https://personal.connectapi.garmin.com";
   const tokRes = await fetch(`${base}/personalapitoken-service/personal-api/personal-api-key/token`,
-    { method: "POST", headers: { Authorization: `ApiKey ${key}` }, signal: AbortSignal.timeout(20000) });
+    { method: "POST", headers: { Authorization: `ApiKey ${key}` }, signal: AbortSignal.timeout(6000) });
   if (!tokRes.ok) throw new Error(`Garmin token ${tokRes.status}`);
   const tokText = (await tokRes.text()).trim();
   let token = tokText; try { token = JSON.parse(tokText).access_token || tokText; } catch (_) {}
   const from = addDays(to, -(days - 1));
   const get = async (path) => {
-    const r = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
+    const r = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(6000) });
     return r.ok ? r.json().catch(() => ({})) : { error: `${r.status}` };
   };
   const [sleep, battery, daily, hrv] = await Promise.all([
@@ -1342,7 +1578,7 @@ function createServer() {
         const sessionType = main ? main.t : "rest";
         const yRpe = Math.max(0, ...acts.filter(a => actDate(a) === addDays(d, -1)).map(a => firstDefined(a.icu_rpe, a.perceived_exertion) || 0));
         let garmin = null;
-        try { garmin = await fetchGarminSummary(2, d); } catch (_) {}
+        garmin = await withDeadline(fetchGarminSummary(2, d), 3500, null);
         const rd = assessReadiness({ d, wl, sessionType, yRpe, garmin });
         const L = [`☀️ INFORME — ${d}`, ``,
           `🚦 SEMÁFORO: ${LEVEL[rd.level]} (${rd.score.toFixed(1)} pts) — ${rd.action}`,
@@ -3772,20 +4008,27 @@ function goalsCountdown(profile, raceEvents, ref) {
 // siguiente. Las notas/lecciones del atleta se guardan fuera del repo, en
 // el comentario wellness de una fecha fija, como el perfil.
 const RACE_PREP_NOTES_DATE = "2000-01-03";
+let racePrepNotesCache = null; // {at, notes}
 async function readRacePrepNotes() {
+  if (racePrepNotesCache && Date.now() - racePrepNotesCache.at < 5 * 60 * 1000)
+    return racePrepNotesCache.notes;
   try {
     const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: RACE_PREP_NOTES_DATE, newest: RACE_PREP_NOTES_DATE })}`), "wellness")[0];
     const m = String(e?.comments || "").match(/\[raceprep\] (\{.*\})/s);
     const parsed = m ? JSON.parse(m[1]) : {};
-    return parsed && typeof parsed === "object" && parsed.notes ? parsed.notes : {};
-  } catch (_) { return {}; }
+    const notes = parsed && typeof parsed === "object" && parsed.notes ? parsed.notes : {};
+    racePrepNotesCache = { at: Date.now(), notes };
+    return notes;
+  } catch (_) { return racePrepNotesCache?.notes || {}; }
 }
 async function writeRacePrepNote(date, text) {
+  racePrepDataCache = null; racePrepCache = null;
   const notes = await readRacePrepNotes();
   if (text) notes[date] = text; else delete notes[date];
   await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${RACE_PREP_NOTES_DATE}`, "PUT",
     { id: RACE_PREP_NOTES_DATE, comments: `[raceprep] ${JSON.stringify({ notes })}` });
   racePrepCache = null;
+  racePrepNotesCache = { at: Date.now(), notes };
   return notes;
 }
 const isQualityRun = (a) => isRun(a) &&
@@ -3900,13 +4143,27 @@ function racePrepCandidates(acts, events, ref, notes = {}) {
   return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
 }
 let racePrepCache = null; // {key, at, value} — resumen para el chat, 10 min
+let racePrepDataCache = null; // {key, at, data, promise}
 async function racePrepData(raceDate = null, weeks = 18) {
+  const cacheKey = `${today()}:${raceDate || "auto"}:${weeks}`;
+  const hit = racePrepDataCache;
+  if (hit?.key === cacheKey && hit.promise) return hit.promise;
+  const promise = racePrepDataRaw(raceDate, weeks)
+    .then(data => { if (racePrepDataCache?.promise === promise) racePrepDataCache = null; return data; })
+    .catch(err => { if (racePrepDataCache?.promise === promise) racePrepDataCache = null; throw err; });
+  racePrepDataCache = { key: cacheKey, at: 0, data: null, promise };
+  return promise;
+}
+async function racePrepDataRaw(raceDate = null, weeks = 18) {
   const ref = today();
   const lookback = addDays(ref, -730);
-  dataCache.del(k => k.startsWith("acts:")); // candidatos siempre frescos
+  // Sin borrar la caché de actividades: hacerlo en cada llamada relanzaba
+  // la lectura de 730 días y saturaba la cola. Las escrituras de
+  // actividades/eventos ya invalidan esa caché.
   const [acts, events] = await Promise.all([
-    listActivities(lookback, ref),
-    callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: lookback, newest: ref })}`).catch(() => []),
+    listActivities(lookback, ref, { priority: "low", fresh: true }),
+    callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: lookback, newest: ref })}`,
+      "GET", null, { priority: "low", fresh: true }).catch(() => []),
   ]);
   const notes = await readRacePrepNotes();
   const candidates = racePrepCandidates(acts, toArray(events, "events"), ref, notes);
@@ -3915,7 +4172,8 @@ async function racePrepData(raceDate = null, weeks = 18) {
     || candidates[0]?.date || null;
   if (!chosen) return { candidates, summary: null, notes };
   const from = addDays(mondayOf(chosen), -7 * weeks);
-  const wl = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: from, newest: chosen })}`).catch(() => []), "wellness");
+  const wl = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: from, newest: chosen })}`,
+    "GET", null, { priority: "low" }).catch(() => []), "wellness");
   const summary = racePrepSummary(acts, wl, chosen, weeks);
   const cand = candidates.find(c => c.date === chosen);
   if (summary.race && cand?.name) summary.race.name = cand.name;
@@ -4118,12 +4376,24 @@ function cleanRaceConfig(raw) {
 // Perfil editable de la app: JSON guardado en el comentario wellness de una
 // fecha fija (sin base de datos propia ni datos personales en el repo).
 const PROFILE_DATE = "2000-01-01";
-async function readAppProfile() {
-  try {
+let appProfileCache = null; // {at, data, promise}
+async function readAppProfile(force = false) {
+  const hit = appProfileCache;
+  if (!force && hit?.data && Date.now() - hit.at < 5 * 60 * 1000) return hit.data;
+  if (hit?.promise) return hit.promise;
+  const promise = (async () => {
     const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: PROFILE_DATE, newest: PROFILE_DATE })}`), "wellness")[0];
     const m = String(e?.comments || "").match(/\[profile\] (\{.*\})/s);
     return m ? migrateProfile(JSON.parse(m[1])) : {};
-  } catch (_) { return {}; }
+  })().then(data => { appProfileCache = { at: Date.now(), data, promise: null }; return data; })
+    .catch(err => {
+      // Con copia previa se sirve esa; sin copia, error claro. Antes un
+      // fallo devolvía {} y un guardado posterior podía pisar el perfil.
+      if (appProfileCache?.data) { appProfileCache.promise = null; return appProfileCache.data; }
+      appProfileCache = null; throw err;
+    });
+  appProfileCache = { at: hit?.at || 0, data: hit?.data || null, promise };
+  return promise;
 }
 // Secciones y campos genéricos del perfil del atleta. Todos los datos del
 // atleta se meten como inputs en la app (nada se lee de Intervals para el
@@ -4278,10 +4548,11 @@ function validateProfileInput(input) {
 // campos (vaciar uno lo limpia) y la importación parcial solo toca los
 // campos que trae. Las claves antiguas desconocidas se conservan.
 async function writeAppProfile(profile) {
-  const existing = await readAppProfile().catch(() => ({}));
+  const existing = await readAppProfile(true);
   const clean = migrateProfile({ ...existing, ...profile });
   await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${PROFILE_DATE}`, "PUT",
     { id: PROFILE_DATE, comments: `[profile] ${JSON.stringify(clean)}` });
+  appProfileCache = { at: Date.now(), data: clean, promise: null };
   return clean;
 }
 function profileSectionsMeta() {
@@ -4305,7 +4576,8 @@ let garminProfileCache = null;
 async function latestWellnessVo2() {
   try {
     const to = today();
-    const wl = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(to, -180), newest: to })}`), "wellness");
+    const wl = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(to, -180), newest: to })}`,
+      "GET", null, { priority: "low" }), "wellness");
     const row = [...wl].reverse().find(w => w.vo2max > 0);
     return row ? { vo2max: row.vo2max, vo2max_date: row.id } : null;
   } catch (_) { return null; }
@@ -4377,6 +4649,27 @@ let dashboardHtml = null;
 try { dashboardHtml = readFileSync(new URL("./dashboard.html", import.meta.url), "utf8"); } catch (_) {}
 const appEnabled = () => process.env.APP_ENABLED !== "false";
 const requireApp = (_, res, next) => appEnabled() ? next() : res.status(404).send("App desactivada (APP_ENABLED=false). Las herramientas MCP siguen activas.");
+// Ninguna petición de la app queda colgada: plazo duro por endpoint con
+// error claro. El mensaje del chat tiene el suyo (Anthropic + herramientas).
+app.use("/api", (req, res, next) => {
+  const ms = req.path === "/chat/message" ? 190000 : 20000;
+  let done = false;
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    if (done) return res;
+    done = true; clearTimeout(timer);
+    return origJson(body);
+  };
+  const timer = setTimeout(() => {
+    if (done || res.headersSent) return;
+    done = true;
+    res.status(504);
+    origJson({ error: "La petición tarda demasiado. Inténtalo de nuevo en unos segundos." });
+  }, ms);
+  timer.unref?.();
+  res.on("finish", () => { done = true; clearTimeout(timer); });
+  next();
+});
 app.get("/manifest.json", requireApp, (_, res) => res.json({ name: "Mi entrenamiento", short_name: "Entreno",
   start_url: "/app", display: "standalone", background_color: "#0b1119", theme_color: "#0b1119",
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }] }));
@@ -4384,7 +4677,13 @@ app.get("/icon.svg", (_, res) => { res.type("image/svg+xml").send(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#0b1119"/><polyline points="8,62 30,62 40,34 52,76 62,50 92,50" fill="none" stroke="#41c77d" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>'); });
 const SERVICE_WORKER_JS = `
 self.addEventListener('install', e => self.skipWaiting());
-self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  // Fuera cachés de versiones anteriores: la app no debe quedarse en una
+  // versión vieja tras desplegar.
+  const keys = await caches.keys();
+  await Promise.all(keys.map(k => caches.delete(k)));
+  await clients.claim();
+})()));
 self.addEventListener('fetch', e => {
   if (e.request.url.includes('/api/')) return;
   e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
@@ -4421,25 +4720,34 @@ self.addEventListener('notificationclick', e => {
 });
 `;
 app.get("/sw.js", requireApp, (_, res) => {
+  res.set("Cache-Control", "no-cache");
   res.type("application/javascript").send(SERVICE_WORKER_JS);
 });
 app.get("/app", requireApp, (_, res) => {
   if (!dashboardHtml) return res.status(503).send("Panel no disponible");
+  res.set("Cache-Control", "no-cache");
   res.type("html").send(dashboardHtml);
 });
+let dashboardCache = null; // {at, data}
 app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
+  if (intervalsRateLimited() && dashboardCache)
+    return res.json({ ...dashboardCache.data, rate_limited: true,
+      stale_at: new Date(dashboardCache.at).toISOString() });
   try {
     const d = today();
     const days = Math.min(90, Math.max(7, Number(req.query.days) || 28));
     const oldest = addDays(d, -(days + 30));
     const mon = mondayOf(d), sun = addDays(mon, 6);
-    const [wData, acts, eData, appProfile, futureData] = await Promise.all([
+    const [wData, acts, allEvents, appProfile] = await Promise.all([
       callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest, newest: d })}`),
       listActivities(addDays(d, -252), d),
-      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: mon, newest: sun })}`).catch(() => []),
+      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: mon, newest: addDays(d, 400) })}`).catch(() => []),
       readAppProfile().catch(() => ({})),
-      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: d, newest: addDays(d, 400) })}`).catch(() => []),
     ]);
+    const eData = toArray(allEvents, "events")
+      .filter(e => (e.start_date_local || "").slice(0, 10) <= sun);
+    const futureData = toArray(allEvents, "events")
+      .filter(e => (e.start_date_local || "").slice(0, 10) >= d);
     const wl = toArray(wData, "wellness").sort((a, b) => String(a.id).localeCompare(String(b.id)));
     const recent = wl.filter(w => w.id > addDays(d, -days));
     const todayW = wl.find(w => w.id === d) || recent[recent.length - 1] || {};
@@ -4454,7 +4762,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     const todayEv = events.find(e => e.date === d);
     let garmin = null;
     const garminBefore = lastFetchAt.garmin;
-    try { garmin = await fetchGarminSummary(2, d); } catch (_) {}
+    garmin = await withDeadline(fetchGarminSummary(2, d), 3500, null);
     // Honesto: "ok" solo si esta carga leyó Garmin bien; sin clave o con
     // error se dice, y la hora mostrada es la de la última lectura buena.
     const garminStatus = !process.env.GARMIN_API_KEY ? "sin_clave"
@@ -4469,8 +4777,9 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     } : null;
     const weeks = weeklyTotals(acts, d, 8);
     const cur = weeks[weeks.length - 1] || { km: 0, runs: 0 };
-    res.json({
+    const payload = {
       version: VERSION, date: d, readiness, garmin: garminToday,
+      rate_limited: intervalsRateLimited(),
       updated: {
         garmin_at: lastFetchAt.garmin ? new Date(lastFetchAt.garmin).toISOString() : null,
         intervals_at: lastFetchAt.intervals ? new Date(lastFetchAt.intervals).toISOString() : null,
@@ -4492,8 +4801,13 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
         toArray(futureData, "events").filter(e => String(e.category || "").toUpperCase().startsWith("RACE")), d),
       pain: parsePainRecords(wl).filter(p => p.date > addDays(d, -days)),
       reviewed_ids: [...new Set(wl.flatMap(w => [...String(w.comments || "").matchAll(/\[review\] activity=([A-Za-z0-9_-]+)/g)].map(m => m[1])))],
-    });
+    };
+    dashboardCache = { at: Date.now(), data: payload };
+    res.json(payload);
   } catch (err) {
+    if (dashboardCache)
+      return res.json({ ...dashboardCache.data, rate_limited: intervalsRateLimited(),
+        stale_at: new Date(dashboardCache.at).toISOString() });
     res.status(502).json({ error: err.message });
   }
 });
@@ -4610,16 +4924,26 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
 });
 
 // Calendario de un año completo: actividades, planificado y wellness por día.
+const calendarCache = new Map(); // year -> {at, data}
 app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
+  const year = Math.min(2100, Math.max(2000, Number(req.query.year) || Number(today().slice(0, 4))));
+  if (intervalsRateLimited() && calendarCache.has(year)) {
+    const c = calendarCache.get(year);
+    return res.json({ ...c.data, partial: ["límite de Intervals"],
+      rate_limited: true, stale_at: new Date(c.at).toISOString() });
+  }
   try {
-    const year = Math.min(2100, Math.max(2000, Number(req.query.year) || Number(today().slice(0, 4))));
     const oldest = `${year}-01-01`, newest = `${year}-12-31`;
+    const partial = [];
     const [acts, eData, wData] = await Promise.all([
-      listActivities(oldest, newest),
-      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest, newest })}`).catch(() => []),
-      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest, newest })}`).catch(() => []),
+      listActivities(oldest, newest).catch(() => { partial.push("actividades"); return []; }),
+      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest, newest })}`)
+        .catch(() => { partial.push("eventos"); return []; }),
+      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest, newest })}`)
+        .catch(() => { partial.push("wellness"); return []; }),
     ]);
-    res.json({ year,
+    const payload = { year, partial,
+      rate_limited: intervalsRateLimited(),
       activities: acts.map(a => ({ id: a.id, date: actDate(a), name: a.name || a.type || "", type: a.type || "",
         km: a.distance ? +(a.distance / 1000).toFixed(2) : null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null })),
       events: toArray(eData, "events").map(e => ({ id: e.id ?? null, date: (e.start_date_local || "").split("T")[0], time: (e.start_date_local || "").split("T")[1]?.slice(0, 5) || null,
@@ -4627,8 +4951,24 @@ app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
         moving_time: e.moving_time ?? null, distance: e.distance ?? null, load: firstDefined(e.icu_training_load, e.load) ?? null,
         category: e.category || "WORKOUT" })).filter(e => e.date),
       wellness: toArray(wData, "wellness").map(w => ({ date: w.id, hrv: w.hrv ?? null, sleepSecs: w.sleepSecs ?? null, ctl: w.ctl ?? null })),
-    });
-  } catch (err) { res.status(502).json({ error: err.message }); }
+    };
+    if (!partial.length) calendarCache.set(year, { at: Date.now(), data: payload });
+    else if (calendarCache.has(year)) {
+      const c = calendarCache.get(year);
+      return res.json({ ...c.data, partial,
+        rate_limited: intervalsRateLimited(),
+        stale_at: new Date(c.at).toISOString() });
+    }
+    res.json(payload);
+  } catch (err) {
+    if (calendarCache.has(year)) {
+      const c = calendarCache.get(year);
+      return res.json({ ...c.data, partial: ["límite de Intervals"],
+        rate_limited: intervalsRateLimited(),
+        stale_at: new Date(c.at).toISOString() });
+    }
+    res.status(502).json({ error: err.message });
+  }
 });
 
 
@@ -5081,9 +5421,14 @@ app.post("/api/race-prep/notes", requireApp, requireAuth, async (req, res) => {
 });
 
 app.get("/api/profile", requireApp, requireAuth, async (req, res) => {
-  try { res.json({ profile: await readAppProfile(), sections: profileSectionsMeta(),
-    garmin: await garminProfile() }); }
-  catch (err) { res.status(502).json({ error: err.message }); }
+  try {
+    const [profile, garmin] = await Promise.all([
+      readAppProfile(),
+      withDeadline(garminProfile(), 3000,
+        garminProfileCache ? { ...garminProfileCache, status: "ultimo_conocido" } : null),
+    ]);
+    res.json({ profile, sections: profileSectionsMeta(), garmin });
+  } catch (err) { res.status(502).json({ error: err.message }); }
 });
 app.post("/api/profile", requireApp, requireAuth, async (req, res) => {
   const { clean, error } = validateProfileInput(req.body?.profile ?? req.body);
@@ -5112,11 +5457,13 @@ app.post("/api/profile/import", requireApp, requireAuth, async (req, res) => {
 let insightsCache = { at: 0, data: null, promise: null };
 async function computeInsights() {
     const d = today();
-    const [be, cfg, acts, eData, wData] = await Promise.all([
-      computeBestEfforts(180, 60), getRunConfig().catch(() => null),
-      listActivities(addDays(d, -252), d),
-      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`).catch(() => []),
-      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -180), newest: d })}`).catch(() => []),
+    const acts = await listActivities(addDays(d, -252), d, { priority: "low" });
+    const [be, cfg, eData, wData] = await Promise.all([
+      computeBestEfforts(180, 60, acts), getRunConfig().catch(() => null),
+      callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`,
+        "GET", null, { priority: "low" }).catch(() => []),
+      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -180), newest: d })}`,
+        "GET", null, { priority: "low" }).catch(() => []),
     ]);
     const entries = Object.entries(be.best).map(([m, b]) => ({ m: Number(m), t: b.t, date: b.date,
       activity_id: b.a?.id ?? null, activity_name: b.a?.name || b.a?.type || null })).sort((a, b) => a.m - b.m);
@@ -5159,7 +5506,8 @@ async function computeInsights() {
     try {
       const snap = `[pred] date=${d} p5=${preds[0]?.secs ?? ""} p10=${preds[1]?.secs ?? ""} phm=${preds[2]?.secs ?? ""} pm=${preds[3]?.secs ?? ""} vo2=${vo2max ?? ""}`;
       const todayW = wl.find(w => w.id === d);
-      if (!String(todayW?.comments || "").includes("[pred]")) await appendWellnessLine(d, snap);
+      if (!String(todayW?.comments || "").includes("[pred]"))
+        await withDeadline(appendWellnessLine(d, snap), 3000, null);
     } catch (_) {}
     const history = wl.flatMap(w => [...String(w.comments || "").matchAll(/\[pred\] date=([\d-]+) p5=(\d*) p10=(\d*) phm=(\d*) pm=(\d*) vo2=([\d.]*)/g)]
       .map(m => ({ date: m[1], p5: +m[2] || null, p10: +m[3] || null, phm: +m[4] || null, pm: +m[5] || null, vo2: +m[6] || null })));
@@ -5223,23 +5571,44 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
   const TTL = 10 * 60 * 1000;
   const refresh = () => {
     if (!insightsCache.promise) {
+      const gen = insightsGeneration;
       insightsCache.promise = computeInsights()
-        .then(data => { insightsCache = { at: Date.now(), data, promise: null }; return data; })
+        .then(data => {
+          // Si hubo una escritura durante el cálculo, el resultado puede
+          // ser anterior a ella: se devuelve pero no se da por fresco.
+          insightsCache = { at: gen === insightsGeneration ? Date.now() : 0,
+            data, promise: null };
+          return data;
+        })
         .catch(err => { insightsCache.promise = null; throw err; });
     }
     return insightsCache.promise;
   };
+  const send = (data) => res.json({ ...data,
+    rate_limited: intervalsRateLimited(),
+    stale_at: insightsCache.at ? new Date(insightsCache.at).toISOString() : null });
   try {
     if (insightsCache.data) {
+      // En enfriamiento no se recalcula: sin streams el resultado sería
+      // peor que la copia guardada. Se sirve la copia con aviso.
+      if (intervalsRateLimited()) return send(insightsCache.data);
+      if (insightsCache.at === 0) {
+        // Invalidado por una escritura: dato fresco con plazo o copia.
+        try {
+          const data = await Promise.race([refresh(), new Promise((_, reject) =>
+            setTimeout(() => reject(new Error("timeout")), 12000))]);
+          return send(data);
+        } catch (_) { return send(insightsCache.data); }
+      }
       if (Date.now() - insightsCache.at > TTL) refresh().catch(() => {});
-      return res.json(insightsCache.data);
+      return send(insightsCache.data);
     }
     const data = await Promise.race([
       refresh(),
       new Promise((_, reject) => setTimeout(
-        () => reject(new Error("El cálculo tarda demasiado; inténtalo de nuevo en unos segundos.")), 25000)),
+        () => reject(new Error("El cálculo tarda demasiado; inténtalo de nuevo en unos segundos.")), 12000)),
     ]);
-    res.json(data);
+    send(data);
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
@@ -5374,12 +5743,14 @@ const CHAT_STORE_START = "2000-02-01";
 const CHAT_STORE_DAYS = 96;              // 2000-02-01 .. 2000-05-06 (ampliado en v7.34 para miniaturas)
 const CHAT_CHUNK_CHARS = 24000;
 let chatStateCache = null;
+let chatStatePromise = null;
 const emptyChatState = () => ({ context_files: [], summary: "", conversations: [],
   spend: null, spend_history: [] });
 async function loadChatState(force = false) {
   if (chatStateCache && !force) return chatStateCache;
-  let state = emptyChatState();
-  try {
+  if (chatStatePromise) return chatStatePromise;
+  chatStatePromise = (async () => {
+    let state = emptyChatState();
     const rows = toArray(await callIntervals(
       `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: CHAT_STORE_START, newest: addDays(CHAT_STORE_START, CHAT_STORE_DAYS - 1) })}`), "wellness");
     const chunks = [];
@@ -5388,12 +5759,20 @@ async function loadChatState(force = false) {
       if (m) chunks[Number(m[1]) - 1] = m[3];
     }
     if (chunks.length && chunks.every(Boolean)) {
-      const parsed = JSON.parse(gunzipSync(Buffer.from(chunks.join(""), "base64")).toString("utf8"));
-      state = { ...emptyChatState(), ...parsed };
+      try {
+        const parsed = JSON.parse(gunzipSync(Buffer.from(chunks.join(""), "base64")).toString("utf8"));
+        state = { ...emptyChatState(), ...parsed };
+      } catch (_) { /* estado ilegible: se empieza limpio */ }
     }
-  } catch (_) { /* sin estado previo o ilegible: se empieza limpio */ }
-  chatStateCache = state;
-  return state;
+    chatStateCache = state;
+    return state;
+  })().catch(err => {
+    // Nunca cachear un estado vacío por un fallo de lectura: un guardado
+    // posterior pisaría el historial real. Con copia previa se sirve esa.
+    if (chatStateCache) return chatStateCache;
+    throw err;
+  }).finally(() => { chatStatePromise = null; });
+  return chatStatePromise;
 }
 async function saveChatState(state) {
   // Recortes de seguridad para que el estado no crezca sin límite
@@ -5420,15 +5799,15 @@ async function saveChatState(state) {
   const chunks = [];
   for (let i = 0; i < payload.length; i += CHAT_CHUNK_CHARS) chunks.push(payload.slice(i, i + CHAT_CHUNK_CHARS));
   if (chunks.length > CHAT_STORE_DAYS) throw new Error("Estado del chat demasiado grande para guardar");
-  for (let i = 0; i < chunks.length; i++) {
-    await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${addDays(CHAT_STORE_START, i)}`, "PUT",
-      { id: addDays(CHAT_STORE_START, i), comments: `[chatstore ${i + 1}/${chunks.length}] ${chunks[i]}` });
-  }
+  await Promise.all(chunks.map((chunk, i) =>
+    callIntervals(`/athlete/${ATHLETE_ID}/wellness/${addDays(CHAT_STORE_START, i)}`, "PUT",
+      { id: addDays(CHAT_STORE_START, i), comments: `[chatstore ${i + 1}/${chunks.length}] ${chunk}` })));
   // Limpia trozos sobrantes de un guardado anterior más grande
-  for (let i = chunks.length; i < (state._chunks || 0); i++) {
-    await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${addDays(CHAT_STORE_START, i)}`, "PUT",
-      { id: addDays(CHAT_STORE_START, i), comments: "[chatstore-empty]" }).catch(() => {});
-  }
+  const stale = [];
+  for (let i = chunks.length; i < (state._chunks || 0); i++) stale.push(i);
+  await Promise.all(stale.map(i =>
+    callIntervals(`/athlete/${ATHLETE_ID}/wellness/${addDays(CHAT_STORE_START, i)}`, "PUT",
+      { id: addDays(CHAT_STORE_START, i), comments: "[chatstore-empty]" }).catch(() => {})));
   state._chunks = chunks.length;
   chatStateCache = state;
   return state;
@@ -5723,9 +6102,11 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
         ...(im.thumb ? { thumb: im.thumb } : {}) })) } : {}) });
 
     const tools = chatToolsForApi();
-    const athleteProfile = await readAppProfile().catch(() => ({}));
-    const athleteGarmin = await garminProfile().catch(() => null);
-    const athleteRacePrep = await racePrepContext().catch(() => null);
+    const [athleteProfile, athleteGarmin, athleteRacePrep] = await Promise.all([
+      readAppProfile().catch(() => ({})),
+      withDeadline(garminProfile(), 3000, null),
+      withDeadline(racePrepContext(), 4000, null),
+    ]);
     const messages = windowMessages(conv, images);
     const toolsUsed = [];
     let reply = "";
@@ -5779,6 +6160,7 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
 const PUSH_DATE = "2000-01-04";
 const PUSH_SPEND_THRESHOLDS = [80, 95, 100];
 let pushStateCache = null;
+let pushStatePromise = null;
 let pushQueue = Promise.resolve();
 const emptyPushState = () => ({ vapid: null, subscriptions: [],
   notified_activities: [], spend_alerts: {} });
@@ -5794,14 +6176,21 @@ function sanitizePushState(raw) {
 }
 async function loadPushState() {
   if (pushStateCache) return pushStateCache;
-  let state = emptyPushState();
-  try {
+  if (pushStatePromise) return pushStatePromise;
+  pushStatePromise = (async () => {
+    let state = emptyPushState();
     const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: PUSH_DATE, newest: PUSH_DATE })}`), "wellness")[0];
     const m = String(e?.comments || "").match(/\[push\] (\{.*\})/s);
-    if (m) state = sanitizePushState(JSON.parse(m[1]));
-  } catch (_) { /* sin estado previo: se empieza limpio */ }
-  pushStateCache = state;
-  return state;
+    if (m) {
+      try { state = sanitizePushState(JSON.parse(m[1])); } catch (_) { /* ilegible: limpio */ }
+    }
+    pushStateCache = state;
+    return state;
+  })().catch(err => {
+    if (pushStateCache) return pushStateCache;
+    throw err;
+  }).finally(() => { pushStatePromise = null; });
+  return pushStatePromise;
 }
 async function savePushState(state) {
   state.notified_activities = (state.notified_activities || []).slice(-100);
@@ -5855,7 +6244,7 @@ async function sendPushToAll(state, payload) {
   for (const sub of state.subscriptions) {
     try {
       await webpush.sendNotification(sub, JSON.stringify(payload),
-        { TTL: 6 * 3600, urgency: "normal" });
+        { TTL: 6 * 3600, urgency: "normal", timeout: 8000 });
       delivered++; alive.push(sub);
     } catch (err) {
       const code = err?.statusCode || err?.status;
@@ -5882,16 +6271,29 @@ function pushQuietNow(now = new Date()) {
 // Aviso 1: actividad reciente sin revisar, mismo criterio que el
 // formulario de Hoy (últimos 3 días, sin [review] en wellness). Una sola
 // vez por actividad; solo la más reciente pendiente.
+let pushCheckPromise = null;
 async function checkPendingReviewPush() {
   if (!appEnabled() || pushQuietNow()) return { sent: 0, reason: "quiet_or_disabled" };
+  if (pushCheckPromise) return pushCheckPromise;
+  pushCheckPromise = checkPendingReviewPushRaw()
+    .finally(() => { pushCheckPromise = null; });
+  return pushCheckPromise;
+}
+async function checkPendingReviewPushRaw() {
+  if (intervalsRateLimited()) return { sent: 0, reason: "rate_limited" };
+  // Lecturas pesadas fuera del candado de push y en baja prioridad: la
+  // comprobación periódica no debe bloquear suscribirse ni al usuario.
+  const snapshot = await loadPushState().catch(() => null);
+  if (!snapshot?.subscriptions.length) return { sent: 0, reason: "no_subscriptions" };
+  const d = today();
+  const [acts, wl] = await Promise.all([
+    listActivities(addDays(d, -3), d, { priority: "low" }),
+    callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -7), newest: d })}`,
+      "GET", null, { priority: "low" })
+      .then(x => toArray(x, "wellness")).catch(() => []),
+  ]);
   return withPushState(async (state) => {
     if (!state.subscriptions.length) return { sent: 0, reason: "no_subscriptions" };
-    const d = today();
-    const [acts, wl] = await Promise.all([
-      listActivities(addDays(d, -3), d),
-      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -7), newest: d })}`)
-        .then(x => toArray(x, "wellness")).catch(() => []),
-    ]);
     const reviewed = new Set(wl.flatMap(w =>
       [...String(w.comments || "").matchAll(/\[review\] activity=([A-Za-z0-9_-]+)/g)].map(x => x[1])));
     // Solo la actividad más reciente: si ya está revisada o ya se avisó,
@@ -6006,7 +6408,7 @@ if (process.env.PUSH_CHECK_INTERVAL_MS !== "off") {
     checkSpendPush().catch(() => {});
   }, PUSH_CHECK_MS);
   timer.unref?.();
-  setTimeout(() => checkPendingReviewPush().catch(() => {}), 30000).unref?.();
+  setTimeout(() => checkPendingReviewPush().catch(() => {}), 120000).unref?.();
 }
 
 // ── Health check ──────────────────────────────────────────────────────────────

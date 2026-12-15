@@ -194,7 +194,11 @@ export function startMock(state) {
     if (f) {
       f.remaining--;
       if (f.delayMs) await new Promise(r => setTimeout(r, f.delayMs));
-      if (f.status) { res.writeHead(f.status, { "Content-Type": "text/plain" }); return res.end("mock failure"); }
+      if (f.status) {
+        const headers = { "Content-Type": "text/plain" };
+        if (f.retryAfter != null) headers["Retry-After"] = String(f.retryAfter);
+        res.writeHead(f.status, headers); return res.end("mock failure");
+      }
     }
     const send = (obj, code = 200) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
 

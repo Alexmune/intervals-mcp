@@ -1127,7 +1127,7 @@ const trendNote=(vals,{label='',color=null,goodUp=true,mode='pct',unit='',decima
   :Math.abs(diff).toFixed(decimals).replace('.',',')+(unit?' '+unit:'');
  return '<span class="trend">'+dot+name+'<span class="'+cls+'">'+(up?'▲':'▼')+' '+num+'</span></span>'};
 const table=(h,rows)=>'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+(c??'—')+'</td>').join('')+'</tr>').join('')+'</table>';
-async function api(path,timeoutMs=25000){
+async function api(path,timeoutMs=15000){
  const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),timeoutMs);
  try{
   const r=await fetch(path,{headers:{Authorization:'Bearer '+localStorage.getItem('panel_token')},signal:ctrl.signal});
@@ -1146,7 +1146,7 @@ async function load(){
  let rendered=false;
  if(cached){try{renderDashboard(JSON.parse(cached));rendered=true}catch(e){}}
  try{
-  const d=await api('/api/dashboard');
+  const d=await api('/api/dashboard',18000);
   localStorage.setItem('dash_cache',JSON.stringify(d));renderDashboard(d);
  }catch(e){
   if(e.status===401){localStorage.removeItem('panel_token');$('login').hidden=false;$('lerr').textContent='Token no válido.';return}
@@ -1172,7 +1172,9 @@ function renderUpdated(u){
   const hora=new Date(iso).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
   return (mins<1?'ahora mismo':mins<60?'hace '+mins+' min':mins<1440?'hace '+Math.floor(mins/60)+' h':'el '+new Date(iso).toLocaleDateString('es-ES',{day:'numeric',month:'short'}))+' · '+hora};
  let txt;
- if(info.garmin_status==='ok'&&info.garmin_at)txt='Garmin actualizado '+rel(info.garmin_at);
+ if(info.rate_limited)txt='Intervals está limitando · datos de las '
+  +new Date(info.stale_at||info.intervals_at||Date.now()).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+ else if(info.garmin_status==='ok'&&info.garmin_at)txt='Garmin actualizado '+rel(info.garmin_at);
  else if(info.garmin_status==='error')txt='Garmin no respondió'+(info.garmin_at?' · última lectura '+rel(info.garmin_at):'')+(info.intervals_at?' · Intervals '+rel(info.intervals_at):'');
  else txt='Intervals actualizado '+rel(info.intervals_at);
  el.textContent=txt;el.hidden=false;
@@ -1180,7 +1182,7 @@ function renderUpdated(u){
  if(!updatedTimer)updatedTimer=setInterval(()=>renderUpdated(),60000);
 }
 function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
- renderUpdated(d.updated||null);
+ renderUpdated(d.updated?{...d.updated,rate_limited:d.rate_limited,stale_at:d.stale_at}:null);
  const w=d.today||{},f=d.fitness||{},rd=d.readiness||{};
  const color=rd.level==='red'?'var(--red)':rd.level==='amber'?'var(--amb)':'var(--grn)';
  const levelEs={green:'Verde',amber:'Ámbar',red:'Rojo'}[rd.level]||rd.level;
@@ -1399,10 +1401,17 @@ function buildProfileForm(){
   +'</div>').join('');
 }
 async function loadProfile(){
+ let rendered=false;
+ if(!appProfile){const cached=localStorage.getItem('profile_cache');
+  if(cached){try{const c=JSON.parse(cached);appProfile=c.profile||{};appGarmin=c.garmin||null;
+   renderProfileView();rendered=true}catch(e){}}}
  let d;
- try{d=await api('/api/profile')}catch(e){
-  $('profileView').innerHTML='<p class="sub">No se pudo cargar el perfil. <button type="button" class="ghost" onclick="loadProfile()">Reintentar</button></p>';return}
+ try{d=await api('/api/profile',12000)}catch(e){
+  tabLoaded.perfil=false;
+  if(!rendered)$('profileView').innerHTML='<p class="sub">No se pudo cargar el perfil. <button type="button" class="ghost" onclick="loadProfile()">Reintentar</button></p>';
+  return}
  appProfile=d.profile||{};appGarmin=d.garmin||null;
+ localStorage.setItem('profile_cache',JSON.stringify({profile:appProfile,garmin:appGarmin}));
  renderProfileView();
  const w=parseFloat(String(appProfile.peso_kg||'').replace(',','.'));
  if(w>0&&$('fcWeight')&&!$('fcWeight').value)$('fcWeight').value=w;
@@ -1676,7 +1685,8 @@ async function loadRacePrep(date){
     $('prepMsg').textContent=rr.ok?'✅ Guardado. Tu entrenador lo tendrá en cuenta.':cap(dd.error||'Error al guardar.');
    }catch(_){$('prepMsg').textContent='Error al guardar.'}
   };
- }catch(_){box.innerHTML='<p class="sub">No se pudo cargar el histórico.</p>'}
+ }catch(_){tabLoaded.graficas=false;
+  box.innerHTML='<p class="sub">No se pudo cargar el histórico. <button type="button" class="ghost" onclick="loadRacePrep()">Reintentar</button></p>'}
 }
 function renderInsights(d){
   const names={5000:'5K',10000:'10K',21097.5:'Media maratón',42195:'Maratón'};
@@ -1753,20 +1763,24 @@ function renderInsights(d){
     note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff',window:4})+trendPeriod(c8.map(m=>m.calories),{window:4,unit:'semanas'})})}
   renderRisk(d.risk_panel);renderSleepDebt(d.sleep_debt);
 }
+let insightsLoading=false;
 async function loadInsights(){
+ if(insightsLoading)return;insightsLoading=true;
  let rendered=false;
  const cached=localStorage.getItem('insights_cache');
  if(cached){try{renderInsights(JSON.parse(cached));rendered=true}catch(e){}}
  try{
-  const d=await api('/api/insights');
+  const d=await api('/api/insights',14000);
   localStorage.setItem('insights_cache',JSON.stringify(d));
   renderInsights(d);
  }catch(e){
-  if(rendered)return;
-  const err='<p class="sub">No se pudo cargar. <button type="button" class="ghost" onclick="loadInsights()">Reintentar</button></p>';
-  $('preds').innerHTML=err;$('riskPanel').innerHTML=err;$('sleepDebt').innerHTML=err;
-  if($('best'))$('best').innerHTML=err;
- }
+  if(!rendered){
+   tabLoaded.hoy=false;tabLoaded.graficas=false;tabLoaded.perfil=false;
+   const err='<p class="sub">No se pudo cargar. <button type="button" class="ghost" onclick="loadInsights()">Reintentar</button></p>';
+   $('preds').innerHTML=err;$('riskPanel').innerHTML=err;$('sleepDebt').innerHTML=err;
+   if($('best'))$('best').innerHTML=err;
+  }
+ }finally{insightsLoading=false}
 }
 
 let detailReturn=null;
@@ -1908,19 +1922,53 @@ async function detail(id){
 const calState={mode:'month',cursor:new Date(),cache:{}};
 const dsOf=d=>d.toISOString().slice(0,10);
 async function calData(year){
- if(!calState.cache[year])calState.cache[year]=await api('/api/calendar?year='+year);
+ if(!calState.cache[year]){
+  const d=await api('/api/calendar?year='+year);
+  if(!(d.partial&&d.partial.length)){
+   calState.cache[year]=d;
+   try{localStorage.setItem('cal_cache_'+year,JSON.stringify(d))}catch(e){}
+  }
+  return d;
+ }
  return calState.cache[year];
 }
-async function loadCal(){
- try{await loadCalInner()}catch(e){
-  $('cal').innerHTML='<p class="sub">No se pudo cargar el calendario. <button type="button" class="ghost" onclick="loadCal()">Reintentar</button></p>'}
+function calLocalCopy(){
+ const all={activities:[],events:[],wellness:[]};let found=false;
+ const years=[calState.cursor.getFullYear()];
+ if(calState.cursor.getMonth()===0)years.push(calState.cursor.getFullYear()-1);
+ if(calState.cursor.getMonth()===11)years.push(calState.cursor.getFullYear()+1);
+ for(const y of years){
+  const raw=localStorage.getItem('cal_cache_'+y);
+  if(!raw)continue;
+  try{const d=JSON.parse(raw);found=true;
+   all.activities.push(...(d.activities||[]));all.events.push(...(d.events||[]));
+   all.wellness.push(...(d.wellness||[]))}catch(e){}
+ }
+ return found?all:null;
 }
-async function loadCalInner(){
+async function loadCal(){
+ // La rejilla se pinta ya, sin esperar datos: si Intervals va lento el
+ // calendario se ve y luego se rellena o avisa, nunca queda en blanco.
+ const years=[calState.cursor.getFullYear()];
+ if(calState.cursor.getMonth()===0)years.push(calState.cursor.getFullYear()-1);
+ if(calState.cursor.getMonth()===11)years.push(calState.cursor.getFullYear()+1);
+ if(!years.every(y=>calState.cache[y]))
+  try{await loadCalInner(calLocalCopy()||{activities:[],events:[],wellness:[]})}catch(e){}
+ try{await loadCalInner()}catch(e){
+  tabLoaded.calendario=false;
+  try{await loadCalInner({activities:[],events:[],wellness:[]},
+   'No se pudo cargar el calendario.')}catch(_){}
+ }
+}
+async function loadCalInner(dataOverride,notice){
  const {mode,cursor}=calState;
  document.querySelectorAll('#cmode button').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));
  const years=[cursor.getFullYear()];if(cursor.getMonth()===0)years.push(cursor.getFullYear()-1);if(cursor.getMonth()===11)years.push(cursor.getFullYear()+1);
- const all={activities:[],events:[],wellness:[]};
- for(const y of years){const d=await calData(y);all.activities.push(...(d.activities||[]));all.events.push(...(d.events||[]));all.wellness.push(...(d.wellness||[]))}
+ const all=dataOverride||{activities:[],events:[],wellness:[]};
+ let partial=[];
+ if(!dataOverride)for(const y of years){const d=await calData(y);
+  all.activities.push(...(d.activities||[]));all.events.push(...(d.events||[]));
+  all.wellness.push(...(d.wellness||[]));partial.push(...(d.partial||[]))}
  const byDay={},plan={},well={};
  all.activities.forEach(a=>{(byDay[a.date]=byDay[a.date]||[]).push(a)});
  all.events.forEach(e=>{(plan[e.date]=plan[e.date]||[]).push(e)});
@@ -1971,7 +2019,10 @@ async function loadCalInner(){
      return actHtml+planHtml||'<p class="sub">Sin actividad este día.</p>'})()
    +'<div style="margin-top:12px"><button class="ghost new-event-btn" data-new-event="'+ds+'">＋ Nuevo evento este día</button></div>';
  }
- $('cal').innerHTML=h;
+ $('cal').innerHTML=(notice?'<p class="sub">'+esc(notice)
+  +' <button type="button" class="ghost" onclick="loadCal()">Reintentar</button></p>':'')
+  +(partial.length?'<p class="sub">Algunos datos no cargaron ('+esc([...new Set(partial)].join(', '))
+  +'). <button type="button" class="ghost" onclick="loadCal()">Reintentar</button></p>':'')+h;
  document.querySelectorAll('[data-day]').forEach(el=>el.onclick=e=>{e.stopPropagation();detail(el.dataset.day)});
  document.querySelectorAll('[data-date]').forEach(el=>el.onclick=e=>{if(e.target.closest('[data-event],[data-day],button'))return;calState.cursor=new Date(el.dataset.date+'T12:00:00');calState.mode='day';loadCal()});
 }
@@ -2456,8 +2507,15 @@ function syncComposer(){
 }
 async function loadChat(force){
  if(chatLoaded&&!force)return;chatLoaded=true;
- const d=await chatApi('/api/chat/state');
- if(d.error&&!d.configured){chatLoaded=false;
+ let d;
+ try{d=await chatApi('/api/chat/state',{timeoutMs:15000});
+  try{localStorage.setItem('chat_state_cache',JSON.stringify(d))}catch(e){}
+ }catch(e){
+  const cached=localStorage.getItem('chat_state_cache');
+  if(!cached)throw e;
+  d=JSON.parse(cached);
+ }
+ if(d.error&&!d.configured){chatLoaded=false;tabLoaded.chat=false;
   $('chatMsgs').innerHTML='<div class="chat-empty"><p class="sub">No se pudo cargar el chat. '
    +'<button type="button" class="ghost" onclick="loadChat(true)">Reintentar</button></p></div>';return}
  chatState=d;
@@ -2828,7 +2886,7 @@ addEventListener('touchend',e=>{if(ptrY!=null&&e.changedTouches[0].clientY-ptrY>
 // permiso del navegador; si no hay soporte se dice claro.
 let swRegistration=null;
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js')
- .then(r=>{swRegistration=r;refreshPushState()}).catch(()=>refreshPushState());
+ .then(r=>{swRegistration=r;r.update().catch(()=>{});refreshPushState()}).catch(()=>refreshPushState());
 const pushSupported=()=>('serviceWorker' in navigator)&&('PushManager' in window)&&('Notification' in window);
 const pushAuth=()=>({headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')}});
 function urlB64ToUint8(base64){const pad='='.repeat((4-base64.length%4)%4);

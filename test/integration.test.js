@@ -48,6 +48,7 @@ before(async () => {
       INTERVALS_ATHLETE_ID: "athlete-test",
       INTERVALS_BASE_URL: mock.url,
       INTERVALS_TIMEOUT_MS: "400",
+      INTERVALS_COOLDOWN_MS: "300", INTERVALS_COOLDOWN_MAX_MS: "1200",
       MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "", ANTHROPIC_API_KEY: "",
       TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
     },
@@ -75,7 +76,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.58.0");
+  assert.equal(h.version, "7.59.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1810,4 +1811,64 @@ test("v7.58: insights con caché y cliente con timeout/error", async () => {
     { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   assert.ok(Date.now() - t0 < 2000, "la segunda llamada sale de la caché del servidor");
   assert.deepEqual(b.predictions, a.predictions, "mismas predicciones desde caché");
+});
+
+test("v7.59: 429 abre enfriamiento global y se sirve la copia sin ráfagas", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ["Intervals está limitando · datos de las", "profile_cache",
+      "chat_state_cache", "cal_cache_", "loadCalInner(calLocalCopy()",
+      "No se pudo cargar el histórico.", "insightsLoading"])
+    assert.ok(page.includes(needle), `falta en la página: ${needle}`);
+  // Copia previa de dashboard/calendario/insights en el servidor.
+  const dash1 = await (await fetch(`${base}/api/dashboard`, auth)).json();
+  assert.ok(dash1.date, "dashboard carga antes del 429");
+  const year = new Date().getFullYear();
+  await fetch(`${base}/api/calendar?year=${year}`, auth);
+  await fetch(`${base}/api/insights`, auth);
+  // Un 429 en una lectura sin copia abre la ventana global.
+  mock.state.fail.push({ method: "GET", includes: "/wellness",
+    status: 429, remaining: 1, retryAfter: 1 });
+  const cal2099 = await fetch(`${base}/api/calendar?year=2099`, auth);
+  assert.ok(cal2099.ok, "calendario parcial responde, no cuelga");
+  const before = mock.requests.length;
+  // Durante el enfriamiento: copias con aviso y cero peticiones nuevas.
+  const dash2 = await (await fetch(`${base}/api/dashboard`, auth)).json();
+  assert.equal(dash2.rate_limited, true, "dashboard avisa del límite");
+  assert.ok(dash2.stale_at, "dashboard dice de cuándo son los datos");
+  assert.equal(dash2.date, dash1.date, "dashboard sirve la copia guardada");
+  const cal = await (await fetch(`${base}/api/calendar?year=${year}`, auth)).json();
+  assert.equal(cal.rate_limited, true, "calendario sirve la copia con aviso");
+  const ins = await (await fetch(`${base}/api/insights`, auth)).json();
+  assert.equal(ins.rate_limited, true, "insights sirve la copia con aviso");
+  assert.ok(Array.isArray(ins.predictions), "predicciones desde copia, sin Calculando");
+  const prof = await (await fetch(`${base}/api/profile`, auth)).json();
+  assert.ok(prof.profile, "perfil desde persistencia en memoria");
+  const chat = await (await fetch(`${base}/api/chat/state`, auth)).json();
+  assert.ok(chat && !chat.error, "chat/historial desde persistencia en memoria");
+  assert.equal(mock.requests.length, before,
+    "ninguna petición nueva a Intervals durante el enfriamiento");
+  // Al expirar, una sonda recupera y la app vuelve a pedir con normalidad.
+  await new Promise(r => setTimeout(r, 1400));
+  const dash3 = await (await fetch(`${base}/api/dashboard`, auth)).json();
+  assert.ok(dash3.date && !dash3.rate_limited, "tras la sonda se recupera");
+});
+
+test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  mock.state.fail.push({ method: "GET", includes: "/streams",
+    status: 0, remaining: 60, delayMs: 1500 });
+  const t0 = Date.now();
+  const [prof, chat, cal] = await Promise.all([
+    fetch(`${base}/api/profile`, auth).then(r => r.json()),
+    fetch(`${base}/api/chat/state`, auth).then(r => r.json()),
+    fetch(`${base}/api/calendar?year=2098`, auth).then(r => r.json()),
+  ]);
+  assert.ok(Date.now() - t0 < 5000,
+    "perfil/chat/calendario responden en tiempo acotado con streams colgados");
+  assert.ok(prof.profile && chat && Array.isArray(cal.activities),
+    "respuestas completas o parciales claras, sin cuelgues");
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.version, "7.59.0");
+  mock.state.fail.length = 0;
 });
