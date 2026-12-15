@@ -63,6 +63,14 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.40.0
+
+- El botón «?» de cada gráfica ya no se solapa con los valores de la derecha (ritmo, FC, cadencia…): la cabecera de cada gráfica reserva hueco real para el botón y nada puede quedar debajo.
+- Auditoría automática de solapes: `npm test` incluye `test/layout-audit.js`, que falla si desaparece alguna defensa anti-solape (hueco del «?», títulos truncados, detalle superpuesto) e incluye una simulación geométrica a 390px. Para el layout real con datos, la app expone `auditOverlaps()` en la consola del navegador: detecta el «?» sobre texto, texto que desborda su caja y desbordamiento horizontal de la página.
+- La gráfica de evolución de predicciones ya no lleva el titular «Última predicción 10K»; quedan las tendencias por distancia y la leyenda.
+- Sin información repetida en Entrenos y Calendario: si una sesión planificada ya está hecha, se muestra una sola tarjeta con «✓ Hecho · carga · RPE» en vez de la línea de la actividad más la tarjeta del plan con el mismo título; en el calendario la fecha va solo en la cabecera del día, no repetida en cada tarjeta. Los títulos largos se truncan a dos líneas con elipsis (nombre completo al abrir el detalle o el editor).
+- El detalle de una actividad se abre como vista propia a pantalla completa con botón «← Volver», desde Entrenos, Calendario o mejores marcas; al volver regresas a la misma pestaña y posición, en vez de aparecer incrustado al final de la lista.
+
 ## Novedades v7.39.0
 
 - Botón «?» de ayuda de cada gráfica más pequeño y discreto, con el área táctil ampliada para seguir tocándolo sin dificultad.
