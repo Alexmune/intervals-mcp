@@ -63,6 +63,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.35.0
+
+- Chat: gasto del mes, selector de modelo, nueva conversación, archivos de memoria e historial pasan a un panel lateral que se abre desde arriba a la izquierda (botón ☰), deslizando desde el lado con fondo oscurecido para cerrar tocando fuera. La conversación gana ese espacio y además va con fuente y márgenes más compactos, así que el chat se ve más grande.
+- Gráficas compuestas: cada tendencia lleva el nombre y el color de su serie (HRV y sueño; forma, fatiga y frescura; predicciones por distancia), para que se sepa a cuál se refiere cada flecha.
+- Detalle de entrenamiento: resúmenes de gráfica sin extremos que no aportan (sin FC mínima ni ritmo más lento; cadencia media/máxima, altitud máxima/mínima), unidad una sola vez junto al valor y ejes con margen suficiente para que las etiquetas no se corten ni se solapen.
+- Zonas de FC por semana: ejes indicados (horas por semana y semana) y cada barra pulsable para ver el porcentaje y el tiempo de cada zona en esa semana.
+
 ## Novedades v7.34.0
 
 - Pestaña Chat rediseñada como mensajería moderna: conversación grande a casi toda la pantalla, burbujas diferenciadas con hora, caja de escritura fija abajo con botón de enviar, indicador de escritura y sugerencias para empezar.

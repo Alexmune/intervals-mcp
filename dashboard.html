@@ -132,8 +132,9 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 .chart-block{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
 .chart-head{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;flex-wrap:wrap;margin-bottom:8px}
 .chart-head h3{margin:0}
-.chart-stats{display:flex;gap:22px}.chart-stats div{text-align:right}
-.chart-stats b{display:block;font-size:21px;line-height:1.1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.chart-stats{display:flex;gap:14px 26px;flex-wrap:wrap}
+.chart-stats b{display:block;font-size:20px;line-height:1.15;letter-spacing:-.03em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chart-stats b small{font-size:12.5px;color:var(--mut);font-weight:650;letter-spacing:0}
 .chart-stats span{font-size:11px;color:var(--mut2);text-transform:uppercase;letter-spacing:.08em}
 .detail-head{display:flex;justify-content:space-between;gap:18px;align-items:flex-start;flex-wrap:wrap}
 .detail-title{font-size:25px;font-weight:850;letter-spacing:-.03em;line-height:1.15;margin:4px 0 6px}
@@ -155,6 +156,29 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 .chart-note{display:flex;gap:8px 18px;flex-wrap:wrap;margin:0 0 10px;font-size:12.5px;color:var(--mut)}
 .chart-note b{color:var(--txt);font-variant-numeric:tabular-nums}
 .chart-note .up{color:var(--grn);font-weight:800}.chart-note .down{color:var(--red);font-weight:800}
+.chart-note .flat{color:var(--mut);font-weight:750}
+.chart-note .trend{display:inline-flex;align-items:center;gap:6px}
+.chart-note .trend i{width:9px;height:9px;border-radius:99px;flex:0 0 auto}
+.axis-label{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mut2);margin:2px 0 4px}
+.zone-plot{display:grid;grid-template-columns:40px 1fr;gap:8px;align-items:stretch}
+.zone-y{position:relative;height:158px}
+.zone-y span{position:absolute;right:0;transform:translateY(-50%);font-size:11px;color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.zone-bars{display:flex;align-items:flex-end;gap:5px;height:158px;border-bottom:1px solid var(--line2)}
+.zone-bar{flex:1;height:100%;min-height:44px;padding:0;border-radius:8px 8px 0 0;background:transparent;border:1px solid transparent;box-shadow:none;display:flex;flex-direction:column-reverse;justify-content:flex-start;overflow:hidden}
+.zone-bar:hover{filter:none;background:#ffffff08}
+.zone-bar.on{border-color:var(--acc);background:#38bdf814}
+.zone-bar i{display:block;width:100%}
+.zone-x{display:grid;grid-template-columns:40px 1fr;gap:8px;margin-top:6px}
+.zone-x .labs{display:flex;gap:5px}
+.zone-x .labs span{flex:1;text-align:center;font-size:10.5px;color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.zone-detail{margin-top:14px;padding:14px;border:1px solid var(--line);border-radius:16px;background:#ffffff05}
+.zone-detail h4{margin:0 0 10px;font-size:14px}
+.zone-detail .zrow{display:grid;grid-template-columns:14px 34px 1fr auto;gap:10px;align-items:center;padding:5px 0;font-size:13.5px}
+.zone-detail .zdot{width:11px;height:11px;border-radius:4px}
+.zone-detail .ztrack{height:9px;border-radius:99px;background:#ffffff0d;overflow:hidden}
+.zone-detail .ztrack i{display:block;height:100%;border-radius:99px}
+.zone-detail .zval{font-variant-numeric:tabular-nums;color:var(--mut);white-space:nowrap}
+.zone-detail .zval b{color:var(--txt)}
 .metric{border-top:3px solid var(--line2)}
 @media(max-width:640px){
  header{padding:24px 18px 10px}h1{font-size:27px}.eyebrow{margin-bottom:4px}
@@ -223,34 +247,50 @@ nav button:active svg{transform:scale(.88)}
  #clabel{min-width:0}
 }
 
-/* Chat de entrenador: mensajería grande, subpestaña memoria/historial */
+/* Chat de entrenador: mensajería grande, panel lateral con gasto/modelo/memoria/historial */
 body.chat-on header{display:none}
-body.chat-on main{padding-top:86px;padding-bottom:28px}
-.chat-card{position:relative;display:flex;flex-direction:column;gap:0;padding:18px;
- height:min(920px,calc(100dvh - 118px));min-height:560px}
-.chat-top{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;
- padding-bottom:12px;border-bottom:1px solid var(--line)}
-.chat-top h2{margin:2px 0 6px}
-.chat-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.chat-actions select{padding:9px 11px;border-radius:12px;font-size:13.5px}
-.chat-actions button{min-height:42px;padding:9px 14px;border-radius:12px;font-size:13.5px}
-.spend{min-width:190px}
-.spend-bar{height:7px;border-radius:99px;background:#ffffff12;overflow:hidden;margin-top:6px}
+body.chat-on main{padding-top:82px;padding-bottom:22px}
+.chat-card{position:relative;display:flex;flex-direction:column;gap:0;padding:12px 14px;
+ height:min(940px,calc(100dvh - 106px));min-height:560px}
+.chat-bar{display:flex;gap:10px;align-items:center;padding:2px 2px 9px;border-bottom:1px solid var(--line)}
+.chat-bar h2{margin:0;font-size:13px}
+.chat-bar .spend-mini{margin-left:auto;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.chat-bar .spend-mini b{color:var(--txt)}
+#chatPanelBtn{flex:0 0 auto;width:44px;height:44px;min-height:44px;padding:0;border-radius:14px;
+ background:#ffffff0a;color:var(--txt);border:1px solid var(--line2);box-shadow:none}
+#chatPanelBtn svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:2.1;stroke-linecap:round}
+.chat-backdrop{position:fixed;inset:0;z-index:40;background:#02060cd9;opacity:0;pointer-events:none;transition:opacity .3s var(--ease)}
+.chat-backdrop.on{opacity:1;pointer-events:auto}
+.chat-panel{position:fixed;top:0;left:0;bottom:0;z-index:41;width:min(348px,88vw);
+ display:flex;flex-direction:column;background:linear-gradient(180deg,#16233a,#0c1524 62%);
+ border-right:1px solid var(--line2);box-shadow:28px 0 70px #000c;
+ transform:translateX(-106%);transition:transform .38s var(--ease);visibility:hidden}
+.chat-panel.on{transform:none;visibility:visible}
+.panel-head{display:flex;gap:10px;align-items:center;justify-content:space-between;
+ padding:calc(16px + env(safe-area-inset-top)) 16px 12px;border-bottom:1px solid var(--line)}
+.panel-head h2{margin:0}
+.panel-body{flex:1;min-height:0;overflow-y:auto;padding:16px;-webkit-overflow-scrolling:touch}
+.panel-sec{margin:0 0 20px}
+.panel-sec>h3{margin:0 0 10px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.13em;color:var(--mut)}
+.panel-model{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;font-size:14px;color:var(--mut)}
+.panel-model select{padding:10px 12px;border-radius:12px;font-size:14px;width:100%}
+.panel-new{width:100%;margin-top:12px}
+.spend-bar{height:7px;border-radius:99px;background:#ffffff12;overflow:hidden;margin-top:7px}
 .spend-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--acc),#2dd4bf);transition:width .6s var(--ease)}
 .spend-bar i.hot{background:linear-gradient(90deg,var(--amb),var(--red))}
-.chat-msgs{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;
- padding:18px 4px 14px;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+.chat-msgs{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;
+ padding:12px 2px 10px;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
 .msg-row{display:flex;width:100%}
 .msg-row.user{justify-content:flex-end}.msg-row.assistant{justify-content:flex-start}
-.msg{max-width:min(78%,680px);padding:13px 16px;border-radius:20px;line-height:1.58;font-size:15px;
+.msg{max-width:min(80%,680px);padding:11px 14px;border-radius:19px;line-height:1.52;font-size:14.5px;
  overflow-wrap:anywhere;white-space:pre-wrap;animation:rise .35s var(--ease) both}
 .msg.user{background:linear-gradient(135deg,#155e75,#1d4ed8);color:#fff;border-bottom-right-radius:7px;
  box-shadow:0 10px 26px #1d4ed83d}
 .msg.assistant{background:#ffffff08;border:1px solid var(--line);border-bottom-left-radius:7px}
-.msg .tools{display:block;margin-top:9px;font-size:11.5px;color:var(--mut2);white-space:normal}
-.msg .mtime{display:block;margin-top:7px;font-size:11px;color:#ffffff8c;text-align:right;white-space:normal}
+.msg .tools{display:block;margin-top:8px;font-size:11px;color:var(--mut2);white-space:normal}
+.msg .mtime{display:block;margin-top:6px;font-size:10.5px;color:#ffffff8c;text-align:right;white-space:normal}
 .msg.assistant .mtime{color:var(--mut2)}
-.msg code{background:#00000055;padding:1px 5px;border-radius:6px;font-size:13px}
+.msg code{background:#00000055;padding:1px 5px;border-radius:6px;font-size:12.5px}
 .msg-imgs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:9px}
 .msg-imgs.single{grid-template-columns:minmax(0,340px)}
 .msg-imgs img{width:100%;height:100%;max-height:320px;object-fit:cover;border-radius:14px;display:block;cursor:zoom-in}
@@ -270,25 +310,19 @@ body.chat-on main{padding-top:86px;padding-bottom:28px}
 .attach-item img{width:76px;height:76px;object-fit:cover;border-radius:14px;border:1px solid var(--line2);display:block}
 .attach-item button{position:absolute;top:-7px;right:-7px;width:26px;height:26px;min-height:26px;padding:0;
  border-radius:99px;background:#0b1220;color:#fff;border:1px solid var(--line2);box-shadow:0 6px 16px #0009;font-size:14px}
-.chat-composer{display:flex;gap:9px;align-items:flex-end;padding-top:12px;border-top:1px solid var(--line)}
-.chat-composer textarea{flex:1;resize:none;min-height:50px;max-height:150px;font-size:16px;line-height:1.45;
- border-radius:18px;padding:13px 15px;background:#08111fb8}
-.icon-btn{flex:0 0 auto;width:50px;height:50px;min-height:50px;padding:0;border-radius:99px;font-size:21px}
+.chat-composer{display:flex;gap:8px;align-items:flex-end;padding-top:10px;border-top:1px solid var(--line)}
+.chat-composer textarea{flex:1;resize:none;min-height:48px;max-height:150px;font-size:16px;line-height:1.42;
+ border-radius:17px;padding:12px 14px;background:#08111fb8}
+.icon-btn{flex:0 0 auto;width:48px;height:48px;min-height:48px;padding:0;border-radius:99px;font-size:20px}
 .icon-btn svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
 #chatAttach{background:#ffffff0a;color:var(--txt);border:1px solid var(--line2);box-shadow:none}
 #chatSend:disabled{opacity:.42;filter:grayscale(.4);cursor:default;transform:none}
-#chatMsg{margin:8px 2px 0;min-height:0}
+#chatMsg{margin:7px 2px 0;min-height:0}
 #chatMsg:empty{display:none}
-.chat-sheet{position:absolute;inset:76px 12px 12px;z-index:6;display:flex;flex-direction:column;
- background:linear-gradient(165deg,#16233a,#0d1626 62%);border:1px solid var(--line2);border-radius:22px;
- box-shadow:0 28px 70px #000c;overflow:hidden;animation:rise .35s var(--ease) both}
-.chat-sheet[hidden]{display:none}
-.sheet-head{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:14px 16px;
- border-bottom:1px solid var(--line);flex-wrap:wrap}
-.sheet-body{flex:1;min-height:0;overflow-y:auto;padding:16px;-webkit-overflow-scrolling:touch}
-.seg.chat-seg button{min-height:40px}
+.seg.chat-seg{display:flex;width:100%}
+.seg.chat-seg button{flex:1;min-height:42px;padding:8px 8px;font-size:13px}
 .ctx-file,.conv-item{display:flex;gap:12px;align-items:center;justify-content:space-between;
- padding:13px 14px;border:1px solid var(--line);border-radius:16px;background:#ffffff05;margin:10px 0}
+ padding:12px 13px;border:1px solid var(--line);border-radius:16px;background:#ffffff05;margin:10px 0}
 .ctx-file b,.conv-item b{overflow-wrap:anywhere;line-height:1.35}
 .conv-item{cursor:pointer;text-align:left;width:100%;font:inherit;color:var(--txt)}
 .conv-item.on{border-color:var(--acc);background:#38bdf812}
@@ -299,16 +333,13 @@ body.chat-on main{padding-top:86px;padding-bottom:28px}
  background:#ffffff0a;border:1px solid var(--line2);cursor:pointer;font-weight:750;font-size:14px}
 .upload-btn input{display:none}
 @media(max-width:640px){
- body.chat-on main{padding:10px 10px calc(98px + env(safe-area-inset-bottom))}
- .chat-card{height:calc(100dvh - 112px - env(safe-area-inset-bottom));min-height:480px;padding:14px;border-radius:22px}
- .chat-top{gap:8px;padding-bottom:10px}.chat-actions{gap:6px}
- .chat-actions select{padding:8px 9px;font-size:13px}
- .chat-actions button{min-height:40px;padding:8px 11px;font-size:13px}
- .spend{min-width:150px;flex:1}
- .msg{max-width:88%;font-size:15px;padding:12px 14px}
- .chat-msgs{padding:14px 2px 10px;gap:12px}
- .chat-sheet{inset:64px 8px 8px}
+ body.chat-on main{padding:6px 6px calc(94px + env(safe-area-inset-bottom))}
+ .chat-card{height:calc(100dvh - 102px - env(safe-area-inset-bottom));min-height:480px;padding:10px 11px;border-radius:20px}
+ .msg{max-width:90%;font-size:14.5px;padding:10px 13px}
+ .chat-msgs{padding:10px 1px 8px;gap:9px}
+ .chat-bar{padding-bottom:7px}
  .ctx-file,.conv-item{align-items:flex-start}
+ .chart-stats{gap:10px 20px}.chart-stats b{font-size:18px}
  nav button{font-size:10px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
@@ -351,25 +382,30 @@ body.chat-on main{padding-top:86px;padding-bottom:28px}
 
 <div class="view" id="view-chat">
 <section class="card chat-card">
-<div class="chat-top">
-<div><h2>Tu entrenador</h2><div id="chatSpend"></div></div>
-<div class="chat-actions">
+<div class="chat-bar">
+<button id="chatPanelBtn" aria-label="Abrir panel del entrenador" aria-haspopup="true" title="Gasto, modelo, memoria e historial">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<h2>Tu entrenador</h2>
+<span class="spend-mini" id="chatSpendMini"></span>
+</div>
+<div class="chat-backdrop" id="chatBackdrop"></div>
+<aside class="chat-panel" id="chatPanel" aria-label="Panel del entrenador">
+<div class="panel-head"><h2>Tu entrenador</h2>
+<button class="ghost mini-btn" id="chatPanelClose">Cerrar</button></div>
+<div class="panel-body">
+<div class="panel-sec"><h3>Gasto</h3><div id="chatSpend"></div></div>
+<div class="panel-sec"><h3>Modelo</h3>
+<label class="panel-model"><span>Modelo</span>
 <select id="chatModel" aria-label="Modelo">
-<option value="claude-sonnet-5-5">Sonnet</option><option value="claude-opus-5-5">Opus</option></select>
-<button class="ghost" id="chatNew">＋ Nueva</button>
-<button class="ghost" id="chatSheetBtn" aria-haspopup="true">Memoria e historial</button>
+<option value="claude-sonnet-5-5">Sonnet</option><option value="claude-opus-5-5">Opus</option></select></label>
+<button class="panel-new" id="chatNew">＋ Nueva conversación</button>
 </div>
-</div>
-<div class="chat-sheet" id="chatSheet" hidden>
-<div class="sheet-head">
+<div class="panel-sec">
 <div class="seg chat-seg" role="tablist">
 <button id="segMemoria" class="on">Archivos de memoria</button>
 <button id="segHistorial">Historial de chats</button>
 </div>
-<button class="ghost mini-btn" id="chatSheetClose">Cerrar</button>
-</div>
-<div class="sheet-body">
-<div id="paneMemoria">
+<div id="paneMemoria" style="margin-top:14px">
 <p class="sub">Tu entrenador lee estos archivos en cada conversación. Sube tu archivo de instrucciones o notas de memoria.</p>
 <div id="ctxList" style="margin-top:6px"></div>
 <div class="row" style="margin-top:14px">
@@ -384,15 +420,13 @@ body.chat-on main{padding-top:86px;padding-bottom:28px}
 <button class="ghost" id="ctxCancel">Cancelar</button><span class="sub" id="ctxMsg"></span></div>
 </div>
 </div>
-<div id="paneHistorial" hidden>
-<div class="row" style="justify-content:space-between">
+<div id="paneHistorial" hidden style="margin-top:14px">
 <p class="sub" style="margin:0">Toca una conversación para seguirla donde la dejaste.</p>
-<button id="chatNew2">＋ Nueva conversación</button>
-</div>
 <div id="convList" style="margin-top:8px"></div>
 </div>
 </div>
 </div>
+</aside>
 <div class="chat-msgs" id="chatMsgs"><p class="sub">Cargando…</p></div>
 <div class="attach-strip" id="attachStrip" hidden></div>
 <div class="chat-composer">
@@ -491,14 +525,18 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
  function draw(){
   const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
   cv.width=W*dpr;cv.height=H*dpr;const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,W,H);
-  const L=52,R=12,T=10,B=28,pw=W-L-R,ph=H-T-B,[i0,i1]=view;
+  const [i0,i1]=view;
   const vals=series.flatMap(s=>s.data.slice(i0,i1+1)).filter(v=>v!=null);
   let min=Math.min(...vals),max=Math.max(...vals);if(min===max){min-=1;max+=1}
   const pad=(max-min)*.08;min-=pad;max+=pad;
+  c.font='11px system-ui';
+  const yLabW=Math.max(...[0,1,2,3,4].map(g=>c.measureText(String(format(min+(max-min)*g/4))).width));
+  const L=Math.min(88,Math.max(42,Math.ceil(yLabW)+14)),R=12,T=26,B=28,pw=W-L-R,ph=H-T-B;
   const X=i=>L+(i-i0)/Math.max(1,i1-i0)*pw, Y=v=>T+(max-v)/(max-min)*ph;
-  c.font='11px system-ui';c.fillStyle='#93a4b8';c.strokeStyle='#223041';c.lineWidth=1;
+  c.fillStyle='#93a4b8';c.strokeStyle='#223041';c.lineWidth=1;
   for(let g=0;g<=4;g++){const v=min+(max-min)*g/4,y=Y(v);c.beginPath();c.moveTo(L,y);c.lineTo(W-R,y);c.stroke();c.textAlign='right';c.fillText(format(v),L-6,y+4)}
-  c.save();c.translate(13,T+ph/2);c.rotate(-Math.PI/2);c.textAlign='center';c.fillText(ylabel,0,0);c.restore();
+  c.textAlign='left';c.fillStyle='#71839a';c.font='700 10.5px system-ui';
+  c.fillText(String(ylabel||'').toUpperCase(),L,14);c.font='11px system-ui';c.fillStyle='#93a4b8';
   c.textAlign='center';const step=Math.max(1,Math.ceil((i1-i0)/6));
   for(let i=i0;i<=i1;i+=step)c.fillText(xlabels[i]||'',X(i),H-8);
   if(bars){const bv=bars.data.slice(i0,i1+1).filter(v=>v!=null),bm=Math.max(...bv,1),bw=Math.max(3,pw/Math.max(1,i1-i0)*.55);
@@ -555,15 +593,19 @@ function drawMap(el,gps){
  route();
  if(prog<1){const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/1400);route();if(prog<1)requestAnimationFrame(step)})(t0)}
 }
-function barChart(el,{labels,values,ylabel,unit,fmt=null}){
- el.innerHTML='<div class="chart"><canvas></canvas><div class="tip"></div></div>';
+function barChart(el,{labels,values,ylabel,unit,fmt=null,note=''}){
+ el.innerHTML=(note?'<div class="chart-note">'+note+'</div>':'')+'<div class="chart"><canvas></canvas><div class="tip"></div></div>';
  const cv=el.querySelector('canvas'),tip=el.querySelector('.tip');
  let prog=REDUCED||el.dataset.animated?1:0;el.dataset.animated='1';
  function draw(){const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
-  const c=cv.getContext('2d');c.scale(dpr,dpr);const L=46,R=12,T=18,B=30,pw=W-L-R,ph=H-T-B,max=Math.max(...values,1)*1.15;
-  c.font='11px system-ui';c.fillStyle='#93a4b8';c.strokeStyle='#223041';
+  const c=cv.getContext('2d');c.scale(dpr,dpr);const max=Math.max(...values,1)*1.15;
+  c.font='11px system-ui';
+  const yLabW=Math.max(...[0,1,2,3,4].map(g=>c.measureText(String(Math.round(max*g/4))).width));
+  const L=Math.min(80,Math.max(40,Math.ceil(yLabW)+14)),R=12,T=28,B=30,pw=W-L-R,ph=H-T-B;
+  c.fillStyle='#93a4b8';c.strokeStyle='#223041';
   for(let g=0;g<=4;g++){const v=max*g/4,y=T+ph-v/max*ph;c.beginPath();c.moveTo(L,y);c.lineTo(W-R,y);c.stroke();c.textAlign='right';c.fillText(Math.round(v),L-6,y+4)}
-  c.save();c.translate(13,T+ph/2);c.rotate(-Math.PI/2);c.textAlign='center';c.fillText(ylabel,0,0);c.restore();
+  c.textAlign='left';c.fillStyle='#71839a';c.font='700 10.5px system-ui';
+  c.fillText(String(ylabel||'').toUpperCase(),L,14);c.font='11px system-ui';
   const bw=pw/values.length;
   values.forEach((v,i)=>{const h=v/max*ph*prog,x=L+i*bw+bw*.18,w=bw*.64;
    const grad=c.createLinearGradient(0,T+ph-h,0,T+ph);grad.addColorStop(0,'#4da3ff');grad.addColorStop(1,'#1d4e89');
@@ -580,11 +622,18 @@ function barChart(el,{labels,values,ylabel,unit,fmt=null}){
  cv.addEventListener('pointerleave',()=>tip.style.display='none');
 }
 const avgOf=a=>{const v=a.filter(x=>x!=null&&!isNaN(x));return v.length?v.reduce((x,y)=>x+y,0)/v.length:null};
-const trendNote=(vals,fmt,goodUp=true)=>{const v=vals.filter(x=>x!=null&&!isNaN(x));if(v.length<4)return'';
- const half=Math.floor(v.length/2),a=avgOf(v.slice(0,half)),b=avgOf(v.slice(half));if(a==null||b==null||a===0)return'';
- const pct=(b-a)/Math.abs(a)*100;if(Math.abs(pct)<1)return'<span>Tendencia <b>estable</b></span>';
- const up=pct>0,good=up===goodUp;
- return '<span>Tendencia <span class="'+(good?'up':'down')+'">'+(up?'▲':'▼')+' '+Math.abs(pct).toFixed(0)+'%</span></span>'};
+// Tendencia siempre con el nombre de su serie (y su color): en gráficas compuestas
+// una sola flecha sin nombre no dice a qué se refiere.
+const trendNote=(vals,{label='',color=null,goodUp=true}={})=>{
+ const v=vals.filter(x=>x!=null&&!isNaN(x));if(v.length<4)return'';
+ const half=Math.floor(v.length/2),a=avgOf(v.slice(0,half)),b=avgOf(v.slice(half));
+ if(a==null||b==null||a===0)return'';
+ const pct=(b-a)/Math.abs(a)*100;
+ const dot=color?'<i style="background:'+color+'"></i>':'';
+ const name=label?esc(label)+' ':'Tendencia ';
+ if(Math.abs(pct)<1)return '<span class="trend">'+dot+name+'<span class="flat">estable</span></span>';
+ const up=pct>0,cls=goodUp==null?'flat':(up===goodUp?'up':'down');
+ return '<span class="trend">'+dot+name+'<span class="'+cls+'">'+(up?'▲':'▼')+' '+Math.abs(pct).toFixed(0)+'%</span></span>'};
 const table=(h,rows)=>'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+(c??'—')+'</td>').join('')+'</tr>').join('')+'</table>';
 async function api(path){const r=await fetch(path,{headers:{Authorization:'Bearer '+localStorage.getItem('panel_token')}});return r.json()}
 
@@ -639,15 +688,15 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
  const hrv7=w7.map(x=>x.hrv),sleep7=w7.map(x=>x.sleepSecs?x.sleepSecs/3600:null);
  chart($('ch1'),{xlabels:w7.map(x=>x.date.slice(5)),ylabel:'HRV (ms)',series:[{name:'HRV',color:'#4da3ff',data:hrv7}],
   bars:{name:'Sueño (h)',color:'#41c77d66',data:sleep7},barFormat:v=>fmtSleep(v*3600),
-  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span><span>Media 7 días <b>'+(avgOf(hrv7)!=null?Math.round(avgOf(hrv7))+' ms':'—')+'</b></span><span>Sueño medio <b>'+(avgOf(sleep7)!=null?fmtSleep(avgOf(sleep7)*3600):'—')+'</b></span>'+trendNote(hrv7)});
+  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span><span>Media 7 días <b>'+(avgOf(hrv7)!=null?Math.round(avgOf(hrv7))+' ms':'—')+'</b></span><span>Sueño medio <b>'+(avgOf(sleep7)!=null?fmtSleep(avgOf(sleep7)*3600):'—')+'</b></span>'+trendNote(hrv7,{label:'HRV',color:'#4da3ff'})+trendNote(sleep7,{label:'Sueño',color:'#41c77d'})});
  chart($('ch2'),{xlabels:dates,ylabel:'Carga',
-  note:'<span>Forma <b>'+(f.ctl!=null?Math.round(f.ctl):'—')+'</b></span><span>Fatiga <b>'+(f.atl!=null?Math.round(f.atl):'—')+'</b></span><span>Frescura <b>'+(f.tsb!=null?Math.round(f.tsb):'—')+'</b></span>'+trendNote(d.wellness.map(x=>x.ctl)),
+  note:'<span>Forma <b>'+(f.ctl!=null?Math.round(f.ctl):'—')+'</b></span><span>Fatiga <b>'+(f.atl!=null?Math.round(f.atl):'—')+'</b></span><span>Frescura <b>'+(f.tsb!=null?Math.round(f.tsb):'—')+'</b></span>'+trendNote(d.wellness.map(x=>x.ctl),{label:'Forma',color:'#4da3ff'})+trendNote(d.wellness.map(x=>x.atl),{label:'Fatiga',color:'#f26d6d',goodUp:null})+trendNote(d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null),{label:'Frescura',color:'#41c77d'}),
   series:[
   {name:'CTL (forma)',color:'#4da3ff',data:d.wellness.map(x=>x.ctl)},
   {name:'ATL (fatiga)',color:'#f26d6d',data:d.wellness.map(x=>x.atl)},
   {name:'TSB (frescura)',color:'#41c77d',data:d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null)}]});
  barChart($('ch3'),{labels:d.weekly.map(x=>x.mon.slice(5)),values:d.weekly.map(x=>x.km),ylabel:'km / semana',unit:'km',
-  note:'<span>Esta semana <b>'+(d.week_km?.toFixed(1)??'—')+' km</b></span><span>Media <b>'+(avgOf(d.weekly.map(x=>x.km))?.toFixed(1)??'—')+' km</b></span>'+trendNote(d.weekly.map(x=>x.km))});
+  note:'<span>Esta semana <b>'+(d.week_km?.toFixed(1)??'—')+' km</b></span><span>Media <b>'+(avgOf(d.weekly.map(x=>x.km))?.toFixed(1)??'—')+' km</b></span>'+trendNote(d.weekly.map(x=>x.km),{label:'Volumen',color:'#4da3ff'})});
  $('week').innerHTML=d.events.length?d.events.map(e=>planCard(e)).join(''):'<p class="sub">Nada planificado esta semana.</p>';
  $('acts').innerHTML=d.activities.filter(a=>a.date>=new Date(Date.now()-7*864e5).toISOString().slice(0,10)).map(a=>{
   const strength=/weight|strength|gym/i.test(a.type||''),swim=isSwim(a.type);
@@ -774,29 +823,63 @@ async function loadInsights(){
    :'<p class="sub">Sin marcas en la ventana.</p>';
   const hist=d.history||[];
   if(hist.length)chart($('predHist'),{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'Tiempo (min)',format:v=>Math.round(v/60),
-   note:'<span>Última predicción 10K <b>'+hms(hist[hist.length-1].p10)+'</b></span>'+trendNote(hist.map(h=>h.p10),hms,false),
+   note:'<span>Última predicción 10K <b>'+hms(hist[hist.length-1].p10)+'</b></span>'+trendNote(hist.map(h=>h.p5),{label:'5K',color:'#41c77d',goodUp:false})+trendNote(hist.map(h=>h.p10),{label:'10K',color:'#4da3ff',goodUp:false})+trendNote(hist.map(h=>h.phm),{label:'Media',color:'#e0a83c',goodUp:false})+trendNote(hist.map(h=>h.pm),{label:'Maratón',color:'#f26d6d',goodUp:false}),
    series:[{name:'5K',color:'#41c77d',data:hist.map(h=>h.p5),format:hms},{name:'10K',color:'#4da3ff',data:hist.map(h=>h.p10),format:hms},
    {name:'Media',color:'#e0a83c',data:hist.map(h=>h.phm),format:hms},{name:'Maratón',color:'#f26d6d',data:hist.map(h=>h.pm),format:hms}]});
   const vh=(d.vo2_history&&d.vo2_history.length)?d.vo2_history:hist;
   if(vh.length)chart($('vo2'),{xlabels:vh.map(h=>h.date.slice(5)),ylabel:'ml/kg/min',
-   note:'<span>Actual <b>'+(d.vo2max??'—')+' ml/kg/min</b></span>'+trendNote(vh.map(h=>h.vo2)),
+   note:'<span>Actual <b>'+(d.vo2max??'—')+' ml/kg/min</b></span>'+trendNote(vh.map(h=>h.vo2),{label:'VO2máx',color:'#c94df2'}),
    series:[{name:'VO2máx '+(d.vo2_source||''),color:'#c94df2',data:vh.map(h=>h.vo2)}]});
   const ch=d.charts||{};
-  if(ch.zone_weeks?.length){const mx=Math.max(...ch.zone_weeks.slice(-8).map(w=>w.zones_h.reduce((a,b)=>a+b,0)),1);
-   const zLast=ch.zone_weeks.slice(-8),zTot=zLast.reduce((a,w)=>a+w.zones_h.reduce((x,y)=>x+y,0),0),
+  if(ch.zone_weeks?.length){
+   const zLast=ch.zone_weeks.slice(-8);
+   const zTot=zLast.reduce((a,w)=>a+w.zones_h.reduce((x,y)=>x+y,0),0),
     zEasy=zLast.reduce((a,w)=>a+(w.zones_h[0]||0)+(w.zones_h[1]||0),0);
-   $('zoneWeeks').innerHTML='<div class="chart-note"><span>Total 8 semanas <b>'+zTot.toFixed(1)+' h</b></span><span>Z1–Z2 <b>'+(zTot?Math.round(zEasy/zTot*100):0)+'%</b></span><span>Esta semana <b>'+zLast[zLast.length-1].zones_h.reduce((x,y)=>x+y,0).toFixed(1)+' h</b></span></div>'
-    +'<div style="display:flex;align-items:flex-end;gap:3px;height:150px">'+ch.zone_weeks.slice(-8).map(w=>'<div title="'+w.week+'" style="flex:1;display:flex;flex-direction:column-reverse;height:100%">'+w.zones_h.map((v,i)=>'<div style="height:'+(v/mx*100)+'%;background:'+['#5a5a5a','#4da3ff','#41c77d','#e0d13c','#f26d6d'][i]+'"></div>').join('')+'</div>').join('')+'</div><p class="sub">Horas/semana · <span style="color:#888">Z1</span> <span style="color:#4da3ff">Z2</span> <span style="color:#41c77d">Z3</span> <span style="color:#e0d13c">Z4</span> <span style="color:#f26d6d">Z5</span></p>'}
+   const mx=Math.max(...zLast.map(w=>w.zones_h.reduce((a,b)=>a+b,0)),1);
+   const zColors=['#8a97a8','#4da3ff','#41c77d','#e0d13c','#f26d6d'];
+   const weekName=w=>cap(new Date(w+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short'}));
+   const hoursFmt=h=>h>=1?h.toFixed(1).replace('.',',')+' h':Math.round(h*60)+' min';
+   $('zoneWeeks').innerHTML='<div class="chart-note"><span>Total 8 semanas <b>'+zTot.toFixed(1).replace('.',',')+' h</b></span><span>Z1–Z2 <b>'+(zTot?Math.round(zEasy/zTot*100):0)+'%</b></span><span>Esta semana <b>'+hoursFmt(zLast[zLast.length-1].zones_h.reduce((x,y)=>x+y,0))+'</b></span></div>'
+    +'<div class="axis-label">Horas por semana</div>'
+    +'<div class="zone-plot"><div class="zone-y">'
+    +[1,.5,0].map(fr=>'<span style="top:'+((1-fr)*100)+'%">'+(mx*fr).toFixed(mx<4?1:0).replace('.',',')+' h</span>').join('')
+    +'</div><div class="zone-bars">'
+    +zLast.map((w,i)=>'<button type="button" class="zone-bar'+(i===zLast.length-1?' on':'')+'" data-zone-week="'+i+'" '
+      +'aria-label="Semana del '+esc(weekName(w.week))+'">'
+      +w.zones_h.map((v,zi)=>v>0?'<i style="height:'+(v/mx*100)+'%;background:'+zColors[zi]+'"></i>':'').join('')
+      +'</button>').join('')
+    +'</div></div>'
+    +'<div class="zone-x"><span></span><div class="labs">'
+    +zLast.map(w=>'<span>'+esc(w.week.slice(5))+'</span>').join('')
+    +'</div></div>'
+    +'<p class="sub" style="margin:8px 0 0">Semana (lunes) · Toca una barra para ver el porcentaje de cada zona · '
+    +zColors.map((c,i)=>'<span style="color:'+c+'">Z'+(i+1)+'</span>').join(' ')+'</p>'
+    +'<div class="zone-detail" id="zoneDetail"></div>';
+   const showZoneWeek=i=>{
+    const w=zLast[i],tot=w.zones_h.reduce((a,b)=>a+b,0);
+    document.querySelectorAll('[data-zone-week]').forEach((el,j)=>el.classList.toggle('on',j===i));
+    $('zoneDetail').innerHTML='<h4>Semana del '+esc(weekName(w.week))+' · Total '+hoursFmt(tot)+'</h4>'
+     +(tot>0?w.zones_h.map((v,zi)=>{
+        const pct=Math.round(v/tot*100);
+        return '<div class="zrow"><span class="zdot" style="background:'+zColors[zi]+'"></span>'
+         +'<span>Z'+(zi+1)+'</span><span class="ztrack"><i style="width:'+pct+'%;background:'+zColors[zi]+'"></i></span>'
+         +'<span class="zval"><b>'+pct+'%</b> · '+hoursFmt(v)+'</span></div>'}).join('')
+       :'<p class="sub">Sin tiempo en zonas esta semana.</p>');
+   };
+   document.querySelectorAll('[data-zone-week]').forEach(el=>
+    el.onclick=()=>showZoneWeek(Number(el.dataset.zoneWeek)));
+   showZoneWeek(zLast.length-1);
+  }
   if(ch.resting?.length){const r7=ch.resting.slice(-7);
    chart($('resting'),{xlabels:r7.map(m=>m.date.slice(5)),ylabel:'ppm',
-    note:'<span>Hoy <b>'+r7[r7.length-1].hr+' ppm</b></span><span>Media 7 días <b>'+Math.round(avgOf(r7.map(m=>m.hr)))+' ppm</b></span>'+trendNote(r7.map(m=>m.hr),null,false),
+    note:'<span>Hoy <b>'+r7[r7.length-1].hr+' ppm</b></span><span>Media 7 días <b>'+Math.round(avgOf(r7.map(m=>m.hr)))+' ppm</b></span>'+trendNote(r7.map(m=>m.hr),{label:'FC en reposo',color:'#41c77d',goodUp:false}),
     series:[{name:'FC en reposo',color:'#41c77d',data:r7.map(m=>m.hr)}]})}
   if(ch.cal_weeks?.length){const c8=ch.cal_weeks.slice(-8);
    barChart($('calWeeks'),{labels:c8.map(m=>m.week.slice(5)),values:c8.map(m=>m.calories),ylabel:'kcal / semana',unit:'kcal',
-    note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories))})}
+    note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff'})})}
   if(ch.sleep?.length){const s7=ch.sleep.slice(-7);
    barChart($('sleepCh'),{labels:s7.map(m=>m.date.slice(5)),values:s7.map(m=>m.h),ylabel:'Horas de sueño',unit:'h',fmt:v=>fmtSleep(v*3600).replace('min',''),
-    note:'<span>Media 7 días <b>'+fmtSleep(avgOf(s7.map(m=>m.h))*3600)+'</b></span><span>Noches ≥ 7h 30min <b>'+s7.filter(m=>m.h>=7.5).length+'/'+s7.length+'</b></span>'+trendNote(s7.map(m=>m.h))})}
+    note:'<span>Media 7 días <b>'+fmtSleep(avgOf(s7.map(m=>m.h))*3600)+'</b></span><span>Noches ≥ 7h 30min <b>'+s7.filter(m=>m.h>=7.5).length+'/'+s7.length+'</b></span>'+trendNote(s7.map(m=>m.h),{label:'Sueño',color:'#41c77d'})})}
  }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
 }
 
@@ -831,27 +914,35 @@ async function detail(id){
  const gps=strength?[]:pts.filter(p=>p.lat!=null&&p.lng!=null);
  if(gps.length>10)drawMap($('dmap'),gps);
  const hasData=vals=>vals.filter(v=>v!=null&&v!==0).length>8;
- const addChart=(title,vals,fmt,unit,labels,color,ylabel)=>{
+ // Resumen de cada gráfica: solo los extremos que aportan (sin FC mínima ni
+ // ritmo más lento) y la unidad una sola vez, junto al valor.
+ const addChart=(title,vals,fmt,unit,stats,color,ylabel)=>{
   if(!hasData(vals))return;
   const vv=vals.filter(v=>v!=null&&v!==0);
+  const statVal={avg:vv.reduce((a,b)=>a+b,0)/vv.length,max:Math.max(...vv),min:Math.min(...vv)};
   const wrap=document.createElement('div');wrap.className='chart-block';
   wrap.innerHTML='<div class="chart-head"><h3>'+title+'</h3><div class="chart-stats">'
-   +'<div><b>'+fmt(vv.reduce((a,b)=>a+b,0)/vv.length)+' <small>'+unit+'</small></b><span>'+labels[0]+'</span></div>'
-   +'<div><b>'+fmt(Math.max(...vv))+' <small>'+unit+'</small></b><span>'+labels[1]+'</span></div>'
-   +'<div><b>'+fmt(Math.min(...vv))+' <small>'+unit+'</small></b><span>'+labels[2]+'</span></div></div></div><div class="chart-host"></div>';
+   +stats.map(([label,kind])=>'<div><b>'+fmt(statVal[kind])+(unit?' <small>'+unit+'</small>':'')+'</b><span>'+label+'</span></div>').join('')
+   +'</div></div><div class="chart-host"></div>';
   $('dcharts').appendChild(wrap);
   chart(wrap.querySelector('.chart-host'),{xlabels:xl,ylabel,format:fmt,area:true,avgLine:true,
-   series:[{name:title,color,data:vals,format:fmt}]});
+   series:[{name:title,color,data:vals,format:v=>fmt(v)+(unit?' '+unit:'')}]});
  };
+ const paceBare=v=>paceFmt(v,swim).replace(swim?'/100m':'/km','');
  if(strength){
-  addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',['Media','Máxima','Mínima'],'#fb7185','FC (ppm)');
+  addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',
+   [['Media','avg'],['Máxima','max']],'#fb7185','FC (ppm)');
  }else{
-  addChart('Ritmo',pts.map(p=>p.pace),v=>paceFmt(v,swim),swim?'/100m':'/km',['Media','Más lento','Más rápido'],'#38bdf8','Ritmo');
-  addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',['Media','Máxima','Mínima'],'#fb7185','FC (ppm)');
-  if(!swim)addChart('Cadencia',pts.map(p=>p.cad?p.cad*2:null),v=>Math.round(v),'pasos/min',['Media','Máxima','Mínima'],'#c084fc','Cadencia');
+  addChart('Ritmo',pts.map(p=>p.pace),paceBare,swim?'/100m':'/km',
+   [['Media','avg'],['Más rápido','min']],'#38bdf8','Ritmo ('+(swim?'/100m':'/km')+')');
+  addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',
+   [['Media','avg'],['Máxima','max']],'#fb7185','FC (ppm)');
+  if(!swim)addChart('Cadencia',pts.map(p=>p.cad?p.cad*2:null),v=>Math.round(v),'pasos/min',
+   [['Media','avg'],['Máxima','max']],'#c084fc','Cadencia (pasos/min)');
   const alt=pts.map(p=>p.alt),altVals=alt.filter(v=>v!=null);
   if(!swim&&altVals.length>8&&Math.max(...altVals)-Math.min(...altVals)>=8)
-   addChart('Altitud',alt,v=>Math.round(v),'m',['Media','Máxima','Mínima'],'#34d399','Altitud (m)');
+   addChart('Altitud',alt,v=>Math.round(v),'m',
+    [['Máxima','max'],['Mínima','min']],'#34d399','Altitud (m)');
  }
 }
 
@@ -927,6 +1018,9 @@ const chatApi=async(path,opts={})=>{const r=await fetch(path,{...opts,headers:{'
  const d=await r.json().catch(()=>({}));return{status:r.status,...d}};
 const mdLite=t=>esc(t).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>')
  .replace(/^#{1,3} (.+)$/gm,'<b>$1</b>').replace(/^- (.+)$/gm,'• $1');
+function spendMiniHtml(sp){if(!sp)return'';
+ return 'Gasto <b>'+sp.usd.toFixed(2)+'</b> / '+sp.cap_usd.toFixed(2)+' USD'+(sp.paused?' · <b style="color:var(--red)">Tope</b>':'')}
+function setSpend(sp){$('chatSpend').innerHTML=spendHtml(sp);$('chatSpendMini').innerHTML=spendMiniHtml(sp)}
 function spendHtml(sp){if(!sp)return'';
  const pct=Math.min(100,sp.cap_usd?sp.usd/sp.cap_usd*100:0);
  return '<div class="spend"><span class="sub">Gasto de este mes: <b style="color:var(--txt)">'+sp.usd.toFixed(2)+' USD</b> de '+sp.cap_usd.toFixed(2)+' USD'
@@ -980,7 +1074,7 @@ function syncComposer(){
 async function loadChat(force){
  if(chatLoaded&&!force)return;chatLoaded=true;
  const d=await chatApi('/api/chat/state');chatState=d;
- $('chatSpend').innerHTML=spendHtml(d.spend);
+ setSpend(d.spend);
  const sel=$('chatModel');
  sel.value=localStorage.getItem('chat_model')||d.model||'claude-sonnet-5-5';
  renderCtxList();renderConvList();
@@ -988,7 +1082,7 @@ async function loadChat(force){
   $('chatMsgs').innerHTML='<div class="chat-empty"><div class="big-ico">🔑</div><h3>Falta activar el chat</h3>'
    +'<p class="sub">Añade tu clave de Anthropic como variable <b>ANTHROPIC_API_KEY</b> en Railway y redespliega. '
    +'La clave no se pega nunca en esta app ni en el chat.</p>'
-   +'<p class="sub" style="margin-top:8px">Mientras tanto puedes subir ya tus archivos de memoria en «Memoria e historial».</p></div>';
+   +'<p class="sub" style="margin-top:8px">Mientras tanto puedes subir ya tus archivos de memoria desde el panel lateral, arriba a la izquierda.</p></div>';
   syncComposer();return;
  }
  const convs=d.conversations||[];
@@ -1000,7 +1094,7 @@ async function loadChat(force){
 }
 async function refreshChatMeta(){
  const d=await chatApi('/api/chat/state');
- if(d&&!d.error){chatState=d;$('chatSpend').innerHTML=spendHtml(d.spend);
+ if(d&&!d.error){chatState=d;setSpend(d.spend);
   renderCtxList();renderConvList()}
 }
 async function renderChatMsgs(){
@@ -1017,7 +1111,7 @@ function wireMsgImgs(box){
 async function newConversation(){
  const r=await chatApi('/api/chat/conversations',{method:'POST',body:'{}'});
  chatConvId=r.conversation?.id||null;
- closeSheet();await refreshChatMeta();await renderChatMsgs();$('chatText').focus();
+ closePanel();await refreshChatMeta();await renderChatMsgs();$('chatText').focus();
 }
 async function sendChat(){
  const ta=$('chatText'),box=$('chatMsgs');
@@ -1039,7 +1133,7 @@ async function sendChat(){
   box.insertAdjacentHTML('beforeend',msgHtml({role:'assistant',content:r.reply,
    ts:new Date().toISOString(),tools:r.tools_used}));
   scrollChat();
-  if(r.spend)$('chatSpend').innerHTML=spendHtml(r.spend);
+  if(r.spend)setSpend(r.spend);
   refreshChatMeta();
  }else{
   $('chatMsg').textContent=cap(r.error||'Algo ha fallado. Prueba de nuevo.');
@@ -1085,11 +1179,14 @@ async function addPhotos(files){
  if(files.length>room)$('chatMsg').textContent='Máximo 4 fotos por mensaje.';
  syncComposer();
 }
-// Subpestaña: memoria e historial
-function openSheet(pane){
- $('chatSheet').hidden=false;showPane(pane||'memoria');
+// Panel lateral: gasto, modelo, nueva conversación, memoria e historial
+function openPanel(pane){
+ $('chatPanel').classList.add('on');$('chatBackdrop').classList.add('on');
+ if(pane)showPane(pane);
 }
-function closeSheet(){$('chatSheet').hidden=true}
+function closePanel(){
+ $('chatPanel').classList.remove('on');$('chatBackdrop').classList.remove('on');
+}
 function showPane(pane){
  $('paneMemoria').hidden=pane!=='memoria';
  $('paneHistorial').hidden=pane!=='historial';
@@ -1107,7 +1204,7 @@ function renderConvList(){
   +'<button class="ghost mini-btn" data-conv-del="'+c.id+'" title="Borrar conversación">Borrar</button></div>').join('')
   :'<p class="sub">Sin conversaciones todavía. Empieza una nueva y aparecerá aquí.</p>';
  list.querySelectorAll('[data-conv]').forEach(el=>{
-  const open=()=>{chatConvId=el.dataset.conv;closeSheet();renderConvList();renderChatMsgs()};
+  const open=()=>{chatConvId=el.dataset.conv;closePanel();renderConvList();renderChatMsgs()};
   el.onclick=e=>{if(!e.target.closest('[data-conv-del]'))open()};
   el.onkeydown=e=>{if(e.key==='Enter')open()};
  });
@@ -1140,9 +1237,9 @@ function renderCtxList(){
 }
 $('chatModel').onchange=e=>localStorage.setItem('chat_model',e.target.value);
 $('chatNew').onclick=newConversation;
-$('chatNew2').onclick=newConversation;
-$('chatSheetBtn').onclick=()=>$('chatSheet').hidden?openSheet('memoria'):closeSheet();
-$('chatSheetClose').onclick=closeSheet;
+$('chatPanelBtn').onclick=()=>openPanel();
+$('chatPanelClose').onclick=closePanel;
+$('chatBackdrop').onclick=closePanel;
 $('segMemoria').onclick=()=>showPane('memoria');
 $('segHistorial').onclick=()=>showPane('historial');
 $('chatSend').onclick=sendChat;
@@ -1152,7 +1249,7 @@ $('chatText').addEventListener('keydown',e=>{
 $('chatAttach').onclick=()=>$('chatPhoto').click();
 $('chatPhoto').addEventListener('change',async e=>{
  await addPhotos(e.target.files);e.target.value='';$('chatText').focus()});
-addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
+addEventListener('keydown',e=>{if(e.key==='Escape')closePanel()});
 $('ctxNew').onclick=()=>{ctxEditId=null;$('ctxName').value='';$('ctxContent').value='';
  $('ctxEdit').hidden=false;$('ctxMsg').textContent=''};
 $('ctxCancel').onclick=()=>{$('ctxEdit').hidden=true};
