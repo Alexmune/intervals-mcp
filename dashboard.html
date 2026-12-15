@@ -643,6 +643,23 @@ body:not([data-view="graficas"]) #cfgBtn{display:none!important}
 .cal-head h2{margin:0}
 .new-event-btn{min-height:36px;height:36px;padding:5px 11px;border-radius:10px;font-size:12.5px;line-height:1;flex:0 0 auto}
 .updated-at{margin-top:3px;color:var(--mut2);font-size:11.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* v7.47.0: molestias a todo el ancho y registro desde la app */
+.risk-pain-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;min-width:0}
+.risk-pain-head h3{margin:0}
+.pain-add-btn{min-height:36px;height:36px;padding:5px 11px;border-radius:10px;font-size:12.5px;line-height:1;flex:0 0 auto;white-space:nowrap}
+.risk-pain-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.risk-pain .risk-metric{width:100%}
+.risk-pain .risk-metric-name{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.35}
+.risk-pain-empty{margin:0;color:var(--mut);font-size:12.5px}
+.risk-pain-msg{margin:8px 0 0;color:var(--mut);font-size:12.5px;font-weight:700}
+.pain-sheet{width:min(620px,100vw)}
+.pain-intensity{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:4px}
+.pain-intensity button{min-height:42px;padding:0;border-radius:11px;background:#ffffff07;border:1px solid var(--line2);color:var(--mut);box-shadow:none;font-size:13px;font-variant-numeric:tabular-nums}
+.pain-intensity button.on{color:var(--txt);border-color:#38bdf880;background:#38bdf81f}
+.pain-intensity button.on.good{color:#4ade80;border-color:#22c55e66;background:#22c55e1f}
+.pain-intensity button.on.mid{color:#fbbf24;border-color:#f59e0b66;background:#f59e0b1f}
+.pain-intensity button.on.high{color:#fb7185;border-color:#f43f5e66;background:#f43f5e1f}
+.pain-intensity-label{margin:7px 0 0;color:var(--mut);font-size:12.5px;font-weight:700}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
@@ -780,6 +797,8 @@ body:not([data-view="graficas"]) #cfgBtn{display:none!important}
 <div class="help-sheet" id="helpSheet" role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="ev-grab"></div><div class="help-head"><h2 id="helpTitle"></h2><button class="ghost mini-btn" id="helpClose">Cerrar</button></div><div class="help-body" id="helpBody"></div></div>
 <div class="ev-backdrop" id="evBackdrop"></div>
 <div class="ev-sheet" id="evSheet" role="dialog" aria-label="Editor de evento"></div>
+<div class="ev-backdrop" id="painBackdrop"></div>
+<div class="ev-sheet pain-sheet" id="painSheet" role="dialog" aria-modal="true" aria-labelledby="painTitle"></div>
 <script>
 const $=id=>document.getElementById(id);
 const REDUCED=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1299,8 +1318,8 @@ function renderGoals(goals){
    +'<div class="goal-main"><b>'+esc(cap(g.name))+'</b><span>'+esc(when)+' · '+numEs(g.weeks,1)+' semanas'+esc(mile)+'</span></div>'
    +'<span class="goal-phase">'+esc(cap(g.phase))+'</span></div>'}).join('')+'</div>';
 }
-function riskMetric(name,value,state,stateLabel,meaning){
- return '<div class="risk-metric"><div class="risk-metric-head"><span class="risk-metric-name">'+esc(name)+'</span>'
+function riskMetric(name,value,state,stateLabel,meaning,cls=''){
+ return '<div class="risk-metric '+cls+'"><div class="risk-metric-head"><span class="risk-metric-name">'+esc(name)+'</span>'
   +'<span class="risk-metric-value">'+esc(value)+'</span></div>'
   +'<span class="risk-state '+state+'">'+esc(stateLabel)+'</span>'
   +'<p class="risk-meaning">'+esc(meaning)+'</p></div>';
@@ -1360,7 +1379,7 @@ function renderRisk(rp){
   const s=z.max>=7?['high','Alto']:z.max>=5?['mid','Atención']:z.max>=3?['mid','Leve']:['good','Bien'];
   const trend={empeora:'va a peor',mejora:'va a mejor',estable:'estable'}[z.trend]||z.trend;
   return riskMetric(cap(z.zone.replace(/_/g,' ')),'Máx '+z.max+'/10',s[0],s[1],
-   'Molestia máxima en 28 días · '+trend);
+   'Molestia máxima en 28 días · '+trend,'risk-pain-row');
  }).join('');
  box.innerHTML='<div class="risk-top"><span class="risk-level '+rp.level+'">Riesgo '+lvl+'</span>'
   +'<span class="risk-score">'+esc(scoreTxt)+' <b>('+numEs(rp.score,1)+' pts)</b></span></div>'
@@ -1368,8 +1387,101 @@ function renderRisk(rp){
     ?'<ul class="reason-list">'+rp.reasons.map(r=>'<li>'+esc(cap(r))+'</li>').join('')+'</ul>'
     :'<p class="sub" style="margin:0">Sin factores de riesgo destacados en carga ni molestias.</p>')
   +(cards.length?'<div class="risk-grid">'+cards.join('')+'</div>':'')
-  +(pain?'<div class="risk-pain"><h3>Molestias</h3><div class="risk-grid" style="margin-top:0">'+pain+'</div></div>':'');
+  +'<div class="risk-pain"><div class="risk-pain-head"><h3>Molestias</h3>'
+  +'<button type="button" class="ghost pain-add-btn" id="painAdd">＋ Registrar molestia</button></div>'
+  +(pain?'<div class="risk-pain-list">'+pain+'</div>'
+    :'<p class="risk-pain-empty">Sin molestias registradas en 28 días.</p>')
+  +'<p class="risk-pain-msg" id="painMsg" hidden></p></div>';
+ const add=$('painAdd');if(add)add.onclick=openPainSheet;
 }
+const PAIN_ZONE_OPTIONS=[['pie','Pie'],['tobillo','Tobillo'],['pantorrilla','Pantorrilla'],
+ ['rodilla','Rodilla'],['muslo','Muslo'],['cadera','Cadera'],['gluteo','Glúteo'],
+ ['espalda_baja','Espalda baja'],['espalda_alta','Espalda alta'],['hombro','Hombro'],
+ ['brazo','Brazo'],['pecho','Pecho'],['abdomen','Abdomen'],['cuello','Cuello'],
+ ['cabeza','Cabeza'],['__otra','Otra zona (escribir)']];
+const PAIN_MOMENT_OPTIONS=[['al_levantarse','Al levantarme'],['antes','Antes de entrenar'],
+ ['durante','Durante'],['despues','Después'],['en_reposo','En reposo'],['noche','Noche'],['otro','Otro']];
+let painIntensity=0;
+function painIntensityText(v){
+ return v===0?'0 · Sin molestia':v<=2?v+' · Leve':v<=4?v+' · Molestia leve'
+  :v<=6?v+' · Molestia clara':v+' · Molestia alta';
+}
+function showPainSheet(on){
+ $('painBackdrop').classList.toggle('on',on);
+ $('painSheet').classList.toggle('on',on);
+}
+function openPainSheet(){
+ painIntensity=0;
+ const zoneOpts=PAIN_ZONE_OPTIONS.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('');
+ const momentOpts=PAIN_MOMENT_OPTIONS.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('');
+ const dots=Array.from({length:11},(_,i)=>{
+  const cls=i>=7?'high':i>=5?'mid':'good';
+  return '<button type="button" data-pain-intensity="'+i+'" class="'+cls+(i===0?' on':'')
+   +'" aria-pressed="'+(i===0)+'" aria-label="Intensidad '+i+'">'+i+'</button>'}).join('');
+ $('painSheet').innerHTML='<div class="ev-grab"></div>'
+  +'<div class="ev-head"><h2 id="painTitle">Registrar molestia</h2>'
+  +'<button type="button" class="ghost mini-btn" id="painClose">Cerrar</button></div>'
+  +'<p class="sub" style="margin:0 0 12px">Se guarda en Intervals y lo leen el panel y tu entrenador.</p>'
+  +'<div class="ev-grid">'
+  +'<div class="ev-field"><label for="painZone">Zona</label><select id="painZone">'+zoneOpts+'</select></div>'
+  +'<div class="ev-field"><label for="painMoment">Momento</label><select id="painMoment">'+momentOpts+'</select></div>'
+  +'<div class="ev-field full" id="painFreeWrap" hidden><label for="painFreeZone">Otra zona</label>'
+  +'<input id="painFreeZone" maxlength="40" placeholder="Escribe la zona"></div>'
+  +'<div class="ev-field full"><label>Intensidad</label><div class="pain-intensity" id="painIntensity">'+dots+'</div>'
+  +'<p class="pain-intensity-label" id="painIntensityLabel">'+painIntensityText(0)+'</p></div>'
+  +'<div class="ev-field full"><label for="painNote">Nota (opcional)</label>'
+  +'<input id="painNote" maxlength="120" placeholder="Nota breve"></div>'
+  +'</div><p class="ev-err" id="painErr"></p>'
+  +'<div class="ev-actions"><button type="button" class="ghost" id="painCancel">Cancelar</button>'
+  +'<button type="button" class="save" id="painSave">Guardar molestia</button></div>';
+ showPainSheet(true);
+ $('painClose').onclick=()=>showPainSheet(false);
+ $('painCancel').onclick=()=>showPainSheet(false);
+ $('painZone').onchange=e=>{
+  $('painFreeWrap').hidden=e.target.value!=='__otra';
+  if(e.target.value==='__otra')$('painFreeZone').focus();
+ };
+ $('painIntensity').querySelectorAll('[data-pain-intensity]').forEach(btn=>{
+  btn.onclick=()=>{
+   painIntensity=Number(btn.dataset.painIntensity);
+   $('painIntensity').querySelectorAll('[data-pain-intensity]').forEach(b=>{
+    const on=Number(b.dataset.painIntensity)===painIntensity;
+    b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));
+   });
+   $('painIntensityLabel').textContent=painIntensityText(painIntensity);
+  };
+ });
+ $('painSave').onclick=savePain;
+}
+async function savePain(){
+ const err=$('painErr'),btn=$('painSave');
+ const zoneSel=$('painZone').value;
+ const zone=zoneSel==='__otra'?$('painFreeZone').value.trim():zoneSel;
+ if(zone.replace(/[^a-záéíóúñü0-9]/gi,'').length<2){
+  err.textContent='Elige una zona o escribe una zona válida.';return;
+ }
+ err.textContent='';btn.disabled=true;btn.textContent='Guardando…';
+ try{
+  const r=await fetch('/api/pain',{method:'POST',
+   headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},
+   body:JSON.stringify({zone,intensity:painIntensity,moment:$('painMoment').value,
+    note:$('painNote').value.trim()})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||'No se pudo guardar la molestia.');
+  showPainSheet(false);
+  await loadInsights();
+  const msg=$('painMsg');
+  if(msg){msg.hidden=false;
+   msg.textContent=d.duplicate?'Ese registro ya existía hoy.':'Molestia registrada.';}
+ }catch(e){
+  err.textContent=cap(e.message||'No se pudo guardar la molestia.');
+  btn.disabled=false;btn.textContent='Guardar molestia';
+ }
+}
+$('painBackdrop').onclick=()=>showPainSheet(false);
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&$('painSheet').classList.contains('on'))showPainSheet(false);
+});
 function renderSleepDebt(sd){
  const box=$('sleepDebt');if(!box)return;
  const nights=(sd&&sd.nights)||[];

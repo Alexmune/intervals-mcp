@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.46.0).
+// Auditoría automática de solapes (v7.47.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -219,6 +219,25 @@ check(html.includes('id="updatedAt"') && html.includes("function renderUpdated")
 check(html.includes("Garmin actualizado") && html.includes("Garmin no respondió")
   && html.includes("Intervals actualizado"),
   "El indicador debe etiquetar la fuente y decir si Garmin no respondió");
+
+// v7.47: molestias a todo el ancho del panel (antes media tarjeta y el
+// nombre de zona truncado) y registro desde la app con hoja propia.
+check(html.includes(".risk-pain-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}")
+  && html.includes(".risk-pain .risk-metric{width:100%}"),
+  "Cada molestia debe ocupar todo el ancho del panel (risk-pain-list)");
+check(html.includes(".risk-pain .risk-metric-name{white-space:normal;overflow:visible;text-overflow:clip"),
+  "El nombre de zona de la molestia no debe truncarse");
+check(!html.includes("'<div class=\"risk-grid\" style=\"margin-top:0\">'+pain"),
+  "Las molestias no deben volver a la rejilla de dos columnas");
+check(html.includes('id="painAdd"') && html.includes("＋ Registrar molestia")
+  && html.includes(".pain-add-btn{min-height:36px;height:36px"),
+  "Falta el botón compacto «＋ Registrar molestia» en la sección Molestias");
+check(html.includes('id="painSheet"') && html.includes("function openPainSheet")
+  && html.includes("data-pain-intensity")
+  && html.includes(".pain-intensity{display:grid;grid-template-columns:repeat(11,minmax(0,1fr))"),
+  "Falta la hoja de registro con selector visual de intensidad 0-10");
+check(html.includes("'/api/pain'") && html.includes("Otra zona (escribir)"),
+  "La hoja debe guardar vía /api/pain y permitir zona libre acotada");
 
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),

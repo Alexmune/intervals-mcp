@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.46.0";
+const VERSION    = "7.47.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -4160,6 +4160,34 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
+
+
+// Registrar una molestia desde la app: misma persistencia [pain] que
+// log_pain (línea estructurada en el comentario wellness del día), para que
+// la lean get_injury_risk, el briefing y el panel de carga y riesgo.
+app.post("/api/pain", requireApp, requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const date = b.date == null || b.date === "" ? today() : String(b.date);
+    if (!isValidDateStr(date))
+      return res.status(400).json({ error: "Fecha no válida: usa YYYY-MM-DD." });
+    const zone = normalizeZone(b.zone);
+    if (zone.length < 2)
+      return res.status(400).json({ error: "Elige una zona o escribe una zona válida." });
+    const intensity = Number(b.intensity);
+    if (b.intensity == null || b.intensity === "" || !Number.isFinite(intensity) || intensity < 0 || intensity > 10)
+      return res.status(400).json({ error: "La intensidad debe estar entre 0 y 10." });
+    const moment = b.moment == null || b.moment === "" ? null : String(b.moment);
+    if (moment && !PAIN_MOMENTS.includes(moment))
+      return res.status(400).json({ error: "Momento no válido." });
+    if (b.note != null && String(b.note).length > 200)
+      return res.status(400).json({ error: "La nota es demasiado larga." });
+    const note = sanitizeNote(b.note || "");
+    const line = painLine({ zone, intensity, moment, note });
+    const { duplicate } = await appendWellnessLine(date, line);
+    res.json({ ok: true, date, zone, intensity, moment, duplicate });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
 
 
 // ─── Creador/editor de eventos (app) ─────────────────────────────────────────

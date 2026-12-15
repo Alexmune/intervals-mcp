@@ -63,6 +63,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.47.0
+
+- **Molestias a todo el ancho** en el panel de carga y riesgo: cada zona ocupa una fila completa y su nombre ya no se trunca; si hay varias zonas, se apilan a todo ancho.
+- **Registrar molestias desde la app**: botón «＋ Registrar molestia» en la sección Molestias, con hoja para elegir zona (lista genérica o texto libre acotado), intensidad 0-10 con selector visual, momento y nota opcional. Se guarda con la misma persistencia `[pain]` en el comentario de wellness que usa `log_pain` (endpoint `POST /api/pain` protegido con el token de la app, con validación y sin duplicar registros exactos), así que lo leen el panel, `get_injury_risk` y el informe diario. Al guardar, el panel se actualiza.
+
 ## Novedades v7.46.0
 
 - **Botón «Nuevo evento» más pequeño** y con aire alrededor en Calendario y Entrenos, sin casi tocar la fila de navegación del mes.
