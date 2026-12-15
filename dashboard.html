@@ -603,11 +603,6 @@ body.detail-on{overflow:hidden}
 .util-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
 .util-form .ev-field label{font-size:10px}.util-form input,.util-form select{width:100%;min-width:0;padding:10px 11px}
 .util-result{margin-top:11px}.util-actions{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-top:10px}
-.cmp-selects{display:grid;grid-template-columns:1fr 1fr;gap:9px}.cmp-selects select{width:100%;min-width:0}
-.cmp-table{margin-top:11px;border:1px solid var(--line);border-radius:15px;overflow:hidden}
-.cmp-row{display:grid;grid-template-columns:minmax(92px,1.1fr) 1fr 1fr;gap:8px;align-items:center;padding:8px 11px;border-bottom:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
-.cmp-row:last-child{border-bottom:0}.cmp-row.head{background:#ffffff06;font-weight:800}.cmp-row span:first-child{color:var(--mut)}
-.cmp-row b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cmp-diff{color:var(--mut2);font-size:11.5px;font-weight:700}
 .race-toggle{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid #f59e0b45;border-radius:15px;background:#f59e0b10;cursor:pointer}
 .race-toggle input{width:20px;height:20px;flex:0 0 auto;accent-color:#f59e0b}
 .race-toggle b{display:block}.race-toggle span{display:block;color:var(--mut);font-size:12px;line-height:1.4}
@@ -618,8 +613,31 @@ body.detail-on{overflow:hidden}
 .race-check{display:grid;gap:6px;margin-top:10px}.race-check label{display:flex;gap:9px;align-items:center;color:var(--mut);font-size:13px;cursor:pointer}
 .race-check input{width:18px;height:18px;flex:0 0 auto;accent-color:#f59e0b}
 .pill.race{background:#f59e0b1c;border-color:#f59e0b45;color:#fde68a}
-@media(max-width:640px){.util-form{grid-template-columns:repeat(2,minmax(0,1fr))}.cmp-selects{grid-template-columns:1fr}
- .goal-row{grid-template-columns:auto minmax(0,1fr)}.goal-phase{display:none}.cmp-row{grid-template-columns:minmax(82px,1fr) 1fr 1fr;padding:8px 9px}}
+@media(max-width:640px){.util-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .goal-row{grid-template-columns:auto minmax(0,1fr)}.goal-phase{display:none}}
+
+/* v7.45.0: riesgo interpretado, frescura visual y botones compactos */
+body:not([data-view="graficas"]) #cfgBtn{display:none!important}
+.new-event-btn{min-height:38px;padding:7px 12px;border-radius:11px;font-size:13px;white-space:nowrap}
+.fresh-dot{width:8px;height:8px;border-radius:99px;background:currentColor;flex:0 0 auto}
+.chip.fresh-good{color:#4ade80;border-color:#22c55e45}.chip.fresh-mid{color:#fbbf24;border-color:#f59e0b45}
+.chip.fresh-high{color:#fb7185;border-color:#f43f5e45}.chip.fresh-good b,.chip.fresh-mid b,.chip.fresh-high b{color:currentColor}
+.risk-score{color:var(--mut);font-size:12.5px}.risk-score b{color:var(--txt)}
+.risk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:11px}
+.risk-metric{min-width:0;padding:10px 11px;border:1px solid var(--line);border-radius:15px;background:#ffffff05}
+.risk-metric-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}
+.risk-metric-name{font-size:10px;font-weight:850;letter-spacing:.09em;text-transform:uppercase;color:var(--mut2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.risk-metric-value{font-size:17px;font-weight:850;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.risk-state{display:inline-flex;align-items:center;gap:5px;margin-top:7px;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:850;white-space:nowrap}
+.risk-state::before{content:"";width:6px;height:6px;border-radius:99px;background:currentColor}
+.risk-state.good{color:#4ade80;background:#22c55e1a;border:1px solid #22c55e40}
+.risk-state.mid{color:#fbbf24;background:#f59e0b1a;border:1px solid #f59e0b40}
+.risk-state.high{color:#fb7185;background:#f43f5e1a;border:1px solid #f43f5e40}
+.risk-state.neutral{color:#bae6fd;background:#38bdf814;border:1px solid #38bdf83d}
+.risk-meaning{margin:7px 0 0;color:var(--mut);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.risk-pain{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.risk-pain h3{margin:0 0 8px;font-size:10px;font-weight:850;letter-spacing:.1em;text-transform:uppercase;color:var(--mut2)}
+@media(max-width:640px){.risk-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.risk-metric{padding:9px 10px}.risk-metric-value{font-size:16px}}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
@@ -652,13 +670,11 @@ body.detail-on{overflow:hidden}
 <section class="card" data-chart-id="vo2" data-help="vo2"><h2>VO2máx</h2><div id="vo2"></div></section>
 <section class="card" data-chart-id="sueno" data-help="sueno"><h2>Sueño · 7 días</h2><div id="sleepCh"></div></section>
 <section class="card" data-chart-id="deuda-sueno" data-help="deuda-sueno"><h2>Deuda de sueño · 7 días</h2><div id="sleepDebt"><p class="sub">Calculando…</p></div></section>
-<section class="card" data-chart-id="eficiencia" data-help="eficiencia"><h2>Eficiencia aeróbica histórica</h2><div id="aerobicHist"><p class="sub">Calculando…</p></div></section>
 <section class="card" data-chart-id="marcas" data-help="marcas"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
 </div>
 <div class="view" id="view-entrenos">
-<section class="card"><div class="cal-head"><h2>Esta semana · planificado</h2><button class="ghost" data-new-event="">＋ Nuevo evento</button></div><div id="week"></div></section>
+<section class="card"><div class="cal-head"><h2>Esta semana · planificado</h2><button class="ghost new-event-btn" data-new-event="">＋ Nuevo evento</button></div><div id="week"></div></section>
 <section class="card"><h2>Entrenamientos de la última semana</h2><div id="acts"></div></section>
-<section class="card has-help" data-help="comparador"><h2>Comparador de entrenos</h2><div id="compareBox"><p class="sub">Cargando…</p></div></section>
 </div>
 
 <div class="view" id="view-chat">
@@ -744,7 +760,7 @@ body.detail-on{overflow:hidden}
 <button id="editProfile" aria-label="Editar perfil">✏️ Editar</button></div></section>
 </div>
 <div class="view" id="view-calendario">
-<section class="card"><div class="cal-head"><h2>Calendario</h2><button data-new-event="">＋ Nuevo evento</button></div>
+<section class="card"><div class="cal-head"><h2>Calendario</h2><button class="new-event-btn" data-new-event="">＋ Nuevo evento</button></div>
 <div class="row" style="justify-content:space-between">
  <span class="row"><button class="ghost" id="cprev">‹</button><b id="clabel"></b><button class="ghost" id="cnext">›</button>
  <button class="ghost" id="ctoday">Hoy</button></span>
@@ -783,7 +799,7 @@ const HELP={
  'semaforo':['Semáforo de hoy','<p>Resumen diario de disposición para entrenar. Cruza sueño, HRV, Body Battery al despertar, estrés, frescura y molestias registradas.</p><ul><li><b>Verde:</b> sesión según el plan.</li><li><b>Ámbar:</b> entrena con cautela o reduce carga.</li><li><b>Rojo:</b> prioriza descanso o trabajo muy suave.</li></ul>'],
  'hrv':['HRV','<p>Variabilidad entre latidos, en milisegundos. Refleja el equilibrio entre esfuerzo y recuperación; se interpreta frente a tu propia línea base.</p><ul><li><b>En tu rango o por encima:</b> recuperación adecuada.</li><li><b>Claramente por debajo:</b> fatiga, estrés, enfermedad o mal sueño pueden influir.</li><li><b>Qué mirar:</b> la tendencia de varios días, no una mañana aislada.</li></ul>'],
  'sueno-hoy':['Sueño','<p>Duración dormida la noche anterior. La cantidad importa, pero también la regularidad y cómo te levantas.</p><ul><li><b>Más sueño:</b> suele favorecer recuperación y rendimiento.</li><li><b>Poco sueño repetido:</b> puede elevar fatiga y empeorar HRV y FC en reposo.</li><li><b>Qué mirar:</b> media semanal y noches muy cortas seguidas.</li></ul>'],
- 'forma-hoy':['Forma, fatiga y frescura','<p>CTL resume la carga acumulada de semanas, ATL la fatiga reciente y TSB la diferencia entre ambas.</p><ul><li><b>CTL alto:</b> más base construida.</li><li><b>ATL alto:</b> mucha carga reciente.</li><li><b>TSB positivo:</b> más frescura; negativo, más fatiga acumulada.</li></ul>'],
+ 'forma-hoy':['Forma, fatiga y frescura','<p>CTL resume la carga acumulada de semanas, ATL la fatiga reciente y TSB la diferencia entre ambas (frescura).</p><ul><li><b>CTL alto:</b> más base construida.</li><li><b>ATL alto:</b> mucha carga reciente.</li><li><b>Frescura:</b> muy fresco si TSB &gt;15; fresco de 5 a 15; neutro de −10 a 5; cargado de −25 a −10; muy cargado por debajo de −25.</li></ul>'],
  'hrv-sueno':['HRV y sueño','<p>La línea es la HRV diaria y las barras, las horas de sueño. Juntas ayudan a ver si la recuperación acompaña a la carga.</p><ul><li><b>HRV estable o subiendo con buen sueño:</b> señal favorable.</li><li><b>HRV bajando y sueño corto:</b> posible acumulación de fatiga.</li><li><b>Qué mirar:</b> patrones de varios días frente a tu línea base.</li></ul>'],
  'forma':['Forma · CTL, ATL y TSB','<p>CTL es la forma o carga crónica, ATL la fatiga aguda y TSB la frescura resultante.</p><ul><li><b>CTL subiendo poco a poco:</b> construyes base.</li><li><b>ATL muy por encima de CTL:</b> semana exigente y TSB negativo.</li><li><b>TSB positivo:</b> llegas más fresco, útil antes de competir.</li><li><b>Qué mirar:</b> subidas graduales y descargas que devuelvan frescura.</li></ul>'],
  'volumen':['Volumen semanal','<p>Kilómetros de carrera por semana. Sirve para controlar la progresión y detectar saltos bruscos.</p><ul><li><b>Subida gradual:</b> adaptación más segura.</li><li><b>Salto grande:</b> más riesgo de sobrecarga.</li><li><b>Bajada:</b> puede ser descarga, viaje, molestias o menor disponibilidad.</li></ul>'],
@@ -801,11 +817,9 @@ const HELP={
  'zonas-detalle':['Tiempo en zonas de FC','<p>Minutos y porcentaje de esta sesión en cada zona de frecuencia cardiaca.</p><ul><li><b>Z1–Z2:</b> trabajo suave y aeróbico.</li><li><b>Z3:</b> intensidad media sostenida.</li><li><b>Z4–Z5:</b> esfuerzo alto o muy alto.</li><li><b>Qué mirar:</b> si el reparto coincide con el objetivo de la sesión.</li></ul>'],
  'deriva':['Deriva cardiaca','<p>También llamada desacoplamiento aeróbico. Compara tu eficiencia ritmo/frecuencia cardiaca de la primera mitad de la tirada con la segunda: si en la segunda necesitas más pulsaciones para el mismo ritmo (ajustado por pendiente), hay deriva.</p><ul><li><b>Menos del 5 %:</b> buena señal, base aeróbica sólida a ese ritmo.</li><li><b>5–8 %:</b> deriva moderada, habitual con calor o fatiga acumulada.</li><li><b>Más del 8 %:</b> deriva alta; puede influir calor, deshidratación, fatiga o un ritmo por encima de tu nivel aeróbico.</li><li><b>Qué mirar:</b> la tendencia entre tiradas parecidas, no una sesión aislada.</li></ul>'],
  'objetivos':['Cuenta atrás de objetivos','<p>Días que faltan para tus objetivos del perfil y las carreras del calendario, con la fase genérica de preparación y el próximo hito.</p><ul><li><b>Base:</b> volumen y consistencia.</li><li><b>Específico:</b> sesiones clave a ritmo objetivo.</li><li><b>Taper:</b> bajar volumen y llegar fresco.</li><li><b>Qué mirar:</b> si el objetivo no aparece, añade su fecha en tu perfil.</li></ul>'],
- 'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza monotonía y tensión de carga, salto de tirada larga, días sin descanso, frescura y molestias registradas. No diagnostica.</p><ul><li><b>Verde:</b> sin factores destacados.</li><li><b>Ámbar:</b> vigila y considera suavizar.</li><li><b>Rojo:</b> varios factores a la vez; prudencia y reevaluar.</li><li><b>Qué mirar:</b> los motivos concretos, no solo el color.</li></ul>'],
+ 'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza carga, descanso, frescura y molestias registradas. No diagnostica: sirve para decidir si conviene vigilar o suavizar.</p><ul><li><b>Puntos de factores:</b> suma de señales; 0 sin factores, menos de 1,5 factores leves, de 1,5 a menos de 3 ámbar y 3 o más rojo.</li><li><b>Monotonía:</b> variedad de la carga diaria. Hasta 1,5 bien; 1,5–2 atención; más de 2 alto, faltan días fáciles reales.</li><li><b>Tensión:</b> carga de 7 días × monotonía. No tiene un límite universal: se interpreta frente a tu semana anterior; subir más del 30 % suma riesgo.</li><li><b>Carga 7 días:</b> suma de carga de la semana. Tampoco hay un máximo universal; importa el salto frente a la semana anterior.</li><li><b>Sin descanso:</b> días seguidos con actividad. Hasta 6 bien; 7–9 atención; 10 o más alto.</li><li><b>Tirada larga:</b> su peso en el volumen semanal. Hasta el 30 % bien; 30–40 % atención; más del 40 % alto.</li><li><b>Frescura (TSB):</b> muy fresco &gt;15; fresco 5–15; neutro −10 a 5; cargado −25 a −10; muy cargado &lt;−25.</li><li><b>Molestias:</b> máximo registrado en 28 días. 0–2 bien; 3–4 leve; 5–6 atención; 7–10 alto.</li></ul>'],
  'deuda-sueno':['Deuda de sueño','<p>Diferencia acumulada entre lo dormido y tu objetivo en los últimos 7 días con registro. Dormir de más un día compensa solo en parte.</p><ul><li><b>Deuda pequeña:</b> semana razonable.</li><li><b>Deuda creciente:</b> adelanta la hora de acostarte unos días.</li><li><b>Qué mirar:</b> la media y la regularidad, no una noche.</li></ul>'],
- 'eficiencia':['Eficiencia aeróbica histórica','<p>Deriva cardiaca de tus tiradas largas recientes: cuánto cae tu eficiencia ritmo/frecuencia cardiaca de la primera a la segunda mitad.</p><ul><li><b>Deriva bajando:</b> base aeróbica mejorando a esos ritmos.</li><li><b>Deriva subiendo:</b> calor, fatiga o ritmos más exigentes pueden influir.</li><li><b>Qué mirar:</b> tiradas parecidas en condiciones parecidas.</li></ul>'],
  'calculadora':['Calculadora de nutrición','<p>Rangos genéricos de hidratos, líquidos y sodio según distancia, ritmo, temperatura y peso, ajustados por tu tolerancia registrada.</p><ul><li><b>Geles:</b> total de hidratos dividido entre los gramos de cada gel.</li><li><b>Sal:</b> sodio total dividido entre el sodio de cada pastilla.</li><li><b>Qué mirar:</b> entrena la ingesta en tiradas largas antes de competir.</li></ul>'],
- 'comparador':['Comparador de entrenos','<p>Dos sesiones lado a lado con sus diferencias. La comparación vale más entre entrenos parecidos y en condiciones parecidas.</p><ul><li><b>Mismo ritmo con menos FC:</b> mejora de eficiencia.</li><li><b>Deriva menor:</b> mejor durabilidad en tiradas largas.</li><li><b>Qué mirar:</b> ritmo, FC y deriva juntos, no un dato suelto.</li></ul>'],
  'modo-carrera':['Modo carrera','<p>Guarda el evento como carrera en Intervals y genera parciales por tramo, puntos de gel y checklist del día D.</p><ul><li><b>Salida controlada:</b> primer tramo algo más lento que el objetivo.</li><li><b>Geles:</b> repartidos según hidratos por hora.</li><li><b>Qué mirar:</b> el objetivo manda sobre el parcial si las sensaciones dicen otra cosa.</li></ul>'],
  'ruta':['Mapa del recorrido','<p>Trazado GPS de la actividad. Sirve para ubicar dónde ocurrieron cambios de ritmo, FC o altitud.</p><ul><li><b>Saltos o cortes:</b> pueden deberse a pérdida de señal GPS.</li></ul>'],
 };
@@ -1041,6 +1055,15 @@ async function load(){
  if(r.status===401){localStorage.removeItem('panel_token');$('login').hidden=false;$('lerr').textContent='Token no válido.';return}
  const d=await r.json();localStorage.setItem('dash_cache',JSON.stringify(d));renderDashboard(d);
 }
+
+function freshnessState(tsb){
+ if(tsb==null||isNaN(tsb))return null;
+ if(tsb>15)return{label:'Muy fresco',cls:'good',meaning:'Mucha frescura acumulada'};
+ if(tsb>=5)return{label:'Fresco',cls:'good',meaning:'Buena frescura para entrenar o competir'};
+ if(tsb>=-10)return{label:'Neutro',cls:'neutral',meaning:'Ni fresco ni cargado'};
+ if(tsb>=-25)return{label:'Cargado',cls:'mid',meaning:'Fatiga reciente acumulada'};
+ return{label:'Muy cargado',cls:'high',meaning:'Frescura muy baja; prudencia'};
+}
 function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
  const w=d.today||{},f=d.fitness||{},rd=d.readiness||{};
  const color=rd.level==='red'?'var(--red)':rd.level==='amber'?'var(--amb)':'var(--grn)';
@@ -1066,7 +1089,7 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   +(w.hrv!=null?'<span class="chip">HRV <b>'+w.hrv+' ms</b></span>':'')
   +(w.sleepSecs?'<span class="chip">😴 Sueño <b>'+fmtSleep(w.sleepSecs)+'</b>'+(sleepScore!=null?' · '+sleepScore+'/100':'')+'</span>':'')
   +(g.stress_level?'<span class="chip">Estrés ayer <b>'+cap(g.stress_level)+'</b></span>':'')
-  +(f.tsb!=null?'<span class="chip">TSB <b>'+Math.round(f.tsb)+'</b></span>':'')
+  +(f.tsb!=null?(()=>{const fr=freshnessState(f.tsb);return '<span class="chip fresh-'+fr.cls+'" title="Frescura (TSB '+numEs(f.tsb,1)+')"><span class="fresh-dot"></span>Frescura <b>'+fr.label+'</b></span>'})():'')
   +'</div><div class="sub" style="margin-top:7px">'+((rd.reasons||[]).map(cap).join(' · ')||'Sin alertas')+'</div></div>';
  requestAnimationFrame(()=>{const fg=$('hero').querySelector('.ringfg');
   if(fg)fg.style.strokeDashoffset=C*(1-Math.max(0,Math.min(100,ringVal))/100);
@@ -1076,7 +1099,7 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).map(cap).join(' · ')||'Sin alertas','semaforo'],
   ['HRV hoy',(w.hrv??'—')+' <small>ms</small>','Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—'),'hrv'],
   ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm','sueno-hoy'],
-  ['CTL / ATL / TSB',[f.ctl,f.atl,f.tsb].map(v=>v==null?'—':Math.round(v)).join(' / '),'Forma · Fatiga · Frescura','forma-hoy'],
+  ['Forma · Fatiga · Frescura',(f.ctl==null?'—':Math.round(f.ctl))+' / '+(f.atl==null?'—':Math.round(f.atl))+' / '+(f.tsb==null?'—':freshnessState(f.tsb).label),'CTL · ATL · Estado de frescura','forma-hoy'],
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras')],
  ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
  const dates=d.wellness.map(x=>x.date.slice(5));const w7=d.wellness.slice(-7),w14=d.wellness.slice(-14);
@@ -1111,7 +1134,7 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
  // vista de Perfil cuando el campo del perfil está vacío.
  intervalsProfile=d.profile||{};
  if(appProfile)renderProfileView();
- renderGoals(d.goals);renderCompare(d.compare_activities);
+ renderGoals(d.goals);
  showReview(d);loadCal();loadProfile();loadInsights();
 }
 
@@ -1253,25 +1276,81 @@ function renderGoals(goals){
    +'<div class="goal-main"><b>'+esc(cap(g.name))+'</b><span>'+esc(when)+' · '+numEs(g.weeks,1)+' semanas'+esc(mile)+'</span></div>'
    +'<span class="goal-phase">'+esc(cap(g.phase))+'</span></div>'}).join('')+'</div>';
 }
+function riskMetric(name,value,state,stateLabel,meaning){
+ return '<div class="risk-metric"><div class="risk-metric-head"><span class="risk-metric-name">'+esc(name)+'</span>'
+  +'<span class="risk-metric-value">'+esc(value)+'</span></div>'
+  +'<span class="risk-state '+state+'">'+esc(stateLabel)+'</span>'
+  +'<p class="risk-meaning">'+esc(meaning)+'</p></div>';
+}
+function pctChangeText(pct){
+ if(pct==null||isNaN(pct))return null;
+ return (pct>0?'+':'')+numEs(pct,0)+' % frente a la semana anterior';
+}
 function renderRisk(rp){
  const box=$('riskPanel');if(!box)return;
  if(!rp){box.innerHTML='<p class="sub">Sin datos suficientes.</p>';return}
  const lvl={green:'Verde',amber:'Ámbar',red:'Rojo'}[rp.level]||rp.level;
  const m=rp.metrics||{};
- const pills=[['Monotonía',m.monotony!=null?numEs(m.monotony,2):null],
-  ['Tensión',m.strain],['Carga 7 días',m.weekly_load],
-  ['Sin descanso',m.rest_streak_days!=null?m.rest_streak_days+' días':null],
-  ['Tirada larga',m.longest_km?numEs(m.longest_km,1)+' km':null],
-  ['TSB',m.tsb!=null?numEs(m.tsb,1):null]]
-  .filter(x=>x[1]!=null).map(x=>'<span class="lr-fuel">'+x[0]+' <b>'+esc(x[1])+'</b></span>').join('');
+ const scoreTxt=rp.score===0?'Sin factores que sumen riesgo'
+  :rp.score<1.5?'Factores leves, sin llegar a ámbar'
+  :rp.score<3?'Varios factores: vigila y considera suavizar'
+  :'Muchos factores a la vez: prudencia y reevaluar';
+ const cards=[];
+ if(m.monotony!=null){
+  const s=m.monotony>2?['high','Alto','Carga muy uniforme: faltan días fáciles reales']
+   :m.monotony>1.5?['mid','Atención','Carga bastante uniforme: vigila la variedad']
+   :['good','Bien','Carga variada, con días fáciles'];
+  cards.push(riskMetric('Monotonía',numEs(m.monotony,2),s[0],s[1],s[2]));
+ }
+ if(m.strain!=null){
+  const ch=pctChangeText(m.strain_change_pct);
+  const s=m.strain_change_pct!=null&&m.strain_change_pct>30?['high','Alto','Salto fuerte de tensión semanal']
+   :m.strain_change_pct!=null&&m.strain_change_pct>10?['mid','Atención','Tensión en subida esta semana']
+   :['good','Bien','Sin salto de tensión esta semana'];
+  cards.push(riskMetric('Tensión',m.strain,s[0],s[1],
+   'Carga × monotonía'+(ch?' · '+ch:'')));
+ }
+ if(m.weekly_load!=null){
+  const ch=pctChangeText(m.weekly_load_change_pct);
+  const s=m.weekly_load_change_pct!=null&&m.weekly_load_change_pct>25?['high','Alto','Salto grande de carga en 7 días']
+   :m.weekly_load_change_pct!=null&&m.weekly_load_change_pct>10?['mid','Atención','Carga en subida esta semana']
+   :['good','Bien',m.weekly_load_change_pct!=null&&m.weekly_load_change_pct<-10?'Semana más ligera que la anterior':'Sin salto de carga esta semana'];
+  cards.push(riskMetric('Carga 7 días',m.weekly_load,s[0],s[1],
+   'Suma de carga de la semana'+(ch?' · '+ch:'')));
+ }
+ if(m.rest_streak_days!=null){
+  const d=m.rest_streak_days;
+  const s=d>=10?['high','Alto','Demasiados días seguidos sin descanso']
+   :d>=7?['mid','Atención','Una semana sin día libre']
+   :['good','Bien',d<=1?'Descanso muy reciente':'Descanso reciente en la semana'];
+  cards.push(riskMetric('Sin descanso',d+(d===1?' día':' días'),s[0],s[1],s[2]));
+ }
+ if(m.longest_km){
+  const share=m.longest_share_pct;
+  const s=share!=null&&share>40?['high','Alto','La tirada larga domina tu semana']
+   :share!=null&&share>30?['mid','Atención','La tirada larga pesa bastante esta semana']
+   :['good','Bien','Peso razonable dentro de la semana'];
+  cards.push(riskMetric('Tirada larga',numEs(m.longest_km,1)+' km',s[0],s[1],
+   share!=null?'Es el '+share+' % de tu volumen semanal':'Tirada más larga de la semana'));
+ }
+ if(m.tsb!=null){
+  const fr=freshnessState(m.tsb);
+  cards.push(riskMetric('Frescura',fr.label,fr.cls,fr.cls==='good'?'Bien':fr.cls==='neutral'?'Neutro':fr.cls==='mid'?'Atención':'Alto',
+   fr.meaning+' (TSB '+numEs(m.tsb,1)+')'));
+ }
+ const pain=(rp.pain_zones||[]).map(z=>{
+  const s=z.max>=7?['high','Alto']:z.max>=5?['mid','Atención']:z.max>=3?['mid','Leve']:['good','Bien'];
+  const trend={empeora:'va a peor',mejora:'va a mejor',estable:'estable'}[z.trend]||z.trend;
+  return riskMetric(cap(z.zone.replace(/_/g,' ')),'Máx '+z.max+'/10',s[0],s[1],
+   'Molestia máxima en 28 días · '+trend);
+ }).join('');
  box.innerHTML='<div class="risk-top"><span class="risk-level '+rp.level+'">Riesgo '+lvl+'</span>'
-  +'<span class="sub">'+numEs(rp.score,1)+' puntos de factores</span></div>'
+  +'<span class="risk-score">'+esc(scoreTxt)+' <b>('+numEs(rp.score,1)+' pts)</b></span></div>'
   +(rp.reasons&&rp.reasons.length
     ?'<ul class="reason-list">'+rp.reasons.map(r=>'<li>'+esc(cap(r))+'</li>').join('')+'</ul>'
     :'<p class="sub" style="margin:0">Sin factores de riesgo destacados en carga ni molestias.</p>')
-  +(pills?'<div class="lr-fuels" style="margin-top:10px">'+pills+'</div>':'')
-  +(rp.pain_zones&&rp.pain_zones.length
-    ?'<p class="sub" style="margin:9px 0 0">Molestias: '+rp.pain_zones.map(z=>esc(cap(z.zone.replace(/_/g,' ')))+' máx '+z.max+'/10 · '+esc(z.trend)).join(' · ')+'</p>':'');
+  +(cards.length?'<div class="risk-grid">'+cards.join('')+'</div>':'')
+  +(pain?'<div class="risk-pain"><h3>Molestias</h3><div class="risk-grid" style="margin-top:0">'+pain+'</div></div>':'');
 }
 function renderSleepDebt(sd){
  const box=$('sleepDebt');if(!box)return;
@@ -1299,71 +1378,6 @@ function renderSleepDebt(sd){
   +'<div class="ev-field"><label>Hora de despertar</label><input id="sleepWake" type="time" value="'+esc(wake)+'"></div></div>'
   +'<div class="util-result" id="sleepDebtResult"></div>';
  $('sleepTarget').oninput=draw;$('sleepWake').oninput=draw;draw();
-}
-function renderAerobic(hist){
- const box=$('aerobicHist');if(!box)return;
- if(!hist||!hist.length){
-  box.innerHTML='<p class="sub" style="margin:0">Aún no hay tiradas largas con deriva calculable. '
-   +'Aparecerán aquí cuando registres tiradas de 90 min o 15 km con FC.</p>';return;
- }
- const vals=hist.map(h=>h.decoupling_pct);
- chart(box,{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'Deriva (%)',
-  format:v=>numEs(v,1)+'%',
-  note:'<span>Última <b>'+numEs(vals[vals.length-1],1)+'%</b></span>'
-   +'<span>Media <b>'+numEs(avgOf(vals),1)+'%</b></span>'
-   +'<span>Tiradas <b>'+hist.length+'</b></span>'
-   +trendNote(vals,{label:'Deriva',color:'#41c77d',goodUp:false,mode:'abs',unit:'pts',window:4,decimals:1,flatBelow:.3})
-   +trendPeriod(vals,{window:4,unit:'tiradas'}),
-  series:[{name:'Deriva cardiaca',color:'#41c77d',data:vals,format:v=>numEs(v,1)+'%'}]});
- const last=hist[hist.length-1];
- box.insertAdjacentHTML('beforeend','<p class="sub" style="margin:8px 0 0">Última: '
-  +esc(cap(last.name))+' · '+esc(last.date)+(last.km?' · '+numEs(last.km,1)+' km':'')
-  +' · '+esc(last.first_pace)+' → '+esc(last.second_pace)+'</p>'
-  +(hist.length<3?'<p class="sub" style="margin:4px 0 0">Con pocas tiradas, la tendencia aún no es concluyente.</p>':''));
-}
-let compareActs=[];
-function renderCompare(acts){
- compareActs=acts||[];
- const box=$('compareBox');if(!box)return;
- if(compareActs.length<2){box.innerHTML='<p class="sub">Necesitas al menos dos entrenamientos registrados.</p>';return}
- const opt=a=>'<option value="'+esc(a.id)+'">'+esc(a.date)+' · '+esc(cap(a.name))+(a.km?' · '+numEs(a.km,1)+' km':'')+'</option>';
- box.innerHTML='<div class="cmp-selects">'
-  +'<div class="ev-field"><label>Entreno A</label><select id="cmpA">'+compareActs.map(opt).join('')+'</select></div>'
-  +'<div class="ev-field"><label>Entreno B</label><select id="cmpB">'+compareActs.map(opt).join('')+'</select></div></div>'
-  +'<div id="cmpResult"></div>';
- $('cmpA').selectedIndex=0;$('cmpB').selectedIndex=1;
- const run=()=>compareSelected();
- $('cmpA').onchange=run;$('cmpB').onchange=run;run();
-}
-async function compareSelected(){
- const a=compareActs.find(x=>String(x.id)===$('cmpA').value);
- const b=compareActs.find(x=>String(x.id)===$('cmpB').value);
- const box=$('cmpResult');if(!a||!b||!box)return;
- box.innerHTML='<p class="sub" style="margin-top:10px">Comparando…</p>';
- let da=null,db=null;
- try{[da,db]=await Promise.all([api('/api/activity/'+encodeURIComponent(a.id)),
-   api('/api/activity/'+encodeURIComponent(b.id))])}catch(_){}
- const zonePct=d=>{if(!d||!d.zones)return null;const t=d.zones.reduce((x,z)=>x+z.secs,0);
-  if(!t)return null;const easy=d.zones.filter(z=>z.zone<=2).reduce((x,z)=>x+z.secs,0);
-  return Math.round(easy/t*100)};
- const rows=[
-  ['Distancia',a.km,b.km,v=>v!=null?numEs(v,1)+' km':null,(x,y)=>numEs(y-x,1)+' km'],
-  ['Tiempo',a.moving_time,b.moving_time,v=>durFmt(v),(x,y)=>((y-x)>=0?'+':'−')+durFmt(Math.abs(y-x))],
-  ['Ritmo',a.pace_secs,b.pace_secs,v=>v?paceFmt(v):null,(x,y)=>((y-x)>=0?'+':'−')+Math.abs(y-x)+' s/km'],
-  ['FC media',a.hr,b.hr,v=>v?Math.round(v)+' ppm':null,(x,y)=>((y-x)>=0?'+':'')+Math.round(y-x)+' ppm'],
-  ['Cadencia',a.cadence,b.cadence,v=>v?Math.round(v*2)+' pasos/min':null,(x,y)=>((y-x)>=0?'+':'')+Math.round((y-x)*2)],
-  ['Carga',a.load,b.load,v=>v?Math.round(v):null,(x,y)=>((y-x)>=0?'+':'')+Math.round(y-x)],
-  ['Desnivel +',da?.elevation?.gain_m??a.elevation_gain,db?.elevation?.gain_m??b.elevation_gain,
-   v=>v!=null?Math.round(v)+' m':null,(x,y)=>((y-x)>=0?'+':'')+Math.round(y-x)+' m'],
-  ['Deriva',da?.long_run?.decoupling?.pct,db?.long_run?.decoupling?.pct,
-   v=>v!=null?numEs(v,1)+'%':null,(x,y)=>((y-x)>=0?'+':'')+numEs(y-x,1)+' pts'],
-  ['Z1–Z2',zonePct(da),zonePct(db),v=>v!=null?v+'%':null,(x,y)=>((y-x)>=0?'+':'')+(y-x)+' pts'],
- ];
- box.innerHTML='<div class="cmp-table"><div class="cmp-row head"><span></span><b>A · '+esc(a.date.slice(5))+'</b><b>B · '+esc(b.date.slice(5))+'</b></div>'
-  +rows.filter(r=>r[1]!=null||r[2]!=null).map(r=>{
-    const diff=r[1]!=null&&r[2]!=null?' <span class="cmp-diff">('+esc(r[4](r[1],r[2]))+')</span>':'';
-    return '<div class="cmp-row"><span>'+r[0]+'</span><b>'+esc(r[3](r[1])||'—')+'</b><b>'+esc(r[3](r[2])||'—')+diff+'</b></div>'}).join('')
-  +'</div><p class="sub" style="margin:8px 0 0">La diferencia es B frente a A.</p>';
 }
 async function runFuelingCalc(){
  const btn=$('fcCalc'),msg=$('fcMsg'),box=$('fcResult');
@@ -1474,7 +1488,7 @@ async function loadInsights(){
   if(ch.sleep?.length){const s7=ch.sleep.slice(-7),s14=ch.sleep.slice(-14);
    barChart($('sleepCh'),{labels:s7.map(m=>m.date.slice(5)),values:s7.map(m=>m.h),ylabel:'Horas de sueño',unit:'h',fmt:v=>fmtSleep(v*3600).replace('min',''),
     note:'<span>Media 7 días <b>'+fmtSleep(avgOf(s7.map(m=>m.h))*3600)+'</b></span><span>Noches ≥ 7h 30min <b>'+s7.filter(m=>m.h>=7.5).length+'/'+s7.length+'</b></span>'+trendNote(s14.map(m=>m.h),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(s14.map(m=>m.h),{window:7})})}
-  renderRisk(d.risk_panel);renderSleepDebt(d.sleep_debt);renderAerobic(d.aerobic_history);
+  renderRisk(d.risk_panel);renderSleepDebt(d.sleep_debt);
  }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
 }
 
@@ -1674,7 +1688,7 @@ async function loadCal(){
          a.rpe?'RPE '+a.rpe+'/10':null].filter(Boolean).join(' · ')
        +' · Toca para ver el detalle</span></div>').join('');
      return actHtml+planHtml||'<p class="sub">Sin actividad este día.</p>'})()
-   +'<div style="margin-top:12px"><button class="ghost" data-new-event="'+ds+'">＋ Nuevo evento este día</button></div>';
+   +'<div style="margin-top:12px"><button class="ghost new-event-btn" data-new-event="'+ds+'">＋ Nuevo evento este día</button></div>';
  }
  $('cal').innerHTML=h;
  document.querySelectorAll('[data-day]').forEach(el=>el.onclick=e=>{e.stopPropagation();detail(el.dataset.day)});
@@ -1686,7 +1700,7 @@ $('cnext').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMon
 $('ctoday').onclick=()=>{calState.cursor=new Date();loadCal()};
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
-function showView(v){document.body.classList.toggle('chat-on',v==='chat');$('cfgBtn').hidden=v!=='graficas';
+function showView(v){document.body.classList.toggle('chat-on',v==='chat');document.body.dataset.view=v;$('cfgBtn').hidden=v!=='graficas';if(v!=='graficas')$('cfgCard').hidden=true;
  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
@@ -2338,6 +2352,7 @@ function applyChartCfg(){
  // Visibilidad guardada en el dispositivo; se migra el formato antiguo,
  // que guardaba por título, al identificador estable de cada gráfica.
  let cfg={};try{cfg=JSON.parse(localStorage.getItem('chart_cfg')||'{}')}catch(_){}
+ delete cfg['eficiencia'];delete cfg['Eficiencia aeróbica histórica'];
  for(const sec of sections){
   const id=sec.dataset.chartId,title=sec.querySelector('h2')?.textContent||id;
   if(cfg[id]===undefined&&cfg[title]!==undefined)cfg[id]=cfg[title];
@@ -2345,6 +2360,7 @@ function applyChartCfg(){
  // Orden guardado en el dispositivo; las gráficas nuevas van al final.
  let order=[];try{order=JSON.parse(localStorage.getItem('chart_order')||'[]')}catch(_){}
  order=[...order.filter(id=>byId.has(id)),...sections.map(s=>s.dataset.chartId).filter(id=>!order.includes(id))];
+ localStorage.setItem('chart_cfg',JSON.stringify(cfg));localStorage.setItem('chart_order',JSON.stringify(order));
  for(const id of order){
   const sec=byId.get(id);
   sec.style.display=cfg[id]===false?'none':'';

@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.44.0).
+// Auditoría automática de solapes (v7.45.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -136,19 +136,25 @@ check(html.includes("kind==='custom'?custom:fmt(statVal[kind])"),
   "addChart debe soportar estadísticas personalizadas (desnivel)");
 
 
-// 12. Utilidades v7.44.0: tarjetas nuevas en el sistema de orden/visibilidad,
-//     cuenta atrás, comparador, calculadora y modo carrera sin solapes.
-for (const id of ["riesgo", "deuda-sueno", "eficiencia"])
+// 12. Utilidades v7.44.0/v7.45.0: tarjetas en orden/visibilidad, cuenta
+//     atrás, calculadora y modo carrera; eficiencia histórica y
+//     comparador retirados; riesgo interpretado y frescura visual.
+for (const id of ["riesgo", "deuda-sueno"])
   check(html.includes(`data-chart-id="${id}"`),
     `La tarjeta ${id} debe entrar en el orden/visibilidad de ⚙ (data-chart-id)`);
-for (const key of ["objetivos", "riesgo", "deuda-sueno", "eficiencia", "calculadora", "comparador", "modo-carrera"])
+for (const key of ["objetivos", "riesgo", "deuda-sueno", "calculadora", "modo-carrera"])
   check(html.includes(`'${key}':[`) || html.includes(`data-help="${key}"`),
     `Falta la ayuda «?» de ${key}`);
+check(!html.includes('data-chart-id="eficiencia"') && !html.includes("<h2>Eficiencia aeróbica histórica</h2>")
+  && !html.includes("function renderAerobic"),
+  "La gráfica de eficiencia aeróbica histórica debe estar retirada (v7.45)");
+check(!html.includes('id="compareBox"') && !html.includes("function renderCompare")
+  && !html.includes("<h2>Comparador de entrenos</h2>"),
+  "El comparador de entrenos debe estar retirado (v7.45)");
+check(html.includes("delete cfg['eficiencia']"),
+  "La configuración guardada debe podar la gráfica de eficiencia retirada");
 check(html.includes('id="goalsCard"') && html.includes("function renderGoals"),
   "Falta la cuenta atrás de objetivos en Hoy");
-check(html.includes('id="compareBox"') && html.includes("function renderCompare")
-  && html.includes(".cmp-row{display:grid;grid-template-columns:minmax(92px,1.1fr) 1fr 1fr"),
-  "Falta el comparador de entrenos con filas acotadas");
 check(html.includes('id="fcCalc"') && html.includes("function runFuelingCalc")
   && html.includes(".util-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))"),
   "Falta la calculadora de nutrición con formulario acotado");
@@ -158,8 +164,33 @@ check(html.includes("function evRaceStrategyHtml") && html.includes("RACE_CHECKL
   "Falta la estrategia/checklist del modo carrera");
 check(html.includes(".goal-main b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"),
   "Los nombres de objetivo largos deben truncarse, no desbordar");
-check(html.includes(".cmp-row b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"),
-  "Los valores del comparador deben truncarse, no desbordar");
+// Riesgo interpretado: cada métrica con estado de color y frase.
+check(html.includes("function riskMetric") && html.includes(".risk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))")
+  && html.includes(".risk-state.good") && html.includes(".risk-state.mid") && html.includes(".risk-state.high"),
+  "Cada métrica de riesgo debe llevar estado Bien/Atención/Alto con color");
+for (const phrase of ["Carga variada, con días fáciles", "Carga × monotonía",
+  "Suma de carga de la semana", "de tu volumen semanal", "Molestia máxima en 28 días",
+  "Sin factores que sumen riesgo"])
+  check(html.includes(phrase), `Falta la interpretación de riesgo: ${phrase}`);
+check(html.includes("d+(d===1?' día':' días')"),
+  "«Sin descanso» debe decir 1 día, no 1 días");
+// Engranaje solo donde configura: Gráficas, con doble defensa.
+check(html.includes('body:not([data-view="graficas"]) #cfgBtn{display:none!important}'),
+  "El ⚙ debe estar oculto por CSS fuera de Gráficas");
+check(html.includes("document.body.dataset.view=v"),
+  "showView debe marcar la pestaña activa en body[data-view]");
+// Botón de nuevo evento compacto con target razonable.
+const newEvH = px(/\.new-event-btn\{min-height:(\d+)px/);
+check(newEvH != null && newEvH >= 36 && newEvH <= 40,
+  `El botón Nuevo evento debe ser compacto (36-40px, hay ${newEvH})`);
+check((html.match(/new-event-btn/g) || []).length >= 3,
+  "El botón Nuevo evento compacto debe usarse en Calendario y Entrenos");
+// Frescura visual en Hoy: palabra y color, sin chip TSB numérico.
+check(html.includes("function freshnessState") && html.includes("Frescura <b>")
+  && html.includes("Muy fresco") && html.includes("Muy cargado"),
+  "Hoy debe mostrar la frescura con palabra (Fresco/Cargado…), no el TSB suelto");
+check(!html.includes("'<span class=\"chip\">TSB <b>'"),
+  "El chip TSB numérico de Hoy debe desaparecer");
 
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),

@@ -63,6 +63,14 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.45.0
+
+- **Carga y riesgo que se entiende sin abrir la ayuda**: cada métrica (monotonía, tensión, carga de 7 días, días sin descanso, tirada larga, frescura y molestias) lleva estado con color —Bien, Atención o Alto— y una frase corta de qué significa ese valor; tensión y carga se interpretan frente a la semana anterior. La ayuda «?» recoge los rangos de referencia de cada métrica y de los puntos de factores.
+- **Fuera la gráfica de eficiencia aeróbica histórica y el comparador de entrenos**, a petición del usuario; la deriva cardiaca sigue en el detalle de cada tirada larga. La configuración guardada de gráficas poda la tarjeta retirada sin romper orden ni visibilidad.
+- **Engranaje solo donde configura**: el ⚙ solo aparece en Gráficas (doble defensa en código y CSS por pestaña activa).
+- **Botón «Nuevo evento» más pequeño** en Calendario y Entrenos, manteniendo un target táctil razonable.
+- **Frescura visual en Hoy**: en vez del valor TSB suelto, estado con palabra y color (Muy fresco, Fresco, Neutro, Cargado o Muy cargado según rangos de TSB); el número queda en el detalle de la ayuda y en la tarjeta de riesgo.
+
 ## Novedades v7.44.0
 
 - **Panel de carga y riesgo** en Gráficas (ordenable/ocultable en ⚙): semáforo con motivos en lenguaje claro reutilizando la lectura de `get_injury_risk` — monotonía y tensión de Foster, salto de tirada larga, días sin descanso, frescura y molestias registradas — sin diagnosticar.

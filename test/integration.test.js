@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.44.0");
+  assert.equal(h.version, "7.45.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1163,16 +1163,17 @@ test("app: ida y vuelta formato intervals — series 5→4 y cambio de ritmo", a
   assert.equal(again.event.blocks[1].work.pace, "4:00");
 });
 
-test("v7.44: riesgo, deuda de sueño, eficiencia, objetivos, calculadora y modo carrera", async () => {
+test("v7.44/v7.45: riesgo interpretado, deuda de sueño, objetivos, calculadora y modo carrera", async () => {
   const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
-  // Insights: panel de riesgo, noches para deuda y deriva histórica.
+  // Insights: panel de riesgo interpretado y noches para deuda.
   const ins = await (await fetch(`${base}/api/insights`, { headers: auth })).json();
   assert.ok(["green", "amber", "red"].includes(ins.risk_panel.level));
   assert.ok(Array.isArray(ins.risk_panel.reasons));
   assert.ok(ins.risk_panel.metrics.weekly_load >= 0);
+  assert.ok("strain_change_pct" in ins.risk_panel.metrics);
+  assert.ok("weekly_load_change_pct" in ins.risk_panel.metrics);
   assert.equal(ins.sleep_debt.nights.length, 7);
-  assert.ok(ins.aerobic_history.length >= 3, "deriva de tiradas largas recientes");
-  assert.ok(ins.aerobic_history.every(h => Number.isFinite(h.decoupling_pct)));
+  assert.equal(ins.aerobic_history, undefined, "eficiencia histórica retirada en v7.45");
 
   // Cuenta atrás: objetivo del perfil con fecha + carrera del calendario mock.
   const prof = await fetch(`${base}/api/profile`, { method: "POST", headers: auth,
@@ -1182,8 +1183,7 @@ test("v7.44: riesgo, deuda de sueño, eficiencia, objetivos, calculadora y modo 
   const dash = await (await fetch(`${base}/api/dashboard`, { headers: auth })).json();
   assert.ok(dash.goals.some(g => g.source === "perfil" && g.days === 35 && g.phase));
   assert.ok(dash.goals.some(g => g.source === "calendario" && g.days === 21));
-  assert.ok(dash.compare_activities.length >= 2);
-  assert.ok(dash.compare_activities[0].pace_secs > 0);
+  assert.equal(dash.compare_activities, undefined, "comparador retirado en v7.45");
 
   // Calculadora de nutrición: 21,1 km a 5:00/km, geles de 25 g.
   const calc = await (await fetch(`${base}/api/fueling-calc`, { method: "POST", headers: auth,
@@ -1246,7 +1246,12 @@ test("v7.44: riesgo, deuda de sueño, eficiencia, objetivos, calculadora y modo 
   // La página lleva todas las utilidades.
   const page = await (await fetch(`${base}/app`)).text();
   for (const needle of ['data-chart-id="riesgo"', 'data-chart-id="deuda-sueno"',
-    'data-chart-id="eficiencia"', 'id="goalsCard"', 'id="compareBox"',
-    'id="fcCalc"', "evRaceMode", "Modo carrera"])
+    'id="goalsCard"', 'id="fcCalc"', "evRaceMode", "Modo carrera",
+    "function freshnessState", "function riskMetric", "Frescura <b>",
+    "Carga variada, con días fáciles", "new-event-btn"])
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
+  for (const gone of ['data-chart-id="eficiencia"', 'id="compareBox"',
+    "<h2>Eficiencia aeróbica histórica</h2>", "<h2>Comparador de entrenos</h2>",
+    "'<span class=\"chip\">TSB <b>'"])
+    assert.ok(!page.includes(gone), `debe desaparecer ${gone} en v7.45`);
 });
