@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.40.0");
+  assert.equal(h.version, "7.41.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -668,6 +668,46 @@ test("v7.32: predicciones en Perfil, sin molestias, natación en min/100m y form
   assert.match(String(detLong.fields.description || ""), /nutrición en carrera: Bien/);
   const detGym = await (await fetch(`${base}/api/activity/${gym.id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   assert.match(String(detGym.fields.description || ""), /grupos: Pierna/);
+});
+
+test("v7.41: tirada larga con deriva calculada y nutrición registrada; sin datos, sin inventar", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  // long3 (hace 3 días): 3600s fácil + 1800s a ritmo objetivo + 600s fácil.
+  // Eficiencia 1ª mitad 2,941/132; 2ª mitad ~3,176/147 → deriva ≈ 3,0 %.
+  // Su nutrición quedó registrada en el test v7.32 (4 geles × 40 g, 3 de sal).
+  const det = await (await fetch(`${base}/api/activity/long3`, auth)).json();
+  assert.ok(det.long_run, "detalle de tirada larga con bloque long_run");
+  assert.ok(Math.abs(det.long_run.decoupling.pct - 3.0) < 0.6,
+    `deriva sintética ≈3%: ${det.long_run.decoupling.pct}`);
+  assert.equal(det.long_run.decoupling.first_hr, 132);
+  assert.ok(det.long_run.decoupling.second_hr > det.long_run.decoupling.first_hr);
+  const f = det.long_run.fueling;
+  assert.equal(f.gels, 4); assert.equal(f.gel_carbs_g, 40);
+  assert.equal(f.carbs_g, 160); assert.equal(f.salt_tablets, 3);
+  assert.equal(f.fluids_ml, 900); assert.equal(f.gi_issues, 1);
+  // Tirada larga sin registro de nutrición: fueling null, deriva presente.
+  const det10 = await (await fetch(`${base}/api/activity/long10`, auth)).json();
+  assert.ok(det10.long_run.decoupling.pct != null);
+  assert.equal(det10.long_run.fueling, null);
+  // Sin FC no se inventa deriva: actividad larga sintética sin pulsómetro.
+  mock.state.activities.push({
+    id: "long-nohr", name: "Tirada sin FC", type: "Run", trainer: false,
+    start_date_local: `${day(-30)}T18:00:00`, distance: 18000,
+    moving_time: 6000, elapsed_time: 6000, average_speed: 3,
+    _segments: [{ secs: 6000, speed: 3, hr: 0, type: "WORK" }],
+  });
+  const detNo = await (await fetch(`${base}/api/activity/long-nohr`, auth)).json();
+  assert.equal(detNo.long_run.decoupling, null);
+  assert.match(detNo.long_run.decoupling_reason, /frecuencia cardiaca/i);
+  assert.equal(detNo.long_run.fueling, null);
+  // Una sesión corta no lleva bloque de tirada larga.
+  const detEasy = await (await fetch(`${base}/api/activity/easy5`, auth)).json();
+  assert.equal(detEasy.long_run, null);
+  // Engranaje en la cabecera y ayuda de deriva en la página.
+  const page = await (await fetch(`${base}/app`)).text();
+  assert.ok(page.indexOf('id="cfgBtn"') < page.indexOf('id="view-graficas"'),
+    "el ⚙ va en la cabecera, no en una fila sobre las gráficas");
+  assert.ok(page.includes("'deriva':[") && page.includes("longRunHtml"));
 });
 
 // ── Chat de entrenador v7.33.0 (mock de Anthropic, sin claves reales) ────────
