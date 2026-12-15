@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.50.0");
+  assert.equal(h.version, "7.51.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1364,7 +1364,7 @@ test("v7.48: perfil por secciones, importación en bloque y tarjetas de Hoy", as
   const page = await (await fetch(`${base}/app`)).text();
   for (const needle of ['id="homeCfgCard"', 'id="homeCfgPanel"',
     'data-home-id="objetivos"', 'data-home-id="metricas"',
-    'data-home-id="formulario"', "function applyHomeCfg",
+    "function applyHomeCfg",
     "home_cfg", "home_order", "home_metric_order",
     "Configurar tarjetas de inicio", "PROFILE_SECTIONS",
     "Fisiología y umbrales", "Nutrición e hidratación",
@@ -1485,4 +1485,38 @@ test("v7.50: engranaje al abrir, cuenta atrás corta e histórico de preparació
   assert.match(tool.text, /Semana pico/);
   assert.match(tool.text, /Lección de ejemplo/);
   assert.match(tool.text, /Tenlo en cuenta al planificar/);
+});
+
+test("v7.51: notas autoajustables, formulario fijo arriba y marcas en Perfil", async () => {
+  const page = await (await fetch(`${base}/app`)).text();
+  // Notas del histórico: crecen con el contenido como los campos del perfil.
+  assert.ok(/\.prep-notes\{[^}]*resize:none;overflow:hidden/.test(page),
+    "las notas no llevan scroll interno");
+  assert.ok(page.includes("notesEl.oninput=fitNotes")
+    && page.includes("autoSizeProfileField(notesEl,64)")
+    && page.includes("autoSizeProfileField($('prepNotes'),64)"),
+    "las notas se ajustan al cargar, al teclear y al abrir Gráficas");
+  // Formulario post-entreno: arriba del todo en Hoy, fuera de la
+  // configuración (ni ocultable ni reordenable); la config antigua se poda.
+  const hoy = page.indexOf('id="view-hoy"');
+  assert.ok(hoy < page.indexOf('id="review"')
+    && page.indexOf('id="review"') < page.indexOf('id="hero"'),
+    "el formulario va antes que el hero, arriba del todo en Hoy");
+  assert.ok(!page.includes('data-home-id="formulario"')
+    && !page.includes("['formulario','Formulario post-entreno']"),
+    "el formulario no entra en la configuración de Hoy");
+  assert.ok(page.includes("delete cfg.formulario"),
+    "una configuración guardada que lo ocultaba se ignora");
+  assert.ok(page.includes("$('review').hidden=true"),
+    "sin entrenamiento pendiente (o al completarlo) el formulario se oculta");
+  // Mejores marcas arriba en Perfil, ya no en Gráficas, con su enlace a la
+  // actividad de origen.
+  const perfil = page.indexOf('id="view-perfil"');
+  assert.ok(perfil < page.indexOf('id="best"')
+    && page.indexOf('id="best"') < page.indexOf("Perfil del atleta"),
+    "mejores marcas al principio de Perfil");
+  assert.ok(!page.includes('data-chart-id="marcas"'),
+    "mejores marcas ya no duplican en Gráficas");
+  assert.ok(page.includes("data-best-act") && page.includes("detail(el.dataset.bestAct)"),
+    "cada marca sigue abriendo su actividad de origen");
 });
