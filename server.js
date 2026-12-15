@@ -18,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.56.0";
+const VERSION    = "7.57.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -5145,7 +5145,6 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
             z12_pct: zTot ? Math.round((zt[0] + zt[1]) / zTot * 100) : null }; });
         return { zone_weeks: zoneWeeks, cal_weeks: calWeeks, mileage, months,
           resting: wl.filter(w => w.restingHR > 0).map(w => ({ date: w.id, hr: w.restingHR })),
-          sleep: wl.filter(w => w.sleepSecs > 0).map(w => ({ date: w.id, h: +(w.sleepSecs / 3600).toFixed(2) })),
           weight: wl.filter(w => w.weight > 0).map(w => ({ date: w.id, kg: w.weight })),
           hrv: wl.filter(w => w.hrv > 0).map(w => ({ date: w.id, v: w.hrv })),
           efficiency: runs.filter(a => a.average_heartrate > 0 && a.average_speed > 0 && (a.distance || 0) > 5000)
