@@ -63,6 +63,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.43.0
+
+- La gráfica de altitud del detalle resume el desnivel total del entrenamiento («Desnivel +120 m / −118 m») en vez de la altitud máxima y mínima. El servidor lo toma del campo de intervals si existe y, si no, lo calcula del stream de altitud completo con un umbral de 2 m que filtra el ruido; la ayuda «?» de la gráfica explica qué significa cada valor.
+
 ## Novedades v7.42.0
 
 - Tarjeta de tirada larga más bonita y alineada: la deriva cardiaca se muestra como valor grande con el % pegado y la etiqueta debajo, la interpretación como píldora de color según rango (verde <5 %, ámbar 5–8 %, roja >8 %), las dos mitades en una línea legible y la nutrición en píldoras (geles, hidratos, pastillas de sal, líquidos, sodio y molestias GI), con la nota debajo si consta.
