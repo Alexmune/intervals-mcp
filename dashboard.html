@@ -663,7 +663,8 @@ body.detail-on{overflow:hidden}
 .goal-name{flex:1;min-width:0;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .goal-left{flex:0 0 auto;color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
 .goal-left b{color:var(--txt)}
-.prep-notes{width:100%;resize:vertical;min-height:64px}
+/* v7.51.0: notas del histórico que crecen con su contenido, como el perfil */
+.prep-notes{width:100%;resize:none;overflow:hidden;min-height:64px}
 .prep-select{max-width:100%}
 </style><style>
 /* v7.49.0: perfil deduplicado, Garmin en el perfil y engranaje en Hoy */
@@ -690,13 +691,16 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 </div></nav>
 <main>
 <div class="view on" id="view-hoy">
+<!-- Formulario post-entreno: siempre arriba del todo cuando hay un
+     entrenamiento reciente sin revisar; no se puede ocultar ni reordenar
+     desde la configuración de Hoy. Desaparece al completarlo. -->
+<section class="card" id="review" hidden style="border-color:var(--acc)"></section>
 <section class="card hero" id="hero"></section>
 <section class="card" id="homeCfgCard" hidden><h2>Configurar tarjetas de inicio</h2>
 <p class="sub" style="margin:0 0 8px">Marca cuáles se ven y usa las flechas para cambiar su orden. El panel de arriba siempre se ve.</p><div id="homeCfgPanel"></div></section>
 <section class="card has-help" id="goalsCard" data-home-id="objetivos" data-help="objetivos"><h2>Cuenta atrás · objetivos</h2><div id="goals"><p class="sub">Cargando…</p></div></section>
 <section class="card has-help" id="predsCard" data-home-id="predicciones" data-help="predicciones"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
 <section class="grid" id="cards" data-home-id="metricas"></section>
-<section class="card" id="review" data-home-id="formulario" hidden style="border-color:var(--acc)"></section>
 </div>
 <div class="view" id="view-graficas">
 <section class="card" id="cfgCard" hidden><h2>Configurar gráficas</h2>
@@ -713,7 +717,6 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 <section class="card" data-chart-id="sueno" data-help="sueno"><h2>Sueño · 7 días</h2><div id="sleepCh"></div></section>
 <section class="card" data-chart-id="deuda-sueno" data-help="deuda-sueno"><h2>Deuda de sueño · 7 días</h2><div id="sleepDebt"><p class="sub">Calculando…</p></div></section>
 <section class="card" data-chart-id="historico" data-help="historico"><h2>Histórico de preparación</h2><div id="racePrep"><p class="sub">Cargando…</p></div></section>
-<section class="card" data-chart-id="marcas" data-help="marcas"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
 </div>
 <div class="view" id="view-entrenos">
 <section class="card"><div class="cal-head"><h2>Esta semana · planificado</h2><button class="ghost new-event-btn" data-new-event="">＋ Nuevo evento</button></div><div id="week"></div></section>
@@ -780,6 +783,7 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 </section>
 </div>
 <div class="view" id="view-perfil">
+<section class="card" data-help="marcas"><h2>Mejores marcas recientes</h2><div id="best"><p class="sub">Cargando…</p></div></section>
 <section class="card"><h2>App</h2><p class="sub">Añádela a la pantalla de inicio para usarla como app.</p><button onclick="enableNotifs()">Activar notificaciones</button></section>
 <section class="card"><h2>Perfil del atleta</h2>
 <p class="sub" style="margin:0 0 6px">Todos tus datos como inputs de la app, clasificados por secciones y editables en todo momento. Tu entrenador los lee de aquí en cada conversación.</p>
@@ -1311,7 +1315,7 @@ function renderProfileView(){
   +'</div>').join('');
 }
 // Cada campo crece con su contenido: sin scroll interno ni huecos enormes.
-function autoSizeProfileField(el){el.style.height='auto';el.style.height=Math.max(42,el.scrollHeight+2)+'px'}
+function autoSizeProfileField(el,min=42){if(!el)return;el.style.height='auto';el.style.height=Math.max(min,el.scrollHeight+2)+'px'}
 function autoSizeProfileForm(){
  document.querySelectorAll('#profileForm textarea.profile-auto').forEach(el=>{
   autoSizeProfileField(el);el.oninput=()=>autoSizeProfileField(el)});
@@ -1587,6 +1591,9 @@ async function loadRacePrep(date){
    values:s.weekly.map(w=>w.km),ylabel:'Km de running por semana',unit:'km',
    note:'<span>Preparación de <b>'+s.weeks+' semanas</b></span>'
     +(s.peak_week?'<span>Semana pico <b>'+numEs(s.peak_week.km,1)+' km</b></span>':'')});
+  const notesEl=$('prepNotes');
+  const fitNotes=()=>autoSizeProfileField(notesEl,64);
+  notesEl.oninput=fitNotes;requestAnimationFrame(fitNotes);
   $('prepSelect').onchange=e=>loadRacePrep(e.target.value);
   $('prepSave').onclick=async()=>{
    $('prepMsg').textContent='Guardando…';
@@ -1893,6 +1900,7 @@ $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
 function showView(v){document.body.classList.toggle('chat-on',v==='chat');document.body.dataset.view=v;$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy';$('cfgBtn').title=v==='hoy'?'Configurar tarjetas de inicio':'Configurar gráficas';$('cfgBtn').setAttribute('aria-label',$('cfgBtn').title);if(v!=='graficas')$('cfgCard').hidden=true;if(v!=='hoy')$('homeCfgCard').hidden=true;
  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
+ if(v==='graficas')requestAnimationFrame(()=>autoSizeProfileField($('prepNotes'),64));
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{showView(b.dataset.view);if(b.dataset.view==='chat')loadChat()});
 
@@ -2537,16 +2545,19 @@ $('ctxUpload').addEventListener('change',async e=>{
 load();
 
 // Configuración de tarjetas de Hoy (v7.48.0): mostrar/ocultar y reordenar
-// los bloques de abajo (objetivos, métricas, formulario) y cada tarjeta de
-// métrica. El hero de Body Battery/semáforo siempre se ve. Preferencia en
-// el dispositivo, como en Gráficas.
+// los bloques de abajo (objetivos, predicciones y métricas) y cada tarjeta
+// de métrica. El hero de Body Battery/semáforo siempre se ve y el
+// formulario post-entreno tampoco entra aquí (v7.51.0): aparece siempre
+// arriba del todo tras un entrenamiento sin revisar y desaparece al
+// completarlo. Preferencia en el dispositivo, como en Gráficas.
 const HOME_BLOCKS=[['objetivos','Cuenta atrás · objetivos'],['predicciones','Predicciones'],
- ['metricas','Tarjetas de métricas'],['formulario','Formulario post-entreno']];
+ ['metricas','Tarjetas de métricas']];
 const HOME_METRICS=[['semaforo','Semáforo de hoy'],['hrv','HRV hoy'],['sueno-hoy','Sueño anoche'],
  ['forma-hoy','Forma · Fatiga · Frescura'],['km-semana','Km esta semana']];
 function applyHomeCfg(){
  const view=$('view-hoy');if(!view)return;
  let cfg={};try{cfg=JSON.parse(localStorage.getItem('home_cfg')||'{}')}catch(_){}
+ delete cfg.formulario; // guardado antiguo: ya no se puede ocultar
  const normOrder=(key,ids)=>{let o=[];try{o=JSON.parse(localStorage.getItem(key)||'[]')}catch(_){}
   return [...o.filter(id=>ids.includes(id)),...ids.filter(id=>!o.includes(id))]};
  let order=normOrder('home_order',HOME_BLOCKS.map(b=>b[0]));
@@ -2602,6 +2613,7 @@ function applyChartCfg(){
  // que guardaba por título, al identificador estable de cada gráfica.
  let cfg={};try{cfg=JSON.parse(localStorage.getItem('chart_cfg')||'{}')}catch(_){}
  delete cfg['eficiencia'];delete cfg['Eficiencia aeróbica histórica'];
+ delete cfg['marcas']; // v7.51.0: mejores marcas viven en Perfil
  for(const sec of sections){
   const id=sec.dataset.chartId,title=sec.querySelector('h2')?.textContent||id;
   if(cfg[id]===undefined&&cfg[title]!==undefined)cfg[id]=cfg[title];

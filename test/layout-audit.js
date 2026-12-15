@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.50.0).
+// Auditoría automática de solapes (v7.51.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -245,7 +245,7 @@ check(html.includes("'/api/pain'") && html.includes("Otra zona (escribir)"),
 check(html.includes('id="homeCfgCard"') && html.includes('id="homeCfgPanel"')
   && html.includes("function applyHomeCfg"),
   "Falta la configuración de tarjetas de Hoy (homeCfgCard/applyHomeCfg)");
-for (const id of ["objetivos", "predicciones", "metricas", "formulario"])
+for (const id of ["objetivos", "predicciones", "metricas"])
   check(html.includes(`data-home-id="${id}"`),
     `El bloque ${id} de Hoy debe entrar en la configuración (data-home-id)`);
 check(html.includes('data-home-metric="') && html.includes("home_metric_order")
@@ -295,6 +295,26 @@ check(html.indexOf('id="view-hoy"') < html.indexOf('id="preds"')
 check(html.includes('data-chart-id="historico"') && html.includes("function loadRacePrep")
   && html.includes('id="prepNotes"') && html.includes("'/api/race-prep/notes'"),
   "Falta la tarjeta de histórico con notas editables en Gráficas");
+
+// v7.51: notas del histórico autoajustables, formulario post-entreno fijo
+// arriba en Hoy (fuera de la configuración) y mejores marcas en Perfil.
+check(/\.prep-notes\{[^}]*resize:none;overflow:hidden/.test(html)
+  && html.includes("notesEl.oninput=fitNotes")
+  && html.includes("autoSizeProfileField($('prepNotes'),64)"),
+  "Las notas del histórico deben crecer con su contenido, sin scroll interno");
+check(html.indexOf('id="view-hoy"') < html.indexOf('id="review"')
+  && html.indexOf('id="review"') < html.indexOf('id="hero"'),
+  "El formulario post-entreno va arriba del todo en Hoy, antes del hero");
+check(!html.includes('data-home-id="formulario"')
+  && !html.includes("['formulario','Formulario post-entreno']")
+  && html.includes("delete cfg.formulario"),
+  "El formulario post-entreno no debe poder ocultarse ni reordenarse");
+check(html.indexOf('id="view-perfil"') < html.indexOf('id="best"')
+  && html.indexOf('id="best"') < html.indexOf("Perfil del atleta")
+  && !html.includes('data-chart-id="marcas"'),
+  "Las mejores marcas van arriba en Perfil, sin duplicar en Gráficas");
+check(html.includes("data-best-act") && html.includes("detail(el.dataset.bestAct)"),
+  "Cada mejor marca debe seguir enlazando a su actividad de origen");
 
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),

@@ -63,6 +63,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.51.0
+
+- **Notas del histórico que crecen con su contenido**: el campo de notas y lecciones del histórico de preparación se ajusta a la cantidad de texto al abrir y al teclear, igual que los campos del perfil, sin scroll interno.
+- **Formulario post-entreno siempre visible tras entrenar**: sale de la configuración de Hoy (ya no se puede ocultar ni reordenar; una preferencia antigua que lo ocultara se ignora), aparece arriba del todo en la pantalla de inicio cuando hay un entrenamiento reciente sin revisar y desaparece al completarlo.
+- **Mejores marcas en Perfil**: la tarjeta pasa de Gráficas al principio de la pestaña Perfil, manteniendo el enlace de cada marca a la carrera o entrenamiento donde se consiguió.
+
 ## Novedades v7.50.0
 
 - **Engranaje ⚙ siempre visible en Hoy**: la causa del fallo intermitente era que al abrir la app nadie marcaba la pestaña activa ni mostraba el botón; solo aparecía tras tocar una pestaña. Ahora la vista inicial ya es Hoy en el HTML y el botón nace visible; sigue solo en Hoy y Gráficas.
