@@ -48,6 +48,13 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 | `INTERVALS_COOLDOWN_MS` | No | Enfriamiento global tras un 429 de intervals, sin Retry-After (default 60000) |
 | `INTERVALS_COOLDOWN_MAX_MS` | No | Tope del enfriamiento global tras 429 (default 900000) |
 | `INTERVALS_ESSENTIAL_PROBE_MS` | No | Cada cuánto puede probar una lectura esencial (perfil/chat) durante el enfriamiento (default 25000) |
+| `INTERVALS_MAX_CONCURRENT` | No | Peticiones simultáneas máximas a intervals (default 2, tope 3) |
+| `INTERVALS_MIN_GAP_MS` | No | Hueco mínimo entre arranques de petición a intervals (default 250, unas 4/s; límite oficial 10/s por IP) |
+| `INTERVALS_SOFT_START_MS` | No | Hueco inicial tras un 429, que se reduce a la mitad con cada respuesta correcta (default 2000) |
+| `INTERVALS_DAILY_BUDGET` | No | Presupuesto diario prudente de peticiones (default 4500; límite oficial con API key 5000/día, reinicio medianoche UTC; `0` lo desactiva) |
+| `INTERVALS_QUOTA_MARGIN_15M` | No | Restante de 15 min bajo el que lo no esencial deja de pedir (default 250 de 2500) |
+| `INTERVALS_QUOTA_MARGIN_DAILY` | No | Restante diario bajo el que lo no esencial deja de pedir (default 500 de 5000) |
+| `INTERVALS_QUOTA_PROBE_MS` | No | Cada cuánto puede sondearse la ventana de 15 min para refrescar cabeceras (default 60000) |
 | `APP_ENABLED` | No | `false` apaga la app web (`/app` devuelve 404) sin tocar las herramientas MCP |
 | `GARMIN_API_KEY` | No | Clave Personal API de Garmin para `get_garmin_health` y el semáforo |
 | `ANTHROPIC_API_KEY` | No | Clave de la API de Anthropic para el chat de entrenador de la app. Sin ella la pestaña Chat explica cómo activarlo y el resto funciona igual. Nunca se pega en el chat ni en el repo |
@@ -69,6 +76,13 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.62.0
+
+- **Sin ráfaga al levantarse el límite**: al abrirse el enfriamiento, las lecturas encoladas caducan y se descartan; al expirar solo sale la sonda única iniciada por el atleta y después las peticiones nuevas, con ritmo limitado. En el cliente, los reintentos de cada tarjeta se escalonan para no volver todas en el mismo segundo.
+- **Ritmo de salida conservador permanente**: concurrencia máxima 2 y arranques espaciados 250 ms (unas 4 peticiones/s, muy por debajo del límite oficial de 10/s por IP). Tras un 429 el arranque es suave: hueco inicial de 2 s que se reduce a la mitad con cada respuesta correcta hasta el ritmo normal. Si la sonda de recuperación recibe otro 429, la ventana se reabre más larga y sin reintentos en ráfaga.
+- **Límites oficiales y cabeceras de cuota**: con API key, 5000 peticiones/día (reinicio a medianoche UTC) y 2500 por ventana móvil de 15 minutos. Cada respuesta trae `X-RateLimit-Limit` y `X-RateLimit-Remaining` (`<15m>,<diario>`); el servidor los lee y, si el restante baja del margen seguro (250 en 15 min, 500 diario), lo no esencial deja de pedir y se sirven copias con aviso y hora de reinicio, sondeando la ventana de 15 min como mucho una vez por minuto. El `Retry-After` del 429 se respeta exacto, sin suelo ni tope.
+- **Presupuesto diario prudente**: contador en memoria (día UTC) con tope configurable de 4500; al 90 % las lecturas no esenciales se sirven de copia y el resto queda reservado a persistencia y escrituras. `/health` expone contador, presupuesto, restante conocido de 15 min y diario y hora de reinicio, sin pedir nada a Intervals.
 
 ## Novedades v7.61.0
 
