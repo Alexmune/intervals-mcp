@@ -8,6 +8,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { readFileSync } from "fs";
 import { gzipSync, gunzipSync } from "zlib";
+import webpush from "web-push";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 const API_KEY    = process.env.INTERVALS_API_KEY;
@@ -17,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.54.0";
+const VERSION    = "7.55.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -4322,8 +4323,47 @@ app.get("/manifest.json", requireApp, (_, res) => res.json({ name: "Mi entrenami
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }] }));
 app.get("/icon.svg", (_, res) => { res.type("image/svg+xml").send(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#0b1119"/><polyline points="8,62 30,62 40,34 52,76 62,50 92,50" fill="none" stroke="#41c77d" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>'); });
-app.get("/sw.js", requireApp, (_, res) => { res.type("application/javascript").send(
-  "self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(clients.claim()));self.addEventListener('fetch',e=>{if(e.request.url.includes('/api/'))return;e.respondWith(fetch(e.request).catch(()=>caches.match(e.request)))})"); });
+const SERVICE_WORKER_JS = `
+self.addEventListener('install', e => self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+self.addEventListener('fetch', e => {
+  if (e.request.url.includes('/api/')) return;
+  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+});
+// Notificaciones push reales (v7.55.0): solo formulario post-entreno y
+// gasto del chat. El servidor manda título, cuerpo, etiqueta y destino.
+self.addEventListener('push', e => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch (_) {
+    data = { title: 'Entreno', body: e.data ? e.data.text() : '' };
+  }
+  const title = data.title || 'Entreno';
+  e.waitUntil(self.registration.showNotification(title, {
+    body: data.body || '',
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+    tag: data.tag || 'entreno',
+    data: { url: data.url || '/app#hoy' },
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/app#hoy';
+  e.waitUntil((async () => {
+    const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of all) {
+      if ('navigate' in client) {
+        try { await client.navigate(url); } catch (_) {}
+      }
+      if ('focus' in client) return client.focus();
+    }
+    return clients.openWindow(url);
+  })());
+});
+`;
+app.get("/sw.js", requireApp, (_, res) => {
+  res.type("application/javascript").send(SERVICE_WORKER_JS);
+});
 app.get("/app", requireApp, (_, res) => {
   if (!dashboardHtml) return res.status(503).send("Panel no disponible");
   res.type("html").send(dashboardHtml);
@@ -5635,12 +5675,256 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
     state.conversations = [conv, ...state.conversations.filter(c => c !== conv)];
     try { await maybeSummarize(state, conv, model); } catch (_) { /* el resumen no bloquea */ }
     await saveChatState(state);
+    // Aviso push al acercarse al tope (80/95/100 %): una vez por umbral y
+    // mes. Un fallo de push nunca rompe la respuesta del chat.
+    await checkSpendPush(state).catch(() => {});
     res.json({ conversation_id: conv.id, title: conv.title, reply,
       tools_used: [...new Set(toolsUsed)], spend: spendView(state), model });
   } catch (err) {
     res.status(err.status === 401 ? 502 : 502).json({ error: err.message });
   }
 });
+
+// ── Notificaciones push reales (v7.55.0) ───────────────────────────────────
+// Web Push para la PWA instalada en el móvil. Solo dos avisos, a petición
+// del atleta: (1) entrenamiento terminado con el formulario post-entreno
+// pendiente y (2) gasto del chat acercándose al tope mensual (80/95/100 %).
+// Claves VAPID, suscripciones y avisos ya enviados se guardan fuera del
+// repo, en el comentario wellness de una fecha fija, como el perfil y las
+// notas del histórico. Nada de claves en código ni en tests: las VAPID se
+// generan en el servidor la primera vez que se piden.
+const PUSH_DATE = "2000-01-04";
+const PUSH_SPEND_THRESHOLDS = [80, 95, 100];
+let pushStateCache = null;
+let pushQueue = Promise.resolve();
+const emptyPushState = () => ({ vapid: null, subscriptions: [],
+  notified_activities: [], spend_alerts: {} });
+function sanitizePushState(raw) {
+  const st = { ...emptyPushState(), ...(raw && typeof raw === "object" ? raw : {}) };
+  if (!st.vapid?.publicKey || !st.vapid?.privateKey) st.vapid = null;
+  st.subscriptions = Array.isArray(st.subscriptions)
+    ? st.subscriptions.filter(x => x?.endpoint && x?.keys?.p256dh && x?.keys?.auth).slice(0, 10) : [];
+  st.notified_activities = Array.isArray(st.notified_activities)
+    ? st.notified_activities.map(String).slice(-100) : [];
+  st.spend_alerts = st.spend_alerts && typeof st.spend_alerts === "object" ? st.spend_alerts : {};
+  return st;
+}
+async function loadPushState() {
+  if (pushStateCache) return pushStateCache;
+  let state = emptyPushState();
+  try {
+    const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: PUSH_DATE, newest: PUSH_DATE })}`), "wellness")[0];
+    const m = String(e?.comments || "").match(/\[push\] (\{.*\})/s);
+    if (m) state = sanitizePushState(JSON.parse(m[1]));
+  } catch (_) { /* sin estado previo: se empieza limpio */ }
+  pushStateCache = state;
+  return state;
+}
+async function savePushState(state) {
+  state.notified_activities = (state.notified_activities || []).slice(-100);
+  await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${PUSH_DATE}`, "PUT",
+    { id: PUSH_DATE, comments: `[push] ${JSON.stringify(state)}` });
+  pushStateCache = state;
+  return state;
+}
+// Serializa lectura-modificación-guardado para no perder suscripciones ni
+// repetir avisos si coinciden la comprobación periódica y el chat.
+function withPushState(fn) {
+  const run = pushQueue.then(async () => fn(await loadPushState()));
+  pushQueue = run.catch(() => {});
+  return run;
+}
+function ensureVapid(state, origin) {
+  if (!state.vapid) {
+    const keys = webpush.generateVAPIDKeys();
+    state.vapid = { publicKey: keys.publicKey, privateKey: keys.privateKey,
+      subject: process.env.PUSH_VAPID_SUBJECT
+        || (origin && origin.startsWith("https://") ? origin : "mailto:notificaciones@example.com") };
+  } else if (origin && origin.startsWith("https://")
+      && !process.env.PUSH_VAPID_SUBJECT
+      && String(state.vapid.subject || "").endsWith("@example.com")) {
+    state.vapid.subject = origin;
+  }
+  return state.vapid;
+}
+function validatePushSubscription(raw) {
+  const endpoint = String(raw?.endpoint || "").trim();
+  const p256dh = String(raw?.keys?.p256dh || "").trim();
+  const auth = String(raw?.keys?.auth || "").trim();
+  let url;
+  try { url = new URL(endpoint); } catch (_) { return { error: "Suscripción push no válida." }; }
+  const local = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
+  if (endpoint.length > 2000 || (url.protocol !== "https:" && !(local && url.protocol === "http:")))
+    return { error: "Suscripción push no válida: el endpoint debe ser https." };
+  const b64url = /^[A-Za-z0-9_-]+$/;
+  if (!b64url.test(p256dh) || p256dh.length < 80 || p256dh.length > 200
+      || !b64url.test(auth) || auth.length < 16 || auth.length > 100)
+    return { error: "Suscripción push no válida: faltan las claves del dispositivo." };
+  return { subscription: { endpoint, keys: { p256dh, auth } } };
+}
+// Envía a todas las suscripciones; limpia las caducadas (404/410) y
+// devuelve cuántas entregas aceptó el servicio push.
+async function sendPushToAll(state, payload) {
+  if (!state.subscriptions.length || !state.vapid) return 0;
+  webpush.setVapidDetails(state.vapid.subject, state.vapid.publicKey, state.vapid.privateKey);
+  let delivered = 0;
+  const alive = [];
+  for (const sub of state.subscriptions) {
+    try {
+      await webpush.sendNotification(sub, JSON.stringify(payload),
+        { TTL: 6 * 3600, urgency: "normal" });
+      delivered++; alive.push(sub);
+    } catch (err) {
+      const code = err?.statusCode || err?.status;
+      console.warn(`⚠️ push no entregado (${code || err?.message || "error"})`);
+      if (code !== 404 && code !== 410) alive.push(sub); // caducada: fuera
+    }
+  }
+  state.subscriptions = alive;
+  return delivered;
+}
+// Horas de sueño: no se avisa de madrugada; el aviso espera a la mañana
+// (no se marca como enviado). PUSH_QUIET_HOURS="23-7" por defecto, "off"
+// lo desactiva.
+function pushQuietNow(now = new Date()) {
+  const cfg = String(process.env.PUSH_QUIET_HOURS ?? "23-7").trim().toLowerCase();
+  if (cfg === "off" || cfg === "") return false;
+  const m = cfg.match(/^(\d{1,2})-(\d{1,2})$/);
+  if (!m) return false;
+  const start = Number(m[1]) % 24, end = Number(m[2]) % 24;
+  const hour = Number(new Intl.DateTimeFormat("en-GB",
+    { timeZone: TZ, hour: "2-digit", hourCycle: "h23" }).format(now));
+  return start <= end ? (hour >= start && hour < end) : (hour >= start || hour < end);
+}
+// Aviso 1: actividad reciente sin revisar, mismo criterio que el
+// formulario de Hoy (últimos 3 días, sin [review] en wellness). Una sola
+// vez por actividad; solo la más reciente pendiente.
+async function checkPendingReviewPush() {
+  if (!appEnabled() || pushQuietNow()) return { sent: 0, reason: "quiet_or_disabled" };
+  return withPushState(async (state) => {
+    if (!state.subscriptions.length) return { sent: 0, reason: "no_subscriptions" };
+    const d = today();
+    const [acts, wl] = await Promise.all([
+      listActivities(addDays(d, -3), d),
+      callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -7), newest: d })}`)
+        .then(x => toArray(x, "wellness")).catch(() => []),
+    ]);
+    const reviewed = new Set(wl.flatMap(w =>
+      [...String(w.comments || "").matchAll(/\[review\] activity=([A-Za-z0-9_-]+)/g)].map(x => x[1])));
+    // Solo la actividad más reciente: si ya está revisada o ya se avisó,
+    // no se baja a actividades antiguas sin revisar (nada de avisos en
+    // cascada cada comprobación).
+    const latest = [...acts]
+      .sort((a, b) => String(b.start_date_local || "").localeCompare(String(a.start_date_local || "")))
+      .find(a => a.id != null && actDate(a) >= addDays(d, -3));
+    const pending = latest && !reviewed.has(String(latest.id))
+      && !state.notified_activities.includes(String(latest.id)) ? latest : null;
+    if (!pending) return { sent: 0, reason: "none_pending" };
+    const delivered = await sendPushToAll(state, {
+      title: "Entrenamiento terminado",
+      body: "Rellena el formulario post-entreno en la app.",
+      url: "/app#hoy", tag: `review-${pending.id}`,
+    });
+    if (delivered > 0) state.notified_activities.push(String(pending.id));
+    await savePushState(state);
+    return { sent: delivered, activity_id: String(pending.id) };
+  });
+}
+// Aviso 2: gasto del chat al 80/95/100 % del tope mensual. Una vez por
+// umbral y mes; si se saltan varios de golpe se avisa solo del mayor.
+async function checkSpendPush(chatState = null) {
+  if (!appEnabled()) return { sent: 0, reason: "disabled" };
+  const state = chatState || await loadChatState().catch(() => null);
+  if (!state) return { sent: 0, reason: "no_chat_state" };
+  const spend = spendView(state);
+  if (!(spend.cap_usd > 0)) return { sent: 0, reason: "no_cap" };
+  const pct = spend.usd / spend.cap_usd * 100;
+  const crossed = PUSH_SPEND_THRESHOLDS.filter(t => pct >= t);
+  if (!crossed.length) return { sent: 0, reason: "below_threshold", pct };
+  return withPushState(async (push) => {
+    if (!push.subscriptions.length) return { sent: 0, reason: "no_subscriptions", pct };
+    const done = new Set(push.spend_alerts[spend.month] || []);
+    const fresh = crossed.filter(t => !done.has(t));
+    if (!fresh.length) return { sent: 0, reason: "already_notified", pct };
+    const threshold = Math.max(...fresh);
+    const delivered = await sendPushToAll(push, {
+      title: threshold >= 100 ? "Tope del chat alcanzado" : "Gasto del chat cerca del tope",
+      body: `Gasto del chat al ${threshold}% de tu tope mensual (${spend.usd.toFixed(2)} de ${spend.cap_usd.toFixed(2)} USD).`,
+      url: "/app#chat", tag: `chat-spend-${spend.month}-${threshold}`,
+    });
+    if (delivered > 0) {
+      push.spend_alerts[spend.month] = [...new Set([...done, ...crossed])].sort((a, b) => a - b);
+      // Solo se conservan los últimos meses de avisos.
+      for (const month of Object.keys(push.spend_alerts).sort().slice(0, -6))
+        delete push.spend_alerts[month];
+    }
+    await savePushState(push);
+    return { sent: delivered, threshold, pct };
+  });
+}
+const pushOrigin = (req) => {
+  const host = req.get("host");
+  if (!host) return null;
+  const proto = String(req.get("x-forwarded-proto") || req.protocol || "https").split(",")[0].trim();
+  return `${proto}://${host}`;
+};
+app.get("/api/push/state", requireApp, requireAuth, async (req, res) => {
+  try {
+    const state = await withPushState(async (st) => {
+      const had = !!st.vapid;
+      ensureVapid(st, pushOrigin(req));
+      if (!had) await savePushState(st);
+      return st;
+    });
+    res.json({ public_key: state.vapid.publicKey,
+      subscriptions: state.subscriptions.length,
+      alerts: ["formulario_post_entreno", "gasto_chat"] });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.post("/api/push/subscribe", requireApp, requireAuth, async (req, res) => {
+  try {
+    const checked = validatePushSubscription(req.body?.subscription || req.body);
+    if (checked.error) return res.status(400).json({ error: checked.error });
+    const state = await withPushState(async (st) => {
+      ensureVapid(st, pushOrigin(req));
+      const sub = { ...checked.subscription, created: new Date().toISOString() };
+      st.subscriptions = [sub,
+        ...st.subscriptions.filter(x => x.endpoint !== sub.endpoint)].slice(0, 10);
+      await savePushState(st);
+      return st;
+    });
+    // Al activar, si ya hay formulario pendiente o gasto cerca del tope,
+    // se avisa sin esperar a la siguiente comprobación periódica.
+    await checkPendingReviewPush().catch(() => {});
+    await checkSpendPush().catch(() => {});
+    res.json({ ok: true, public_key: state.vapid.publicKey,
+      subscriptions: state.subscriptions.length });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.post("/api/push/unsubscribe", requireApp, requireAuth, async (req, res) => {
+  try {
+    const endpoint = String(req.body?.endpoint || "").trim();
+    if (!endpoint) return res.status(400).json({ error: "Falta el endpoint de la suscripción." });
+    const state = await withPushState(async (st) => {
+      st.subscriptions = st.subscriptions.filter(x => x.endpoint !== endpoint);
+      await savePushState(st);
+      return st;
+    });
+    res.json({ ok: true, subscriptions: state.subscriptions.length });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+// Comprobación periódica del formulario pendiente (y del gasto, por si el
+// tope cambió). Sin suscripciones no hace nada: en servicios con la app
+// apagada o sin dispositivos activados no se envía ni se marca nada.
+const PUSH_CHECK_MS = Math.max(60000, Number(process.env.PUSH_CHECK_INTERVAL_MS) || 10 * 60 * 1000);
+if (process.env.PUSH_CHECK_INTERVAL_MS !== "off") {
+  const timer = setInterval(() => {
+    checkPendingReviewPush().catch(() => {});
+    checkSpendPush().catch(() => {});
+  }, PUSH_CHECK_MS);
+  timer.unref?.();
+  setTimeout(() => checkPendingReviewPush().catch(() => {}), 30000).unref?.();
+}
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get("/health", (_, res) => res.json({

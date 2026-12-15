@@ -339,6 +339,16 @@ check(html.includes(">Sonnet 5.5<") && html.includes(">Opus 5.5<")
   && html.includes('id="chatModelLabel"'),
   "El modelo se muestra con su versión en el selector y en la barra del chat");
 
+// v7.55: notificaciones push con botón y estado en Perfil, sin solapes.
+check(html.includes('id="pushCard"') && html.includes('id="pushBtn"')
+  && html.includes('id="pushStatus"') && html.includes('id="pushMsg"'),
+  "La tarjeta push lleva botón, estado visible y mensaje");
+check(html.includes("pushManager.subscribe") && html.includes("applicationServerKey")
+  && html.includes("pantalla de inicio"),
+  "Suscripción Web Push con explicación de instalar la app");
+check(!html.includes("enableNotifs"),
+  "Fuera el antiguo botón de notificaciones locales");
+
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
   "Falta auditOverlaps() en la app para la comprobación en navegador real");

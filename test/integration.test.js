@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.54.0");
+  assert.equal(h.version, "7.55.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1622,4 +1622,142 @@ test("v7.54: panel del chat compacto, historial principal, memoria plegada y mod
     "la memoria va plegada por defecto");
   assert.ok(page.includes(".chat-panel{font-size:12.5px}"),
     "fuente del desplegable más pequeña");
+});
+
+test("v7.55: push real de formulario una vez y gasto por umbrales una vez al mes", async () => {
+  const { createECDH, randomBytes } = await import("node:crypto");
+  // Receptor push de ejemplo: cuenta entregas; /gone simula caducada (410).
+  const deliveries = [];
+  // web-push siempre envía por https: receptor local con certificado
+  // autofirmado generado en el test (sin claves reales ni en el repo).
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const https = await import("node:https");
+  const certDir = mkdtempSync(join(tmpdir(), "push-test-"));
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes",
+    "-keyout", join(certDir, "key.pem"), "-out", join(certDir, "cert.pem"),
+    "-days", "1", "-subj", "/CN=127.0.0.1",
+    "-addext", "subjectAltName=IP:127.0.0.1"], { stdio: "ignore" });
+  const pushReceiver = https.createServer({
+    key: readFileSync(join(certDir, "key.pem")),
+    cert: readFileSync(join(certDir, "cert.pem")),
+  }, async (req, res) => {
+    let body = ""; for await (const c of req) body += c;
+    if (req.url === "/gone") { res.writeHead(410); return res.end("gone"); }
+    deliveries.push({ url: req.url, bytes: body.length,
+      encoding: req.headers["content-encoding"], auth: req.headers.authorization || "" });
+    res.writeHead(201); res.end();
+  });
+  await new Promise(r => pushReceiver.listen(0, "127.0.0.1", r));
+  const pushBase = `https://127.0.0.1:${pushReceiver.address().port}`;
+  const mkSub = (path) => {
+    const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
+    return { endpoint: `${pushBase}${path}`,
+      keys: { p256dh: ecdh.getPublicKey().toString("base64url"),
+        auth: randomBytes(16).toString("base64url") } };
+  };
+  // Anthropic mock con gasto controlado: 0,041 -> 0,048 -> 0,051 USD
+  // sobre un tope de 0,05 (cruza 80 %, 95 % y 100 % en tres mensajes).
+  const usages = [20500, 3500, 1500];
+  const anthropic = http.createServer(async (req, res) => {
+    let body = ""; for await (const c of req) body += c;
+    const input = usages.length ? usages.shift() : 1000;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ content: [{ type: "text", text: "Respuesta de ejemplo." }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: input, output_tokens: 0, cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 0 } } }));
+  });
+  await new Promise(r => anthropic.listen(0, "127.0.0.1", r));
+  const mockPush = await startMock(createState());
+  const port = await freePort();
+  const basePush = `http://127.0.0.1:${port}`;
+  const childPush = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+      INTERVALS_API_KEY: "test-api-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mockPush.url, INTERVALS_TIMEOUT_MS: "400",
+      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "",
+      TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
+      ANTHROPIC_API_KEY: "test-anthropic-key-not-real",
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}`,
+      CHAT_MONTHLY_CAP_USD: "0.05",
+      PUSH_QUIET_HOURS: "off", PUSH_CHECK_INTERVAL_MS: "off",
+      NODE_TLS_REJECT_UNAUTHORIZED: "0" }, // solo para el receptor local de test
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  childPush.stderr.on("data", d => process.stderr.write(`[push-server] ${d}`));
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${basePush}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    // Sin token no hay estado push; suscripción inválida rechazada.
+    assert.equal((await fetch(`${basePush}/api/push/state`)).status, 401);
+    const bad = await fetch(`${basePush}/api/push/subscribe`, { method: "POST", headers: auth,
+      body: JSON.stringify({ subscription: { endpoint: "http://example.com/push",
+        keys: { p256dh: "x", auth: "y" } } }) });
+    assert.equal(bad.status, 400);
+    // Estado: clave pública VAPID generada en servidor, sin claves en repo.
+    const st = await (await fetch(`${basePush}/api/push/state`, { headers: auth })).json();
+    assert.ok(st.public_key && st.public_key.length > 80, "clave pública VAPID");
+    assert.equal(st.subscriptions, 0);
+    // Suscribir el dispositivo: hay actividad reciente sin revisar, así
+    // que llega el aviso del formulario una sola vez.
+    const sub = mkSub("/push");
+    const subRes = await fetch(`${basePush}/api/push/subscribe`, { method: "POST", headers: auth,
+      body: JSON.stringify({ subscription: sub }) });
+    assert.equal(subRes.status, 200);
+    assert.equal(deliveries.length, 1, "aviso de formulario al activar");
+    assert.ok(deliveries[0].bytes > 0 && deliveries[0].auth.includes("vapid"),
+      "entrega cifrada con VAPID");
+    // Re-suscribir el mismo dispositivo no repite el aviso de esa actividad.
+    const again = await fetch(`${basePush}/api/push/subscribe`, { method: "POST", headers: auth,
+      body: JSON.stringify({ subscription: sub }) });
+    assert.equal(again.status, 200);
+    assert.equal(deliveries.length, 1, "formulario avisado una sola vez por actividad");
+    // Suscripción caducada de otro dispositivo: se limpia al enviar.
+    const gone = await fetch(`${basePush}/api/push/subscribe`, { method: "POST", headers: auth,
+      body: JSON.stringify({ subscription: mkSub("/gone") }) });
+    assert.equal(gone.status, 200);
+    assert.equal(deliveries.length, 1, "sin avisos nuevos no se envía nada");
+    // Gasto: tres mensajes cruzan 80/95/100 %, un aviso por umbral.
+    for (let i = 0; i < 3; i++) {
+      const r = await fetch(`${basePush}/api/chat/message`, { method: "POST", headers: auth,
+        body: JSON.stringify({ message: `Mensaje de gasto ${i}` }) });
+      assert.equal(r.status, 200);
+    }
+    assert.equal(deliveries.length, 4, "formulario + 80/95/100 % del tope");
+    const st2 = await (await fetch(`${basePush}/api/push/state`, { headers: auth })).json();
+    assert.equal(st2.subscriptions, 1, "la suscripción caducada se limpió");
+    // Al llegar al tope el chat se pausa y no se repiten avisos.
+    const paused = await fetch(`${basePush}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Otro mensaje" }) });
+    assert.equal(paused.status, 402);
+    assert.equal(deliveries.length, 4, "umbrales avisados una sola vez al mes");
+    // Desactivar en el dispositivo quita la suscripción del servidor.
+    const unsub = await fetch(`${basePush}/api/push/unsubscribe`, { method: "POST", headers: auth,
+      body: JSON.stringify({ endpoint: sub.endpoint }) });
+    assert.equal(unsub.status, 200);
+    assert.equal((await unsub.json()).subscriptions, 0);
+    // Service worker y panel: push, clic con destino y botón con estado.
+    const sw = await (await fetch(`${basePush}/sw.js`)).text();
+    assert.ok(sw.includes("addEventListener('push'"), "SW escucha push");
+    assert.ok(sw.includes("notificationclick") && sw.includes("showNotification"),
+      "SW muestra la notificación y abre la app al tocarla");
+    const page = await (await fetch(`${basePush}/app`)).text();
+    assert.ok(page.includes('id="pushBtn"') && page.includes('id="pushStatus"'),
+      "botón push con estado visible en Perfil");
+    assert.ok(page.includes("pushManager.subscribe") && page.includes("applicationServerKey"),
+      "suscripción Web Push en el cliente");
+    assert.ok(page.includes("pantalla de inicio"),
+      "la UI explica que hay que instalar la app");
+  } finally {
+    childPush.kill(); await mockPush.close();
+    await new Promise(r => anthropic.close(r));
+    await new Promise(r => pushReceiver.close(r));
+  }
 });

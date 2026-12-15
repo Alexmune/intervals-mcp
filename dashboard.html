@@ -825,7 +825,11 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 </div>
 <div class="view" id="view-perfil">
 <section class="card" data-help="marcas"><h2>Mejores marcas recientes</h2><div id="best"><p class="sub">Cargando…</p></div></section>
-<section class="card"><h2>App</h2><p class="sub">Añádela a la pantalla de inicio para usarla como app.</p><button onclick="enableNotifs()">Activar notificaciones</button></section>
+<section class="card" id="pushCard"><h2>Notificaciones push</h2>
+<p class="sub">Avisos reales en este móvil, solo dos: cuando termines un entrenamiento y quede el formulario post-entreno por rellenar, y cuando el gasto del chat se acerque a tu tope mensual.</p>
+<p class="sub">Para recibirlas instala primero la app en la pantalla de inicio y acepta el permiso de notificaciones.</p>
+<div class="row" style="align-items:center"><button id="pushBtn">Activar notificaciones push</button><span class="sub" id="pushStatus">Comprobando…</span></div>
+<p class="sub" id="pushMsg" style="margin-top:6px"></p></section>
 <section class="card"><h2>Perfil del atleta</h2>
 <p class="sub" style="margin:0 0 6px">Todos tus datos como inputs de la app, clasificados por secciones y editables en todo momento. Tu entrenador los lee de aquí en cada conversación.</p>
 <div id="profileView" class="profile-view"><p class="sub">Cargando…</p></div>
@@ -1945,6 +1949,9 @@ function showView(v){document.body.classList.toggle('chat-on',v==='chat');docume
  if(v==='graficas')requestAnimationFrame(()=>autoSizeProfileField($('prepNotes'),64));
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{showView(b.dataset.view);if(b.dataset.view==='chat')loadChat()});
+function openHashView(){const v=(location.hash||'').replace('#','');
+ if(['hoy','graficas','entrenos','calendario','chat','perfil'].includes(v)){showView(v);if(v==='chat')loadChat()}}
+addEventListener('hashchange',openHashView);openHashView();
 
 // Auditoría de solapes en navegador real: ejecuta auditOverlaps() en la
 // consola (ideal a ~390px de ancho, en cada pestaña y en el detalle).
@@ -2693,9 +2700,59 @@ $('cancelProfile').onclick=()=>setProfileEditing(false);
 let ptrY=null;
 addEventListener('touchstart',e=>{ptrY=scrollY===0?e.touches[0].clientY:null},{passive:true});
 addEventListener('touchend',e=>{if(ptrY!=null&&e.changedTouches[0].clientY-ptrY>90)load();ptrY=null},{passive:true});
-if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
-async function enableNotifs(){if(!('Notification' in window))return alert('Este navegador no soporta notificaciones');
- const p=await Notification.requestPermission();
- if(p==='granted')new Notification('Entreno',{body:'Notificaciones activadas. Te avisaré de entrenos sin revisar al abrir la app.'});
- else alert('Permiso de notificaciones denegado')}
+// Notificaciones push reales (v7.55.0): suscripción Web Push de este
+// dispositivo. Solo avisan del formulario post-entreno pendiente y del
+// gasto del chat cerca del tope. Requieren la app instalada (PWA) y el
+// permiso del navegador; si no hay soporte se dice claro.
+let swRegistration=null;
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js')
+ .then(r=>{swRegistration=r;refreshPushState()}).catch(()=>refreshPushState());
+const pushSupported=()=>('serviceWorker' in navigator)&&('PushManager' in window)&&('Notification' in window);
+const pushAuth=()=>({headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')}});
+function urlB64ToUint8(base64){const pad='='.repeat((4-base64.length%4)%4);
+ const raw=atob((base64+pad).replace(/-/g,'+').replace(/_/g,'/'));
+ return Uint8Array.from([...raw].map(c=>c.charCodeAt(0)))}
+async function currentPushSub(){
+ if(!pushSupported())return null;
+ const reg=swRegistration||await navigator.serviceWorker.ready;
+ return reg.pushManager.getSubscription()}
+async function refreshPushState(){
+ const btn=$('pushBtn'),st=$('pushStatus');if(!btn||!st)return;
+ if(!pushSupported()){btn.disabled=true;btn.textContent='Push no disponible';
+  st.textContent='Este navegador no soporta notificaciones push. Instala la app en la pantalla de inicio y ábrela desde ahí.';return}
+ if(Notification.permission==='denied'){btn.disabled=true;btn.textContent='Activar notificaciones push';
+  st.textContent='Permiso denegado en este dispositivo. Actívalo en los ajustes del navegador o de la app.';return}
+ btn.disabled=false;
+ try{const sub=await currentPushSub();
+  btn.textContent=sub?'Desactivar en este dispositivo':'Activar notificaciones push';
+  st.textContent=sub?'Activadas en este dispositivo.':'Desactivadas en este dispositivo.';
+ }catch(_){st.textContent='No se pudo comprobar el estado push.'}}
+async function togglePush(){
+ const btn=$('pushBtn'),msg=$('pushMsg');btn.disabled=true;msg.textContent='';
+ try{
+  if(!pushSupported())throw new Error('Este navegador no soporta notificaciones push. Instala la app en la pantalla de inicio y ábrela desde ahí.');
+  const reg=swRegistration||await navigator.serviceWorker.ready;swRegistration=reg;
+  const existing=await reg.pushManager.getSubscription();
+  if(existing){
+   await fetch('/api/push/unsubscribe',{method:'POST',...pushAuth(),
+    body:JSON.stringify({endpoint:existing.endpoint})}).catch(()=>{});
+   await existing.unsubscribe();
+   msg.textContent='Notificaciones push desactivadas en este dispositivo.';
+  }else{
+   const perm=await Notification.requestPermission();
+   if(perm!=='granted')throw new Error('Permiso de notificaciones denegado. Sin permiso no pueden llegar avisos push.');
+   const st=await (await fetch('/api/push/state',pushAuth())).json();
+   if(!st.public_key)throw new Error('El servidor no devolvió la clave push.');
+   const sub=await reg.pushManager.subscribe({userVisibleOnly:true,
+    applicationServerKey:urlB64ToUint8(st.public_key)});
+   const r=await fetch('/api/push/subscribe',{method:'POST',...pushAuth(),
+    body:JSON.stringify({subscription:sub.toJSON()})});
+   if(!r.ok){await sub.unsubscribe().catch(()=>{});
+    throw new Error('No se pudo guardar la suscripción push en el servidor.')}
+   msg.textContent='Notificaciones push activadas. Solo formulario post-entreno y gasto del chat.';
+  }
+ }catch(err){msg.textContent=err.message||'No se pudieron cambiar las notificaciones push.'}
+ btn.disabled=false;refreshPushState()}
+if($('pushBtn'))$('pushBtn').onclick=togglePush;
+refreshPushState();
 </script></body></html>
