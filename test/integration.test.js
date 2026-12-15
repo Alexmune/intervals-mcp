@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.41.0");
+  assert.equal(h.version, "7.42.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);

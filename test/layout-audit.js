@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.41.0).
+// Auditoría automática de solapes (v7.42.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -86,7 +86,47 @@ check(html.includes("function longRunHtml") && html.includes("'deriva':["),
 check(html.includes("Sin registrar"),
   "La nutrición sin registro debe mostrarse como «Sin registrar»");
 
-// 7. Auditor en navegador real disponible en la propia app.
+// 8. Anillo Body Battery (v7.42.0): la etiqueta debe caber en el diámetro
+//    útil interior, sin pisar el arco. «BODY BATTERY AHORA» a 9,5px con
+//    letter-spacing .13em se salía del círculo de 106px en móvil.
+const ringLabelW = px(/\.ringnum span\{display:block;max-width:(\d+)px/);
+check(ringLabelW != null && ringLabelW <= 76,
+  `.ringnum span debe acotarse a <=76px para caber en el anillo (hay ${ringLabelW})`);
+const ringLabelFs = html.match(/\.ringnum span\{display:block;max-width:\d+px;font-size:([\d.]+)px;letter-spacing:([\d.]+)em/);
+check(ringLabelFs != null && Number(ringLabelFs[1]) <= 9 && Number(ringLabelFs[2]) <= 0.08,
+  "La etiqueta del anillo debe ser <=9px con letter-spacing <=.08em");
+const ringMobileW = px(/\.ringwrap,\.ringwrap svg\{width:(\d+)px;height:\d+px\}\n \.ringnum\{padding:0 16px\}/);
+const ringMobileLabelW = px(/\.ringnum span\{max-width:(\d+)px;font-size:8px\}/);
+check(ringMobileW != null && ringMobileW >= 106,
+  `El anillo móvil no debe encoger de 106px (hay ${ringMobileW})`);
+check(ringMobileLabelW != null && ringMobileLabelW <= 68,
+  `.ringnum span en móvil debe acotarse a <=68px (hay ${ringMobileLabelW})`);
+// Geometría: SVG viewBox 148, r=62, trazo 11 -> diámetro interior útil
+// escalado al anillo móvil; la etiqueta va bajo el centro, así que manda
+// la cuerda a esa altura (~20px bajo el centro), no el diámetro entero.
+if (ringMobileW != null && ringMobileLabelW != null) {
+  const scale = ringMobileW / 148;
+  const innerR = ((62 * 2 - 11) / 2) * scale;
+  const chord = 2 * Math.sqrt(Math.max(0, innerR ** 2 - 20 ** 2));
+  check(ringMobileLabelW <= chord,
+    `A ${ringMobileW}px la etiqueta del anillo (${ringMobileLabelW}px) supera la cuerda útil (${chord.toFixed(0)}px) y pisa el arco`);
+}
+
+// 9. Tarjeta de tirada larga (v7.42.0): deriva alineada con % pegado,
+//    interpretación como píldora de color y nutrición en píldoras.
+check(html.includes('class="lr-value"') && html.includes("+'<span>%</span>"),
+  "La deriva debe mostrar el valor grande con el % pegado (lr-value)");
+check(!html.includes("+' <small>%</small></b><span>Deriva cardiaca</span>"),
+  "La deriva no debe volver al formato desalineado valor / etiqueta");
+check(html.includes("lr-pill ") && html.includes(".lr-pill.good") &&
+      html.includes(".lr-pill.mid") && html.includes(".lr-pill.high"),
+  "La interpretación de la deriva debe ser píldora de color según rango");
+check(html.includes('class="lr-fuels"') && html.includes('class="lr-fuel"'),
+  "La nutrición de la tirada larga debe ir en píldoras legibles (lr-fuels/lr-fuel)");
+check(html.includes('class="lr-label">Deriva cardiaca</div>'),
+  "La etiqueta «Deriva cardiaca» debe ir alineada bajo el valor");
+
+// 10. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
   "Falta auditOverlaps() en la app para la comprobación en navegador real");
 
