@@ -1131,38 +1131,67 @@ const table=(h,rows)=>'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+
 // expirar el enfriamiento, sin que haya que pulsar nada. Al recuperar, cada
 // cargador se repinta solo.
 let rateNoticeUntil=0,rateNoticeTimer=null;
-const retryTimers={};
+const retryTimers={},retryAttempts={};
 function retryInText(ms){
  const seg=Math.max(1,Math.round((ms||0)/1000));
- return seg<60?'en '+seg+' s':'en '+Math.ceil(seg/60)+' min'}
+ if(seg<60)return 'en '+seg+' s';
+ const min=Math.ceil(seg/60);
+ if(min<120)return 'en '+min+' min';
+ const h=Math.floor(min/60),m=min%60;
+ return 'en '+h+' h'+(m?' '+m+' min':'')}
+// Una sola cuenta atrás para toda la app: rateNoticeUntil manda en
+// cabecera y en cada tarjeta, y decrece cada segundo en todas a la vez.
 function noteRateLimit(retryAfterMs){
  const ms=Number(retryAfterMs);
- rateNoticeUntil=Date.now()+(Number.isFinite(ms)&&ms>0?ms:60000);
+ const until=Date.now()+(Number.isFinite(ms)&&ms>0?ms:60000);
+ // Nunca acortar una espera ya anunciada con un dato menor de otra
+ // tarjeta: la cuenta atrás no puede saltar de 471 min a 2 min.
+ if(until>rateNoticeUntil)rateNoticeUntil=until;
  renderRateNotice();
  if(rateNoticeTimer)clearInterval(rateNoticeTimer);
  rateNoticeTimer=setInterval(()=>{renderRateNotice();
-  if(Date.now()>=rateNoticeUntil){clearInterval(rateNoticeTimer);rateNoticeTimer=null}},1000);
+  if(Date.now()>=rateNoticeUntil){clearInterval(rateNoticeTimer);rateNoticeTimer=null;
+   document.querySelectorAll('[data-rate-wait]').forEach(el=>{
+    el.textContent='Intervals está limitando · reintentando ahora.'})}},1000);
 }
 function renderRateNotice(){
+ const left=rateNoticeUntil-Date.now();
+ document.querySelectorAll('[data-rate-wait]').forEach(el=>{
+  el.textContent='Intervals está limitando · reintentando '+retryInText(left)+'.'});
  const el=$('updatedAt');if(!el)return;
- if(Date.now()<rateNoticeUntil){
-  el.textContent='Intervals está limitando · reintentando '+retryInText(rateNoticeUntil-Date.now());
+ if(left>0){
+  el.textContent='Intervals está limitando · reintentando '+retryInText(left);
   el.hidden=false;return;
  }
  renderUpdated();
 }
-const waitHtml=ms=>'<p class="sub">Intervals está limitando · reintentando '+retryInText(ms)+'.</p>';
+const waitHtml=()=>'<p class="sub" data-rate-wait>Intervals está limitando · reintentando '
+ +retryInText(Math.max(1000,rateNoticeUntil-Date.now()))+'.</p>';
 function scheduleRetry(key,fn,err){
- const ms=Number(err&&err.retryAfterMs);
- const wait=Math.min(Math.max(Number.isFinite(ms)&&ms>0?ms:15000,3000),65000);
- // Reintentos escalonados por cargador: al expirar el enfriamiento no
- // vuelven todas las tarjetas en el mismo segundo contra Intervals.
+ // Sin reintentos infinitos ni recortes: con límite se espera el
+ // Retry-After real entero; ante otros errores, backoff con tope de
+ // intentos. Un 401 no se reintenta.
+ if(err&&err.status===401)return 0;
+ const rate=isRateErr(err)||(err&&(err.retryAfterMs||err.retry_after_ms));
+ const ms=Number(err&&(err.retryAfterMs??err.retry_after_ms));
+ let wait;
+ if(rate){
+  wait=Number.isFinite(ms)&&ms>0?ms:60000;
+  noteRateLimit(wait);
+  wait=Math.max(wait,rateNoticeUntil-Date.now());
+  retryAttempts[key]=0;
+ }else{
+  retryAttempts[key]=(retryAttempts[key]||0)+1;
+  if(retryAttempts[key]>4)return 0;
+  wait=Math.min(15000*2**(retryAttempts[key]-1),120000);
+ }
  const stagger=[...String(key)].reduce((a,c)=>a+c.charCodeAt(0),0)%8*900;
  clearTimeout(retryTimers[key]);
  retryTimers[key]=setTimeout(()=>{delete retryTimers[key];fn()},wait+400+stagger);
  return wait;
 }
-const isRateErr=e=>!!(e&&(e.rateLimited||e.status===429));
+function clearRetry(key){retryAttempts[key]=0;clearTimeout(retryTimers[key]);delete retryTimers[key]}
+const isRateErr=e=>!!(e&&(e.rateLimited||e.rate_limited||e.status===429));
 async function api(path,timeoutMs=15000){
  const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),timeoutMs);
  try{
@@ -1186,12 +1215,12 @@ async function load(){
  if(cached){try{renderDashboard(JSON.parse(cached));rendered=true}catch(e){}}
  try{
   const d=await api('/api/dashboard',18000);
-  localStorage.setItem('dash_cache',JSON.stringify(d));renderDashboard(d);
+  try{localStorage.setItem('dash_cache',JSON.stringify(d))}catch(e){}renderDashboard(d);
   if(d.rate_limited)scheduleRetry('dash',load,{retryAfterMs:d.retry_after_ms});
  }catch(e){
   if(e.status===401){localStorage.removeItem('panel_token');$('login').hidden=false;$('lerr').textContent='Token no válido.';return}
   const wait=scheduleRetry('dash',load,e);
-  if(!rendered)$('goals').innerHTML=isRateErr(e)?waitHtml(wait)
+  if(!rendered)$('goals').innerHTML=isRateErr(e)?waitHtml()
    :'<p class="sub">No se pudo cargar. <button type="button" class="ghost" onclick="load()">Reintentar</button></p>';
  }
 }
@@ -1219,7 +1248,7 @@ function renderUpdated(u){
   +retryInText(Math.max(0,rateNoticeUntil-Date.now()));
  else if(info.garmin_status==='ok'&&info.garmin_at)txt='Garmin actualizado '+rel(info.garmin_at);
  else if(info.garmin_status==='error')txt='Garmin no respondió'+(info.garmin_at?' · última lectura '+rel(info.garmin_at):'')+(info.intervals_at?' · Intervals '+rel(info.intervals_at):'');
- else txt='Intervals actualizado '+rel(info.intervals_at);
+ else txt=(info.stale_at?'Datos guardados · Intervals actualizado ':'Intervals actualizado ')+rel(info.stale_at||info.intervals_at);
  el.textContent=txt;el.hidden=false;
  el.title='Última lectura de datos en el servidor'+(info.garmin_at?' · Garmin '+new Date(info.garmin_at).toLocaleString('es-ES'):'')+(info.intervals_at?' · Intervals '+new Date(info.intervals_at).toLocaleString('es-ES'):'');
  if(!updatedTimer)updatedTimer=setInterval(()=>renderUpdated(),60000);
@@ -1297,7 +1326,8 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
 }
 
 function showReview(d){
- const done=new Set([...(d.reviewed_ids||[]),...JSON.parse(localStorage.getItem('reviewed')||'[]')]);
+ let reviewedLocal=[];try{reviewedLocal=JSON.parse(localStorage.getItem('reviewed')||'[]')}catch(e){} if(!Array.isArray(reviewedLocal))reviewedLocal=[];
+ const done=new Set([...(d.reviewed_ids||[]),...reviewedLocal.map(String)]);
  const a=(d.activities||[]).find(x=>!done.has(String(x.id)) && x.date>=new Date(Date.now()-3*864e5).toISOString().slice(0,10));
  if(!a){$('review').hidden=true;return}
  const sport=/weight|strength|gym/i.test(a.type||'')?'fuerza':isSwim(a.type)?'natacion'
@@ -1344,9 +1374,10 @@ function showReview(d){
  if(longRun){const upd=()=>{const g=+$('gels').value||0,c=+$('gelcarbs').value||0;
    $('carbsTotal').textContent=g&&c?Math.round(g*c)+' g':'—'};
   $('gels').oninput=upd;$('gelcarbs').oninput=upd}
- const mark=()=>{const r=JSON.parse(localStorage.getItem('reviewed')||'[]');r.push(String(a.id));localStorage.setItem('reviewed',JSON.stringify(r))};
+ const mark=()=>{let r=[];try{r=JSON.parse(localStorage.getItem('reviewed')||'[]')}catch(e){} if(!Array.isArray(r))r=[]; if(!r.map(String).includes(String(a.id)))r.push(String(a.id)); try{localStorage.setItem('reviewed',JSON.stringify(r.slice(-200)))}catch(e){}};
  $('skipReview').onclick=()=>{mark();$('review').hidden=true};
  $('sendReview').onclick=async()=>{
+  const btn=$('sendReview');if(btn.disabled)return;btn.disabled=true;
   $('reviewMsg').textContent='Guardando…';
   const answers={};
   ['groups','muscle_feel','soreness','technique','water_feel','legs','comfort'].forEach(k=>{
@@ -1360,9 +1391,11 @@ function showReview(d){
    nutrition:longRun?$('nutrition').value:'',
    fluids_ml:longRun?+($('fluids').value||0)||null:null,
    gi_issues:longRun&&$('gi').value!==''?+$('gi').value:null};
-  const r=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify(body)});
-  if(r.ok){mark();$('review').innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>'}
-  else $('reviewMsg').textContent='Error al guardar, inténtalo otra vez.';
+  try{
+   const r=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify(body)});
+   if(r.ok){mark();$('review').innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>'}
+   else{$('reviewMsg').textContent='Error al guardar, inténtalo otra vez.';btn.disabled=false}
+  }catch(e){$('reviewMsg').textContent='Sin conexión. Inténtalo otra vez.';btn.disabled=false}
  };
 }
 
@@ -1452,12 +1485,12 @@ async function loadProfile(){
  try{d=await api('/api/profile',12000)}catch(e){
   tabLoaded.perfil=false;
   const wait=scheduleRetry('profile',loadProfile,e);
-  if(!rendered)$('profileView').innerHTML=isRateErr(e)?waitHtml(wait)
+  if(!rendered)$('profileView').innerHTML=isRateErr(e)?waitHtml()
    :'<p class="sub">No se pudo cargar el perfil. <button type="button" class="ghost" onclick="loadProfile()">Reintentar</button></p>';
   return}
  if(d.rate_limited)scheduleRetry('profile',loadProfile,{retryAfterMs:d.retry_after_ms});
  appProfile=d.profile||{};appGarmin=d.garmin||null;
- localStorage.setItem('profile_cache',JSON.stringify({profile:appProfile,garmin:appGarmin}));
+ try{localStorage.setItem('profile_cache',JSON.stringify({profile:appProfile,garmin:appGarmin}))}catch(e){}
  renderProfileView();
  const w=parseFloat(String(appProfile.peso_kg||'').replace(',','.'));
  if(w>0&&$('fcWeight')&&!$('fcWeight').value)$('fcWeight').value=w;
@@ -1469,12 +1502,16 @@ function setProfileEditing(on){
  if(!on)$('profileMsg').textContent='';
 }
 $('saveProfile').onclick=async()=>{
+ const btn=$('saveProfile');if(btn.disabled)return;btn.disabled=true;
  const profile={};PROFILE_FIELDS.forEach(([k])=>profile[k]=$('pf_'+k).value.trim());
  $('profileMsg').textContent='Guardando…';
- const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify({profile})});
- const d=await r.json().catch(()=>({}));
- if(r.ok){appProfile=d.profile||profile;renderProfileView();setProfileEditing(false);$('profileMsg').textContent='✅ Guardado.'}
- else $('profileMsg').textContent=cap(d.error||'Error al guardar.');
+ try{
+  const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify({profile})});
+  const d=await r.json().catch(()=>({}));
+  if(r.ok){appProfile=d.profile||profile;renderProfileView();setProfileEditing(false);$('profileMsg').textContent='✅ Guardado.'}
+  else $('profileMsg').textContent=cap(d.error||'Error al guardar.');
+ }catch(e){$('profileMsg').textContent='Sin conexión. No se ha guardado.'}
+ btn.disabled=false;
 };
 
 
@@ -1733,7 +1770,7 @@ async function loadRacePrep(date){
   };
  }catch(e){tabLoaded.graficas=false;
   const wait=scheduleRetry('prep',()=>loadRacePrep(),e);
-  box.innerHTML=isRateErr(e)?waitHtml(wait)
+  box.innerHTML=isRateErr(e)?waitHtml()
    :'<p class="sub">No se pudo cargar el histórico. <button type="button" class="ghost" onclick="loadRacePrep()">Reintentar</button></p>'}
 }
 function renderInsights(d){
@@ -1824,14 +1861,14 @@ async function loadInsights(){
  if(cached){try{renderInsights(JSON.parse(cached));rendered=true}catch(e){}}
  try{
   const d=await api('/api/insights',14000);
-  localStorage.setItem('insights_cache',JSON.stringify(d));
+  try{localStorage.setItem('insights_cache',JSON.stringify(d))}catch(e){}
   renderInsights(d);
   if(d.rate_limited)scheduleRetry('insights',loadInsights,{retryAfterMs:d.retry_after_ms});
  }catch(e){
   const wait=scheduleRetry('insights',loadInsights,e);
   if(!rendered){
    tabLoaded.hoy=false;tabLoaded.graficas=false;tabLoaded.perfil=false;
-   const err=isRateErr(e)?waitHtml(wait)
+   const err=isRateErr(e)?waitHtml()
     :'<p class="sub">No se pudo cargar. <button type="button" class="ghost" onclick="loadInsights()">Reintentar</button></p>';
    $('preds').innerHTML=err;$('riskPanel').innerHTML=err;$('sleepDebt').innerHTML=err;
    if($('best'))$('best').innerHTML=err;
@@ -1896,13 +1933,16 @@ function longRunHtml(lr){
  return '<div class="chart-block has-help long-run">'+helpBtn('deriva')
   +'<div class="chart-head"><h3>Tirada larga</h3></div>'+decTxt+fuelTxt+'</div>';
 }
+let detailSeq=0;
 async function detail(id){
+ const seq=++detailSeq;
  openDetailOverlay();
  $('dtitle').textContent='Entrenamiento';
  $('dbody').innerHTML='<p class="sub">Cargando…</p>';
  let d;
  try{d=await api('/api/activity/'+encodeURIComponent(id))}
- catch(err){$('dbody').innerHTML='<p class="sub">No se pudo cargar el entrenamiento.</p>';return}
+ catch(err){if(seq===detailSeq)$('dbody').innerHTML='<p class="sub">No se pudo cargar el entrenamiento.</p>';return}
+ if(seq!==detailSeq)return; // otra actividad pedida después manda
  const f=d.fields||{},strength=/weight|strength|gym/i.test(f.type||''),swim=isSwim(f.type);
  const date=(f.start_date_local||'').slice(0,10);
  $('dtitle').textContent='Entrenamiento';
@@ -1978,7 +2018,7 @@ async function detail(id){
 }
 
 const calState={mode:'month',cursor:new Date(),cache:{}};
-const dsOf=d=>d.toISOString().slice(0,10);
+const dsOf=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 async function calData(year){
  if(!calState.cache[year]){
   const d=await api('/api/calendar?year='+year);
@@ -2018,7 +2058,7 @@ async function loadCal(){
   tabLoaded.calendario=false;
   const wait=scheduleRetry('cal',loadCal,e);
   try{await loadCalInner(calLocalCopy()||{activities:[],events:[],wellness:[]},
-   isRateErr(e)?'Intervals está limitando · reintentando '+retryInText(wait)+'.'
+   isRateErr(e)?waitHtml().replace(/<[^>]+>/g,'')
     :'No se pudo cargar el calendario.')}catch(_){}
  }
 }
@@ -2089,8 +2129,10 @@ async function loadCalInner(dataOverride,notice){
  document.querySelectorAll('[data-date]').forEach(el=>el.onclick=e=>{if(e.target.closest('[data-event],[data-day],button'))return;calState.cursor=new Date(el.dataset.date+'T12:00:00');calState.mode='day';loadCal()});
 }
 document.querySelectorAll('#cmode button').forEach(b=>b.onclick=()=>{calState.mode=b.dataset.m;loadCal()});
-$('cprev').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMonth(c.getMonth()-1):c.setDate(c.getDate()-(calState.mode==='week'?7:1));loadCal()};
-$('cnext').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMonth(c.getMonth()+1):c.setDate(c.getDate()+(calState.mode==='week'?7:1));loadCal()};
+const calShiftMonth=n=>{const c=calState.cursor;const day=c.getDate();c.setDate(1);c.setMonth(c.getMonth()+n);
+ const last=new Date(c.getFullYear(),c.getMonth()+1,0).getDate();c.setDate(Math.min(day,last))};
+$('cprev').onclick=()=>{const c=calState.cursor;calState.mode==='month'?calShiftMonth(-1):c.setDate(c.getDate()-(calState.mode==='week'?7:1));loadCal()};
+$('cnext').onclick=()=>{const c=calState.cursor;calState.mode==='month'?calShiftMonth(1):c.setDate(c.getDate()+(calState.mode==='week'?7:1));loadCal()};
 $('ctoday').onclick=()=>{calState.cursor=new Date();loadCal()};
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
@@ -2098,7 +2140,9 @@ const tabLoaded={};
 function ensureTab(v){
  // Carga progresiva: cada pestaña pide sus datos al abrirla, no todas a la
  // vez compitiendo al arrancar (causa de la lentitud general).
- if(tabLoaded[v])return;tabLoaded[v]=true;
+ if(tabLoaded[v])return;
+ if(!localStorage.getItem('panel_token'))return;
+ tabLoaded[v]=true;
  if(v==='hoy'||v==='graficas'||v==='perfil')loadInsights();
  if(v==='graficas')loadRacePrep();
  if(v==='calendario')loadCal();
@@ -2113,7 +2157,7 @@ function showView(v){ensureTab(v);document.body.classList.toggle('chat-on',v==='
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
 function openHashView(){const v=(location.hash||'').replace('#','');
  if(['hoy','graficas','entrenos','calendario','chat','perfil'].includes(v))showView(v)}
-addEventListener('hashchange',openHashView);openHashView();
+addEventListener('hashchange',openHashView);
 
 // Auditoría de solapes en navegador real: ejecuta auditOverlaps() en la
 // consola (ideal a ~390px de ancho, en cada pestaña y en el detalle).
@@ -2477,7 +2521,7 @@ async function saveEvent(){
      ...(e.rawMode?{raw_description:e.raw}:{blocks:e.blocks})}:{})};
   await evApi(e.id?'/api/events/'+encodeURIComponent(e.id):'/api/events',
    e.id?'PUT':'POST',payload);
-  showEvSheet(false);calState.cache={};await load();
+  showEvSheet(false);calState.cache={};await load();if(!$('view-calendario').hidden)await loadCal();
  }catch(err){
   $('evErr').textContent=err.message;btn.disabled=false;
   btn.textContent=e.id?'Guardar cambios':'Crear evento';
@@ -2487,7 +2531,7 @@ async function deleteEvent(){
  if(!confirm('¿Borrar este evento del calendario?'))return;
  try{
   await evApi('/api/events/'+encodeURIComponent(evEd.id),'DELETE');
-  showEvSheet(false);calState.cache={};await load();
+  showEvSheet(false);calState.cache={};await load();if(!$('view-calendario').hidden)await loadCal();
  }catch(err){$('evErr').textContent=err.message}
 }
 document.addEventListener('click',ev=>{
@@ -2500,6 +2544,7 @@ $('evBackdrop').onclick=()=>showEvSheet(false);
 
 // ── Chat de entrenador ────────────────────────────────────────────────────────
 let chatState=null,chatConvId=null,chatLoaded=false,ctxEditId=null,chatSending=false;
+openHashView(); // tras inicializar el chat: #chat en frío no queda en TDZ
 let pendingPhotos=[]; // {name,media_type,data,thumb:{media_type,data},preview}
 const chatApi=async(path,opts={})=>{
  const ctrl=new AbortController();
@@ -2582,7 +2627,7 @@ async function loadChat(force){
   if(local&&!local.error){d=local}
   else{chatLoaded=false;tabLoaded.chat=false;
    $('chatMsgs').innerHTML='<div class="chat-empty">'
-    +(d.rate_limited||d.status===429?waitHtml(wait)
+    +(d.rate_limited||d.status===429?waitHtml()
      :'<p class="sub">No se pudo cargar el chat. <button type="button" class="ghost" onclick="loadChat(true)">Reintentar</button></p>')
     +'</div>';return}}
  if(d.rate_limited)scheduleRetry('chat',()=>loadChat(true),{retryAfterMs:d.retry_after_ms});
@@ -2654,6 +2699,10 @@ async function sendChat(){
   refreshChatMeta();
  }else{
   $('chatMsg').textContent=cap(r.error||'Algo ha fallado. Prueba de nuevo.');
+  // Devuelve texto y fotos al compositor: nada se pierde al fallar.
+  if(!ta.value)ta.value=text;
+  if(photos.length&&!pendingPhotos.length){pendingPhotos=photos}
+  syncComposer();
   if(r.paused)loadChat(true);
  }
  ta.focus();

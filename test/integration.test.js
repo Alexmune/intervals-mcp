@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.62.0");
+  assert.equal(h.version, "7.63.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -241,7 +241,7 @@ test("create_events / update_event conserva la hora / delete_event", async () =>
   assert.match(moved.text, /actualizado/);
   assert.equal(ev.start_date_local, `${day(6)}T07:30:00`, "debe conservar la hora original");
   const deleted = await callTool("delete_event", { event_id: String(ev.id) });
-  assert.match(deleted.text, /deleted/);
+  assert.match(deleted.text, /borrado/);
   assert.ok(!mock.state.events.find(e => e.id === ev.id));
 });
 
@@ -1556,6 +1556,8 @@ test("v7.52: histórico solo carreras, semanas numeradas, hero íntegro y VO2má
       category: "RACE_B", start_date_local: `${day(-60)}T09:00:00`,
       distance: 21097, moving_time: 5400, description: "" });
   mock.state.activities.push(mk("prep-half-race", -60, "Rodaje de ejemplo", 21.1, 5400));
+  await fetch(`${base}/api/race-prep/notes`, { method: "POST", headers: auth,
+    body: JSON.stringify({ date: day(-60), notes: "" }) }); // invalida caché v7.63
   const prep = await (await fetch(`${base}/api/race-prep`, { headers: auth })).json();
   assert.ok(!prep.candidates.some(c => c.date === day(-5)),
     "la tirada larga no es candidata al histórico");
@@ -1588,6 +1590,8 @@ test("v7.53: histórico sin detección por nombre, solo modo carrera y notas", a
     mk("prep-named-2", -9, "Carrera de mañana", 30, 9000),
     mk("prep-named-3", -10, "Carrera de tarde", 10, 3000),
     mk("prep-named-4", -11, "Media maratón de ejemplo sin marcar", 21.1, 5400));
+  await fetch(`${base}/api/race-prep/notes`, { method: "POST", headers: auth,
+    body: JSON.stringify({ date: day(-60), notes: "" }) }); // invalida caché v7.63
   let prep = await (await fetch(`${base}/api/race-prep`, { headers: auth })).json();
   for (const off of [-8, -9, -10, -11])
     assert.ok(!prep.candidates.some(c => c.date === day(off)),
@@ -1870,7 +1874,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.62.0");
+  assert.equal(health.version, "7.63.0");
   mock.state.fail.length = 0;
 });
 
@@ -2078,7 +2082,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.62.0");
+    assert.equal(health.version, "7.63.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2131,4 +2135,49 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     const health = await (await fetch(`${c.baseX}/health`)).json();
     assert.equal(health.intervals.quota.low_daily, true, "health avisa cuota diaria");
   } finally { c.childX.kill(); await mockC.close(); }
+});
+
+test("v7.63 auditoría: cuenta atrás única, calendario local, sin tope 65 s", async () => {
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  assert.match(html, /rateNoticeUntil/, "una sola cuenta atrás");
+  assert.match(html, /data-rate-wait/, "tarjetas con la misma cuenta");
+  assert.doesNotMatch(html, /65000|65 ?\* ?1000/, "sin tope de 65 s al reintentar");
+  assert.match(html, /const dsOf=d=>d\.getFullYear\(\)/, "fecha local, no UTC");
+  assert.doesNotMatch(html, /dsOf.*toISOString/, "dsOf no usa toISOString");
+  const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  assert.match(srv, /chatstore2/, "chat con doble buffer");
+  assert.match(srv, /30 \* 60 \* 1000/, "push cada 30 min");
+  assert.match(srv, /app-shell-v1/, "service worker cachea el shell");
+});
+
+test("v7.63: create_events idempotente al reintentar e isError en fallos", async () => {
+  const ev = { date: day(12), name: "Auditoría duplicado", type: "Run", duration_mins: 30 };
+  const first = await callTool("create_events", { events: [ev] });
+  assert.match(first.text, /1 eventos creados/);
+  const again = await callTool("create_events", { events: [ev] });
+  assert.match(again.text, /duplicado|ya exist/i);
+  assert.equal(mock.state.events.filter(e => e.name === "Auditoría duplicado").length, 1);
+  const bad = await callTool("get_mp_trend", { target_pace: "4:99" });
+  assert.ok(bad.isError || bad.error || /❌|válid/i.test(bad.text), `ritmo imposible rechazado: ${bad.text}`);
+});
+
+test("v7.63: umbral con duraciones iguales no da NaN", async () => {
+  const { text } = await callTool("analyze_threshold_test", {
+    efforts: [
+      { activity_id: "test-short", duration_secs: 600, distance_m: 2600 },
+      { activity_id: "test-long", duration_secs: 600, distance_m: 2650 },
+    ],
+  });
+  assert.doesNotMatch(text, /NaN|Infinity/);
+});
+
+test("v7.63: histórico con caché de resultado, segunda vez sin pedir", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  await fetch(`${base}/api/race-prep`, auth).then(r => r.json());
+  const reqs = mock.requests.length;
+  const second = await fetch(`${base}/api/race-prep`, auth);
+  assert.equal(second.status, 200);
+  await second.json();
+  assert.equal(mock.requests.length, reqs, "segunda lectura del histórico sin peticiones");
 });
