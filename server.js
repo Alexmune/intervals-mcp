@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.51.0";
+const VERSION    = "7.52.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3481,7 +3481,7 @@ function createServer() {
     async ({ race_date, weeks = 18 }) => {
       try {
         const { candidates, summary, note } = await racePrepData(race_date || null, weeks);
-        if (!summary) return { content: [{ type: "text", text: "No hay ninguna carrera pasada registrada (actividad larga o evento de carrera) para construir el histórico. Pasa race_date si la carrera consta con otra fecha." }] };
+        if (!summary) return { content: [{ type: "text", text: "No hay ninguna carrera pasada registrada (evento en modo carrera ya disputado o actividad de carrera) para construir el histórico. Pasa race_date si la carrera consta con otra fecha." }] };
         const others = candidates.filter(c => c.date !== summary.race_date)
           .map(c => `${c.date} ${c.name}${c.km ? ` (${c.km} km)` : ""}`).join(" · ");
         const text = racePrepText(summary, note)
@@ -3798,24 +3798,39 @@ function racePrepSummary(acts, wl, raceDate, weeks = 18) {
     weekly,
   };
 }
-// Carreras pasadas candidatas: actividades largas de running y eventos de
-// carrera ya pasados. Por defecto manda el maratón más reciente.
+// Carreras pasadas candidatas: SOLO carreras, no cualquier tirada larga.
+// Entra una fecha si hay un evento marcado como carrera (modo carrera,
+// categoría RACE_A/B/C) ya disputado con su actividad de running ese día, o
+// una actividad clasificada como carrera (categoría RACE* o nombre de
+// carrera: maratón, media maratón, 10K, «… Carrera»). Una carrera futura
+// marcada en el calendario no entra hasta que se corre y tiene actividad.
 function racePrepCandidates(acts, events, ref) {
-  const byDate = new Map();
+  const runsByDate = new Map();
   for (const a of acts || []) {
     const d = actDate(a);
-    if (!isRun(a) || d >= ref || (a.distance || 0) < 18000) continue;
-    const prev = byDate.get(d);
-    if (!prev || (a.distance || 0) > prev.km * 1000)
-      byDate.set(d, { date: d, name: a.name || "Carrera",
-        km: Math.round((a.distance || 0) / 100) / 10, source: "actividad" });
+    if (!isRun(a) || d > ref) continue;
+    const prev = runsByDate.get(d);
+    if (!prev || (a.distance || 0) > (prev.distance || 0)) runsByDate.set(d, a);
   }
+  const byDate = new Map();
+  const add = (date, name, act, source) => {
+    if (!date || date > ref || !act) return;
+    const km = act.distance ? Math.round(act.distance / 100) / 10 : null;
+    const prev = byDate.get(date);
+    if (!prev || (km || 0) > (prev.km || 0))
+      byDate.set(date, { date, name: name || act.name || "Carrera", km, source });
+  };
   for (const e of events || []) {
     const d = (e.start_date_local || e.date || "").slice(0, 10);
-    if (!d || d >= ref || !/^RACE/.test(e.category || "")) continue;
-    if (!byDate.has(d))
-      byDate.set(d, { date: d, name: e.name || "Carrera",
-        km: e.distance ? Math.round(e.distance / 100) / 10 : null, source: "calendario" });
+    if (!/^RACE/.test(String(e.category || "").toUpperCase())) continue;
+    add(d, e.name, runsByDate.get(d), "modo carrera");
+  }
+  for (const a of acts || []) {
+    const d = actDate(a);
+    if (!isRun(a) || d > ref) continue;
+    const isRace = /^RACE/.test(String(a.category || "").toUpperCase())
+      || classifySession({ name: a.name, type: a.type, category: a.category }) === "race";
+    if (isRace) add(d, a.name, a, "carrera");
   }
   return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
 }
@@ -3823,6 +3838,7 @@ let racePrepCache = null; // {key, at, value} — resumen para el chat, 10 min
 async function racePrepData(raceDate = null, weeks = 18) {
   const ref = today();
   const lookback = addDays(ref, -730);
+  dataCache.del(k => k.startsWith("acts:")); // candidatos siempre frescos
   const [acts, events] = await Promise.all([
     listActivities(lookback, ref),
     callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: lookback, newest: ref })}`).catch(() => []),
@@ -4215,28 +4231,48 @@ function profileSectionsMeta() {
 // fuente. Sin clave o sin respuesta: último valor conocido en memoria o
 // "sin datos", nunca inventado ni leído de Intervals.
 let garminProfileCache = null;
-async function garminProfile() {
-  if (!process.env.GARMIN_API_KEY)
-    return garminProfileCache || { status: "sin_clave", vo2max: null, hrv_baseline: null };
+// La gráfica de VO2máx sale del wellness de Intervals, donde Garmin
+// sincroniza su VO2máx; la Personal API de Garmin, en cambio, no siempre lo
+// devuelve en el resumen diario (o lo devuelve con otro campo). Por eso la
+// fila del perfil buscaba solo en la Personal API y decía «sin datos»
+// habiendo gráfica. Reserva honesta: último VO2máx de esa misma serie,
+// etiquetado «Garmin vía Intervals» con su fecha.
+async function latestWellnessVo2() {
   try {
-    const g = await fetchGarminSummary(14, today());
-    const hrv = [...(g.hrv || [])].reverse()
-      .find(x => x.baseline || x.media_semanal != null) || null;
-    const vo2 = [...(g.diario || [])].reverse().find(x => x.vo2max > 0) || null;
-    const out = { status: "ok", source: "Garmin",
-      vo2max: vo2 ? vo2.vo2max : garminProfileCache?.vo2max ?? null,
-      vo2max_date: vo2 ? vo2.fecha : garminProfileCache?.vo2max_date ?? null,
-      hrv_baseline: hrv?.baseline ?? garminProfileCache?.hrv_baseline ?? null,
-      hrv_weekly_avg: hrv?.media_semanal ?? garminProfileCache?.hrv_weekly_avg ?? null,
-      hrv_status: hrv?.estado ?? garminProfileCache?.hrv_status ?? null,
-      hrv_date: hrv ? hrv.fecha : garminProfileCache?.hrv_date ?? null };
-    if (out.vo2max != null || out.hrv_baseline) garminProfileCache = out;
-    return out;
-  } catch (_) {
-    return garminProfileCache
-      ? { ...garminProfileCache, status: "ultimo_conocido" }
-      : { status: "sin_datos", vo2max: null, hrv_baseline: null };
+    const to = today();
+    const wl = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(to, -180), newest: to })}`), "wellness");
+    const row = [...wl].reverse().find(w => w.vo2max > 0);
+    return row ? { vo2max: row.vo2max, vo2max_date: row.id } : null;
+  } catch (_) { return null; }
+}
+async function garminProfile() {
+  let out = garminProfileCache
+    ? { ...garminProfileCache, status: "ultimo_conocido" }
+    : { status: process.env.GARMIN_API_KEY ? "sin_datos" : "sin_clave",
+        vo2max: null, vo2max_source: null, vo2max_date: null, hrv_baseline: null };
+  if (process.env.GARMIN_API_KEY) {
+    try {
+      const g = await fetchGarminSummary(14, today());
+      const hrv = [...(g.hrv || [])].reverse()
+        .find(x => x.baseline || x.media_semanal != null) || null;
+      const vo2 = [...(g.diario || [])].reverse().find(x => x.vo2max > 0) || null;
+      out = { status: "ok", source: "Garmin",
+        vo2max: vo2 ? vo2.vo2max : garminProfileCache?.vo2max ?? null,
+        vo2max_source: vo2 ? "Garmin" : garminProfileCache?.vo2max_source ?? null,
+        vo2max_date: vo2 ? vo2.fecha : garminProfileCache?.vo2max_date ?? null,
+        hrv_baseline: hrv?.baseline ?? garminProfileCache?.hrv_baseline ?? null,
+        hrv_weekly_avg: hrv?.media_semanal ?? garminProfileCache?.hrv_weekly_avg ?? null,
+        hrv_status: hrv?.estado ?? garminProfileCache?.hrv_status ?? null,
+        hrv_date: hrv ? hrv.fecha : garminProfileCache?.hrv_date ?? null };
+    } catch (_) { /* se queda el último conocido o sin datos */ }
   }
+  if (out.vo2max == null) {
+    const fb = await latestWellnessVo2();
+    if (fb) out = { ...out, ...fb, vo2max_source: "Garmin vía Intervals" };
+  }
+  if (!process.env.GARMIN_API_KEY) out.status = "sin_clave";
+  if (out.vo2max != null || out.hrv_baseline) garminProfileCache = out;
+  return out;
 }
 function garminProfileLines(g) {
   if (!g || (g.vo2max == null && !g.hrv_baseline))
@@ -4244,7 +4280,7 @@ function garminProfileLines(g) {
             "- HRV basal (Garmin): sin datos de Garmin"];
   const stale = g.status === "ultimo_conocido" ? ", último valor conocido" : "";
   return [
-    `- VO2máx (Garmin${g.vo2max_date ? `, ${g.vo2max_date}` : ""}${stale}): ${g.vo2max ?? "sin datos de Garmin"}`,
+    `- VO2máx (${g.vo2max_source || "Garmin"}${g.vo2max_date ? `, ${g.vo2max_date}` : ""}${stale}): ${g.vo2max ?? "sin datos de Garmin"}`,
     `- HRV basal (Garmin${g.hrv_date ? `, ${g.hrv_date}` : ""}${stale}): ${g.hrv_baseline || "sin datos de Garmin"}`
       + (g.hrv_weekly_avg != null ? ` · media semanal ${g.hrv_weekly_avg}` : "")
       + (g.hrv_status ? ` · estado ${g.hrv_status}` : ""),

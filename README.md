@@ -63,6 +63,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.52.0
+
+- **Histórico solo de carreras**: el desplegable del histórico de preparación muestra únicamente carreras —eventos en modo carrera (RACE_A/B/C) ya disputados con su actividad, y actividades clasificadas como carrera—, no cualquier tirada larga. Una carrera futura marcada no entra hasta que se corre.
+- **Semanas numeradas en la gráfica del histórico**: el eje de km semanales va numerado de la semana 1 a la 18, sin fechas solapadas.
+- **Hero de Hoy siempre íntegro**: el círculo de Body Battery ya no se descuadra a veces; el panel no hereda la animación de entrada ni se rompe en dos filas en móvil.
+- **VO2máx en Perfil con fuente honesta**: si la Personal API de Garmin no devuelve el VO2máx, se usa el último valor de la serie que alimenta la gráfica (Garmin sincronizado en Intervals), etiquetado «Garmin vía Intervals» con su fecha, en vez de «Sin datos de Garmin» habiendo gráfica.
+
 ## Novedades v7.51.0
 
 - **Notas del histórico que crecen con su contenido**: el campo de notas y lecciones del histórico de preparación se ajusta a la cantidad de texto al abrir y al teclear, igual que los campos del perfil, sin scroll interno.
