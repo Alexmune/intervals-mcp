@@ -316,6 +316,17 @@ check(html.indexOf('id="view-perfil"') < html.indexOf('id="best"')
 check(html.includes("data-best-act") && html.includes("detail(el.dataset.bestAct)"),
   "Cada mejor marca debe seguir enlazando a su actividad de origen");
 
+// v7.52: hero íntegro, semanas numeradas y VO2máx con fuente.
+check(/#hero\{[^}]*animation:none!important;transform:none!important;[^}]*flex-wrap:nowrap/.test(html)
+  && html.includes("#hero .meta{flex-basis:auto")
+  && html.includes("#hero .ringwrap{flex:0 0 auto}"),
+  "El hero de Hoy debe verse siempre íntegro: sin animación heredada, anillo y texto en una fila");
+check(html.includes("labels:s.weekly.map((w,i)=>String(i+1))")
+  && !html.includes("labels:s.weekly.map(w=>w.week.slice(5))"),
+  "La gráfica del histórico numera las semanas 1..18, sin fechas solapadas");
+check(html.includes("g.vo2max_source||'Garmin'"),
+  "La fila de VO2máx del perfil debe mostrar su fuente real");
+
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
   "Falta auditOverlaps() en la app para la comprobación en navegador real");
