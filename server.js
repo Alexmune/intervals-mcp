@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.44.0";
+const VERSION    = "7.45.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3705,7 +3705,14 @@ function riskPanel(acts, wl, ref) {
   return { level, score: Math.round(score * 10) / 10, reasons,
     metrics: { monotony: foster.monotony != null ? Math.round(foster.monotony * 100) / 100 : null,
       strain: foster.strain != null ? Math.round(foster.strain) : null,
-      weekly_load: Math.round(foster.total), rest_streak_days: streak,
+      strain_prev: fosterPrev.strain != null ? Math.round(fosterPrev.strain) : null,
+      strain_change_pct: foster.strain != null && fosterPrev.strain > 0
+        ? Math.round((foster.strain / fosterPrev.strain - 1) * 100) : null,
+      weekly_load: Math.round(foster.total),
+      weekly_load_prev: Math.round(fosterPrev.total),
+      weekly_load_change_pct: fosterPrev.total > 0
+        ? Math.round((foster.total / fosterPrev.total - 1) * 100) : null,
+      rest_streak_days: streak,
       longest_km: curW.longest_km, longest_share_pct: curW.share_pct,
       tsb: tsb != null ? Math.round(tsb * 10) / 10 : null,
       ramp_rate: fit?.rampRate != null ? Math.round(Number(fit.rampRate) * 10) / 10 : null },
@@ -3937,12 +3944,6 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
       })),
       goals: goalsCountdown(appProfile,
         toArray(futureData, "events").filter(e => String(e.category || "").toUpperCase().startsWith("RACE")), d),
-      compare_activities: acts.slice().sort((a, b) => actDate(b).localeCompare(actDate(a))).slice(0, 60).map(a => ({
-        id: a.id, date: actDate(a), name: a.name || a.type || "Actividad", type: a.type || "",
-        km: a.distance ? a.distance / 1000 : null, moving_time: a.moving_time ?? null,
-        pace_secs: a.average_speed > 0 ? Math.round((isSwimType(a.type) ? 100 : 1000) / a.average_speed) : null,
-        hr: a.average_heartrate ?? null, cadence: a.average_cadence ?? null,
-        load: loadOf(a) || null, elevation_gain: a.total_elevation_gain ?? null })),
       pain: parsePainRecords(wl).filter(p => p.date > addDays(d, -days)),
       reviewed_ids: [...new Set(wl.flatMap(w => [...String(w.comments || "").matchAll(/\[review\] activity=([A-Za-z0-9_-]+)/g)].map(m => m[1])))],
       profile: cfg ? { max_hr: cfg.max_hr ?? null, lthr: cfg.lthr ?? null, cs_pace: cfg.threshold_pace ? fmtPace(cfg.threshold_pace) : null,
@@ -4587,25 +4588,6 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
     };
     const wl = toArray(wData, "wellness");
     const pain = parsePainRecords(wl);
-    // Eficiencia aeróbica histórica: deriva de las tiradas largas recientes
-    // donde el cálculo es fiable (mismo criterio que el detalle v7.41.0).
-    const longRuns = acts.filter(a => isRun(a) && !a.trainer && a.type !== "VirtualRun"
-      && ((a.moving_time || 0) >= 5400 || (a.distance || 0) >= 15000)
-      && !(a.elapsed_time && a.moving_time && a.elapsed_time > a.moving_time * 1.15))
-      .sort((a, b) => actDate(a).localeCompare(actDate(b))).slice(-12);
-    const aerobicHistory = (await Promise.all(longRuns.map(async a => {
-      try {
-        const st = await fetchStreams(a.id);
-        if (!st?.hr?.some(v => v > 60)) return null;
-        const dec = computeDecoupling({ ...st, vel: gapVelocity(st.vel, st.dist, st.alt) });
-        if (!dec) return null;
-        return { activity_id: a.id, name: a.name || a.type || "Tirada larga", date: actDate(a),
-          km: a.distance ? Math.round(a.distance / 100) / 10 : null,
-          decoupling_pct: Math.round(dec.decoupling * 10) / 10,
-          first_pace: dec.first.pace, first_hr: dec.first.hr,
-          second_pace: dec.second.pace, second_hr: dec.second.hr };
-      } catch (_) { return null; }
-    }))).filter(Boolean);
     const foster = fosterMetrics(acts, d);
     const events = toArray(eData, "events").filter(e => (e.start_date_local || "").slice(0, 10) <= d);
     const zoneSecs = [0, 0, 0, 0, 0, 0, 0];
@@ -4641,7 +4623,6 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
       risk_panel: riskPanel(acts, wl, d),
       sleep_debt: { nights: wl.filter(w => w.sleepSecs > 0 && w.id > addDays(d, -7) && w.id <= d)
           .map(w => ({ date: w.id, h: Math.round(w.sleepSecs / 360) / 10 })) },
-      aerobic_history: aerobicHistory,
       charts: (() => {
         const runs = acts.filter(isRun);
         const wk = (date) => { const x = new Date(date + "T12:00:00Z"); const dow = (x.getUTCDay() + 6) % 7; x.setUTCDate(x.getUTCDate() - dow); return x.toISOString().slice(0, 10); };
