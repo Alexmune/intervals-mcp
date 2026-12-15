@@ -17,12 +17,16 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.45.0";
+const VERSION    = "7.46.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
 const RACE_NAME  = (process.env.RACE_NAME || "").trim() || null;
 const INTERVALS_TIMEOUT_MS = Math.max(100, Number(process.env.INTERVALS_TIMEOUT_MS) || 25000);
+// Última lectura correcta de cada fuente (epoch ms), para el indicador
+// "actualizado hace X" de la app. Solo se sella cuando la fuente responde
+// bien; si falla, se conserva la hora anterior (o null si nunca respondió).
+const lastFetchAt = { garmin: null, intervals: null };
 
 if (!API_KEY || !ATHLETE_ID) {
   console.error("❌ Missing INTERVALS_API_KEY or INTERVALS_ATHLETE_ID");
@@ -71,6 +75,7 @@ async function callIntervals(path, method = "GET", body = null) {
     }
     releaseSlot();
     if (res.ok) {
+      if (method === "GET") lastFetchAt.intervals = Date.now();
       const text = await res.text();
       if (!text || text.trim() === "") return {};
       return JSON.parse(text);
@@ -1182,6 +1187,7 @@ async function fetchGarminSummary(days, to) {
     get(`/usersummary-service/v2/dailysummaries?startDate=${from}&endDate=${to}`),
     get(`/hrv-service/hrv/daily/${from}/${to}`),
   ]);
+  if ([sleep, battery, daily, hrv].some(v => v && !v.error)) lastFetchAt.garmin = Date.now();
   const arr = (v) => Array.isArray(v) ? v : (v?.dailySleepDTOs || v?.sleepSummaries || v?.hrvSummaries || v?.data || []);
   const hm = (sec) => { if (sec == null) return null; const t = Math.round(sec / 60);
     return `${Math.floor(t / 60)}h${String(t % 60).padStart(2, "0")}`; };
@@ -3918,7 +3924,12 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
       .filter(e => e.date).sort((a, b) => a.date.localeCompare(b.date));
     const todayEv = events.find(e => e.date === d);
     let garmin = null;
+    const garminBefore = lastFetchAt.garmin;
     try { garmin = await fetchGarminSummary(2, d); } catch (_) {}
+    // Honesto: "ok" solo si esta carga leyó Garmin bien; sin clave o con
+    // error se dice, y la hora mostrada es la de la última lectura buena.
+    const garminStatus = !process.env.GARMIN_API_KEY ? "sin_clave"
+      : lastFetchAt.garmin && lastFetchAt.garmin !== garminBefore ? "ok" : "error";
     const readiness = assessReadiness({ d, wl, sessionType: classifySession(todayEv || {}), yRpe: null, garmin });
     const garminToday = garmin ? {
       body_battery_pct: garmin.body_battery?.find(x => x.fecha === d)?.actual_pct ?? null,
@@ -3931,6 +3942,12 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     const cur = weeks[weeks.length - 1] || { km: 0, runs: 0 };
     res.json({
       version: VERSION, date: d, readiness, garmin: garminToday,
+      updated: {
+        garmin_at: lastFetchAt.garmin ? new Date(lastFetchAt.garmin).toISOString() : null,
+        intervals_at: lastFetchAt.intervals ? new Date(lastFetchAt.intervals).toISOString() : null,
+        garmin_status: garminStatus,
+        fetched_at: new Date().toISOString(),
+      },
       today: { hrv: todayW.hrv ?? null, restingHR: todayW.restingHR ?? null, sleepSecs: todayW.sleepSecs ?? null, weight: todayW.weight ?? null },
       hrv_baseline: hrvHist.length ? { mean: mean(hrvHist), sd: stdev(hrvHist) || 0 } : null,
       fitness: { ctl: fit.ctl ?? null, atl: fit.atl ?? null, tsb: fit.ctl != null && fit.atl != null ? fit.ctl - fit.atl : null },

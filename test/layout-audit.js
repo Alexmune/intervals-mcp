@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.45.0).
+// Auditoría automática de solapes (v7.46.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -179,10 +179,18 @@ check(html.includes('body:not([data-view="graficas"]) #cfgBtn{display:none!impor
   "El ⚙ debe estar oculto por CSS fuera de Gráficas");
 check(html.includes("document.body.dataset.view=v"),
   "showView debe marcar la pestaña activa en body[data-view]");
-// Botón de nuevo evento compacto con target razonable.
-const newEvH = px(/\.new-event-btn\{min-height:(\d+)px/);
-check(newEvH != null && newEvH >= 36 && newEvH <= 40,
-  `El botón Nuevo evento debe ser compacto (36-40px, hay ${newEvH})`);
+// Botón de nuevo evento compacto con target razonable y aire alrededor:
+// la última regla .new-event-btn manda (v7.46: 36px fijos, más pequeño que
+// en v7.45) y .cal-head lleva margen inferior para no casi tocar la fila
+// de navegación del mes; su h2 sin margen para no inflar la cabecera.
+const newEvRules = [...html.matchAll(/\.new-event-btn\{min-height:(\d+)px/g)];
+const newEvH = newEvRules.length ? Number(newEvRules[newEvRules.length - 1][1]) : null;
+check(newEvH != null && newEvH >= 34 && newEvH <= 38,
+  `El botón Nuevo evento debe ser compacto (34-38px, hay ${newEvH})`);
+check(html.includes(".new-event-btn{min-height:36px;height:36px;padding:5px 11px"),
+  "El botón Nuevo evento debe quedar en 36px con padding compacto (v7.46)");
+check(html.includes(".cal-head{margin-bottom:10px}") && html.includes(".cal-head h2{margin:0}"),
+  "La cabecera del calendario debe dejar aire antes de la fila del mes");
 check((html.match(/new-event-btn/g) || []).length >= 3,
   "El botón Nuevo evento compacto debe usarse en Calendario y Entrenos");
 // Frescura visual en Hoy: palabra y color, sin chip TSB numérico.
@@ -191,6 +199,26 @@ check(html.includes("function freshnessState") && html.includes("Frescura <b>")
   "Hoy debe mostrar la frescura con palabra (Fresco/Cargado…), no el TSB suelto");
 check(!html.includes("'<span class=\"chip\">TSB <b>'"),
   "El chip TSB numérico de Hoy debe desaparecer");
+
+// v7.46: frescura fuera de carga y riesgo (quedan las otras cuatro +
+// molestias), dato TSB numérico de vuelta en Forma·Fatiga·Frescura y
+// palabra visual solo en el hero de Hoy; indicador de actualización en
+// la cabecera, discreto y truncado, sin fila propia que empuje el panel.
+check(!html.includes("riskMetric('Frescura'"),
+  "La frescura debe salir del panel de carga y riesgo (v7.46)");
+for (const metric of ["Monotonía", "Tensión", "Carga 7 días", "Sin descanso"])
+  check(html.includes(`riskMetric('${metric}'`),
+    `Carga y riesgo debe conservar la métrica ${metric}`);
+check(html.includes("'CTL · ATL · TSB'") && html.includes("Math.round(f.tsb)"),
+  "Forma · Fatiga · Frescura debe mostrar el dato TSB numérico");
+check(!html.includes("'CTL · ATL · Estado de frescura'"),
+  "La tarjeta Forma · Fatiga · Frescura ya no sustituye el dato por la palabra");
+check(html.includes('id="updatedAt"') && html.includes("function renderUpdated")
+  && html.includes(".updated-at{margin-top:3px"),
+  "Falta el indicador discreto de última actualización en la cabecera");
+check(html.includes("Garmin actualizado") && html.includes("Garmin no respondió")
+  && html.includes("Intervals actualizado"),
+  "El indicador debe etiquetar la fuente y decir si Garmin no respondió");
 
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
