@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.57.0");
+  assert.equal(h.version, "7.58.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1794,4 +1794,20 @@ test("v7.57: fuera la gráfica Sueño 7 días repetida", async () => {
     { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   assert.ok(dash.charts && !("sleep" in dash.charts),
     "el servidor ya no manda el dato huérfano de esa gráfica");
+});
+
+test("v7.58: insights con caché y cliente con timeout/error", async () => {
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ["AbortController", "insights_cache", "function renderInsights",
+      "No se pudo cargar.", "Reintentar", "La petición tarda demasiado.",
+      "function ensureTab", "tabLoaded", "No se pudo cargar el calendario.",
+      "No se pudo cargar el chat."])
+    assert.ok(page.includes(needle), `falta en la página: ${needle}`);
+  const a = await (await fetch(`${base}/api/insights`,
+    { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  const t0 = Date.now();
+  const b = await (await fetch(`${base}/api/insights`,
+    { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.ok(Date.now() - t0 < 2000, "la segunda llamada sale de la caché del servidor");
+  assert.deepEqual(b.predictions, a.predictions, "mismas predicciones desde caché");
 });
