@@ -18,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.59.0";
+const VERSION    = "7.60.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -112,15 +112,43 @@ function inferPriority(path, method, opts = {}) {
 // recuperación; si vuelve el 429, la ventana se reabre con backoff mayor.
 const COOLDOWN_BASE_MS = Number(process.env.INTERVALS_COOLDOWN_MS) || 60000;
 const COOLDOWN_MAX_MS = Number(process.env.INTERVALS_COOLDOWN_MAX_MS) || 15 * 60000;
-let cooldownUntil = 0, cooldownStreak = 0, cooldownProbe = false;
+let cooldownUntil = 0, cooldownStreak = 0, cooldownProbes = 0;
+let cooldownOpenedAt = 0, lastEssentialProbeAt = 0;
 const intervalsRateLimited = () => Date.now() < cooldownUntil;
+// Sonda esencial: perfil/chat son imprescindibles. Tras un enfriamiento
+// corto se permite UNA lectura de persistencia cada ventana (sin ráfagas):
+// si Intervals ya responde, el enfriamiento se levanta entero; si sigue el
+// 429, se espera otra ventana. Un despliegue en frío no deja sin perfil ni
+// chat hasta 15 minutos.
+const ESSENTIAL_PROBE_MS = Math.max(1000,
+  Number(process.env.INTERVALS_ESSENTIAL_PROBE_MS) || 25000);
+function rateLimitInfo() {
+  const retry = Math.max(0, cooldownUntil - Date.now());
+  return { rate_limited: retry > 0, retry_after_ms: retry,
+    retry_at: retry > 0 ? new Date(cooldownUntil).toISOString() : null };
+}
 function rateLimitError() {
-  const mins = Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 60000));
+  // Con sonda en vuelo el enfriamiento ya expiró: reintento corto, nunca 0
+  // (un 0 hacía que el cliente reintentara en bucle o diera error seco).
+  const retryMs = Math.max(0, cooldownUntil - Date.now()) || 3000;
+  const mins = Math.max(1, Math.ceil(retryMs / 60000));
   const err = new Error(`Intervals está limitando las peticiones (429). ` +
     `Se reintentará en unos ${mins} min; mientras tanto se muestran los datos guardados.`);
   err.rateLimited = true;
-  err.retryAfterMs = Math.max(0, cooldownUntil - Date.now());
+  err.retryAfterMs = retryMs;
   return err;
+}
+// Cuerpo de error de la app: el cliente necesita saber que es el límite y
+// cuándo reintentar solo, sin que haya que pulsar nada.
+function appError(res, err) {
+  const info = rateLimitInfo();
+  const limited = !!(err?.rateLimited || info.rate_limited);
+  return res.status(limited ? 429 : 502).json({
+    error: err?.message || "Error inesperado.",
+    rate_limited: limited,
+    retry_after_ms: err?.retryAfterMs ?? info.retry_after_ms,
+    retry_at: info.retry_at,
+  });
 }
 function parseRetryAfterMs(v) {
   if (!v) return null;
@@ -139,28 +167,39 @@ function openCooldown(retryAfterMs) {
     ? Math.min(Math.max(retryAfterMs, Math.min(COOLDOWN_BASE_MS, COOLDOWN_MAX_MS)), COOLDOWN_MAX_MS)
     : backoff;
   cooldownStreak++;
-  cooldownProbe = false;
+  cooldownProbes = 0;
+  if (Date.now() >= cooldownUntil) cooldownOpenedAt = Date.now();
   cooldownUntil = Math.max(cooldownUntil, Date.now() + duration);
   console.warn(`⏸️ intervals 429: enfriamiento global de ${Math.round(duration / 1000)} s ` +
     `(ventana ${cooldownStreak}); no saldrán peticiones hasta que expire.`);
 }
 // Puerta del breaker: devuelve true si esta petición es la sonda única tras
 // el enfriamiento. Lanza rateLimitError si hay que esperar.
-function cooldownGate() {
+function cooldownGate(path = "", method = "GET") {
   const now = Date.now();
-  if (now < cooldownUntil) throw rateLimitError();
+  if (now < cooldownUntil) {
+    const essential = method === "GET" && isPersistencePath(path);
+    if (essential && now - cooldownOpenedAt >= ESSENTIAL_PROBE_MS
+        && now - lastEssentialProbeAt >= ESSENTIAL_PROBE_MS) {
+      lastEssentialProbeAt = now;
+      return "essential";
+    }
+    throw rateLimitError();
+  }
   if (cooldownUntil > 0) {
-    if (cooldownProbe) throw rateLimitError();
-    cooldownProbe = true;
+    // Sonda de recuperación acotada: hasta 3 lecturas prueban; el resto
+    // espera con reintento corto en vez de error seco.
+    if (cooldownProbes >= 3) throw rateLimitError();
+    cooldownProbes++;
     return true;
   }
   return false;
 }
 function cooldownSuccess(wasProbe) {
-  if (wasProbe) { cooldownUntil = 0; cooldownStreak = 0; cooldownProbe = false; }
+  if (wasProbe) { cooldownUntil = 0; cooldownStreak = 0; cooldownProbes = 0; }
 }
 function cooldownProbeFailed(wasProbe) {
-  if (wasProbe) cooldownProbe = false;
+  if (wasProbe === true) cooldownProbes = Math.max(0, cooldownProbes - 1);
 }
 // Copia de lecturas GET para servir durante el enfriamiento (y caché breve
 // en caliente). La persistencia 2000-* no entra: tiene su propia caché.
@@ -200,12 +239,12 @@ async function callIntervalsRaw(path, method = "GET", body = null, opts = {}) {
   for (let attempt = 0; ; attempt++) {
     if (Date.now() >= deadlineAt)
       throw new Error("Intervals tarda demasiado en responder; inténtalo de nuevo en unos segundos.");
-    let probe = cooldownGate();
+    let probe = cooldownGate(path, method);
     await acquireSlot(priority, deadlineAt, opts._queueRef);
     try {
       // El enfriamiento pudo abrirse mientras esperábamos en cola: en ese
       // caso no se pide nada, aunque ya tengamos hueco.
-      if (!probe) probe = cooldownGate();
+      if (!probe) probe = cooldownGate(path, method);
     } catch (e) { releaseSlot(); throw e; }
     let res = null, text = "", retryWait = 0;
     try {
@@ -4731,7 +4770,7 @@ app.get("/app", requireApp, (_, res) => {
 let dashboardCache = null; // {at, data}
 app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
   if (intervalsRateLimited() && dashboardCache)
-    return res.json({ ...dashboardCache.data, rate_limited: true,
+    return res.json({ ...dashboardCache.data, rate_limited: true, retry_after_ms: rateLimitInfo().retry_after_ms,
       stale_at: new Date(dashboardCache.at).toISOString() });
   try {
     const d = today();
@@ -4779,7 +4818,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     const cur = weeks[weeks.length - 1] || { km: 0, runs: 0 };
     const payload = {
       version: VERSION, date: d, readiness, garmin: garminToday,
-      rate_limited: intervalsRateLimited(),
+      rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
       updated: {
         garmin_at: lastFetchAt.garmin ? new Date(lastFetchAt.garmin).toISOString() : null,
         intervals_at: lastFetchAt.intervals ? new Date(lastFetchAt.intervals).toISOString() : null,
@@ -4806,9 +4845,9 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     res.json(payload);
   } catch (err) {
     if (dashboardCache)
-      return res.json({ ...dashboardCache.data, rate_limited: intervalsRateLimited(),
+      return res.json({ ...dashboardCache.data, rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
         stale_at: new Date(dashboardCache.at).toISOString() });
-    res.status(502).json({ error: err.message });
+    return appError(res, err);
   }
 });
 
@@ -4956,7 +4995,7 @@ app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
     else if (calendarCache.has(year)) {
       const c = calendarCache.get(year);
       return res.json({ ...c.data, partial,
-        rate_limited: intervalsRateLimited(),
+        rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
         stale_at: new Date(c.at).toISOString() });
     }
     res.json(payload);
@@ -4964,10 +5003,10 @@ app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
     if (calendarCache.has(year)) {
       const c = calendarCache.get(year);
       return res.json({ ...c.data, partial: ["límite de Intervals"],
-        rate_limited: intervalsRateLimited(),
+        rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
         stale_at: new Date(c.at).toISOString() });
     }
-    res.status(502).json({ error: err.message });
+    return appError(res, err);
   }
 });
 
@@ -5406,8 +5445,8 @@ app.get("/api/race-prep", requireApp, requireAuth, async (req, res) => {
   try {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || "") ? req.query.date : null;
     const weeks = Math.min(30, Math.max(6, Number(req.query.weeks) || 18));
-    res.json(await racePrepData(date, weeks));
-  } catch (err) { res.status(502).json({ error: err.message }); }
+    res.json({ ...(await racePrepData(date, weeks)), ...rateLimitInfo() });
+  } catch (err) { return appError(res, err); }
 });
 app.post("/api/race-prep/notes", requireApp, requireAuth, async (req, res) => {
   const date = String(req.body?.date || "");
@@ -5427,8 +5466,8 @@ app.get("/api/profile", requireApp, requireAuth, async (req, res) => {
       withDeadline(garminProfile(), 3000,
         garminProfileCache ? { ...garminProfileCache, status: "ultimo_conocido" } : null),
     ]);
-    res.json({ profile, sections: profileSectionsMeta(), garmin });
-  } catch (err) { res.status(502).json({ error: err.message }); }
+    res.json({ profile, sections: profileSectionsMeta(), garmin, ...rateLimitInfo() });
+  } catch (err) { return appError(res, err); }
 });
 app.post("/api/profile", requireApp, requireAuth, async (req, res) => {
   const { clean, error } = validateProfileInput(req.body?.profile ?? req.body);
@@ -5585,7 +5624,7 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
     return insightsCache.promise;
   };
   const send = (data) => res.json({ ...data,
-    rate_limited: intervalsRateLimited(),
+    rate_limited: intervalsRateLimited(), retry_after_ms: rateLimitInfo().retry_after_ms,
     stale_at: insightsCache.at ? new Date(insightsCache.at).toISOString() : null });
   try {
     if (insightsCache.data) {
@@ -5609,7 +5648,7 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
         () => reject(new Error("El cálculo tarda demasiado; inténtalo de nuevo en unos segundos.")), 12000)),
     ]);
     send(data);
-  } catch (err) { res.status(502).json({ error: err.message }); }
+  } catch (err) { return appError(res, err); }
 });
 
 // ── Chat de entrenador en la app (v7.33.0, fotos y subpestaña v7.34.0) ──────
@@ -6005,8 +6044,8 @@ app.get("/api/chat/state", requireApp, requireAuth, async (req, res) => {
       conversations: (state.conversations || []).map(convView),
       context_files: (state.context_files || []).map(f => ({ id: f.id, name: f.name,
         chars: (f.content || "").length, updated: f.updated })),
-      summary_chars: (state.summary || "").length });
-  } catch (err) { res.status(502).json({ error: err.message }); }
+      summary_chars: (state.summary || "").length, ...rateLimitInfo() });
+  } catch (err) { return appError(res, err); }
 });
 app.get("/api/chat/conversations/:id", requireApp, requireAuth, async (req, res) => {
   try {
@@ -6014,7 +6053,7 @@ app.get("/api/chat/conversations/:id", requireApp, requireAuth, async (req, res)
     const conv = (state.conversations || []).find(c => c.id === req.params.id);
     if (!conv) return res.status(404).json({ error: "Conversación no encontrada" });
     res.json({ conversation: { ...convView(conv), messages: conv.messages || [] } });
-  } catch (err) { res.status(502).json({ error: err.message }); }
+  } catch (err) { return appError(res, err); }
 });
 app.post("/api/chat/conversations", requireApp, requireAuth, async (req, res) => {
   try {
