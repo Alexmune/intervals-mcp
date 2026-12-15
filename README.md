@@ -63,6 +63,14 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.49.0
+
+- **Perfil deduplicado**: de 62 a 28 campos; cada dato vive en un solo sitio. Los campos repetitivos se fusionaron (objetivo principal, próxima carrera y prioridades dentro de «Objetivos y carreras»; geles, sal, cafeína e hidratación dentro de «Nutrición en carrera y tiradas»; disponibilidad, días y horarios dentro de «Disponibilidad y semana tipo»; historial y molestias dentro de «Lesiones…»; notas e instrucciones en un solo campo, etc.) y el contenido ya guardado migra automáticamente al campo que queda, sin perder texto ni duplicar líneas. La importación en bloque sigue aceptando las claves antiguas y las fusiona igual.
+- **VO2máx y HRV basal directos de Garmin**: ya no se teclean en el perfil; se leen de la Personal API de Garmin y se muestran en Fisiología con fuente y fecha (también los recibe el chat y `get_app_profile`). Sin clave o sin respuesta se muestra el último valor conocido o «Sin datos de Garmin», nunca un valor inventado ni leído de Intervals.
+- **Campos del perfil que crecen con su contenido**: en la edición, cada textarea ajusta su altura al texto al abrir y al teclear, sin scroll interno ni huecos enormes.
+- **Engranaje visible en Hoy**: corregida una regla CSS antigua que lo ocultaba fuera de Gráficas y pisaba a la configuración de tarjetas de inicio.
+- **Cuenta atrás con fechas en español**: detecta fechas escritas en el perfil como «20 mar 2027» o «5 de diciembre de 2027», además de ISO y eventos de calendario.
+
 ## Novedades v7.48.0
 
 - **Configuración de tarjetas en Hoy**: el ⚙ de la cabecera también aparece en la pestaña de inicio para mostrar/ocultar y reordenar las tarjetas de abajo (cuenta atrás de objetivos, tarjetas de métricas —cada una por separado— y formulario post-entreno), con la preferencia guardada en el dispositivo como en Gráficas. El panel superior de Body Battery/semáforo siempre se ve. El ⚙ sigue apareciendo solo donde configura algo: Hoy y Gráficas.

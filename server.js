@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.48.0";
+const VERSION    = "7.49.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -1212,7 +1212,9 @@ async function fetchGarminSummary(days, to) {
       minutos_intensidad: x.intensityMinutes ? { moderados: x.intensityMinutes.moderateValue ?? x.intensityMinutes.moderate ?? null, vigorosos: x.intensityMinutes.vigorousValue ?? x.intensityMinutes.vigorous ?? null } : null,
       estres_medio: x.stress?.avgLevel ?? null, estres_max: x.stress?.maxLevel ?? null,
       estres_nivel: x.stress?.avgLevel == null ? null : x.stress.avgLevel < 26 ? "bajo" : x.stress.avgLevel < 51 ? "medio" : x.stress.avgLevel < 76 ? "alto" : "muy alto",
-      respiracion: x.respiration?.avgValue ?? x.respiration?.average ?? null })),
+      respiracion: x.respiration?.avgValue ?? x.respiration?.average ?? null,
+      vo2max: x.vo2Max?.value ?? x.vo2Max ?? x.vo2max?.value ?? x.vo2max
+        ?? x.vo2MaxRunning?.value ?? x.vo2MaxRunning ?? x.vo2MaxCycling?.value ?? null })),
     hrv: arr(hrv).map(x => ({ fecha: x.calendarDate, media_semanal: x.weeklyAvg ?? null,
       anoche: x.lastNightAvg ?? null, pico_5min: x.lastNight5MinHigh ?? null,
       estado: x.status ?? null, baseline: x.baseline ? `${x.baseline.balancedLow}-${x.baseline.balancedUpper}` : null })),
@@ -3461,7 +3463,7 @@ function createServer() {
     {},
     async () => {
       try {
-        const { lines, filled } = formatAppProfile(await readAppProfile());
+        const { lines, filled } = formatAppProfile(await readAppProfile(), await garminProfile());
         const head = filled
           ? "Perfil del atleta en la app (fuente de verdad; manda sobre instrucciones y memoria si hay contradicción):"
           : "El perfil del atleta en la app está vacío todavía. No inventes estos datos; sugiere rellenarlo en la pestaña Perfil de la app.";
@@ -3622,6 +3624,9 @@ app.delete(MCP_PATHS, requireAuth, async (req, res) => {
 // ── Utilidades v7.44.0: objetivos, riesgo, nutrición y modo carrera ────────
 // Todo genérico: los objetivos salen del perfil del atleta o de eventos de
 // carrera del calendario; ningún dato personal vive en el código.
+const MESES_ES = { ene:1, enero:1, feb:2, febrero:2, mar:3, marzo:3, abr:4, abril:4,
+  may:5, mayo:5, jun:6, junio:6, jul:7, julio:7, ago:8, agosto:8, sep:9, sept:9,
+  septiembre:9, setiembre:9, oct:10, octubre:10, nov:11, noviembre:11, dic:12, diciembre:12 };
 function parseGoalLine(line) {
   const text = String(line || "").trim();
   if (!text) return null;
@@ -3629,14 +3634,22 @@ function parseGoalLine(line) {
   let date = m ? `${m[1]}-${m[2]}-${m[3]}` : null;
   if (!date && (m = text.match(/\b(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})\b/)))
     date = `${m[3]}-${String(m[2]).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
+  // Fechas en español tal como se escriben en el perfil: "20 mar 2027",
+  // "5 de diciembre de 2027", "20/03/2027" ya cubierto arriba.
+  if (!date && (m = text.toLowerCase().match(
+      /\b(\d{1,2})\s+(?:de\s+)?(ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|mayo?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sep(?:t(?:iembre)?)?|setiembre|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)\.?\s+(?:de\s+)?(\d{4})\b/))) {
+    const mes = MESES_ES[m[2].replace(".", "")];
+    if (mes) date = `${m[3]}-${String(mes).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
+  }
   if (!date || isNaN(Date.parse(`${date}T12:00:00Z`))) return null;
-  const name = text.replace(m[0], " ").replace(/^[\s\-–—:·•]+|[\s\-–—:·•]+$/g, "")
+  const name = text.replace(new RegExp(m[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), " ")
+    .replace(/^[\s\-–—:·•,]+|[\s\-–—:·•,]+$/g, "")
     .replace(/\s{2,}/g, " ").trim().slice(0, 90) || "Objetivo";
   return { name, date };
 }
 function goalsCountdown(profile, raceEvents, ref) {
   const found = [];
-  for (const key of ["objetivo_principal", "proxima_carrera", "objetivos_temporada"])
+  for (const key of ["objetivos_temporada", "objetivo_principal", "proxima_carrera"])
     for (const line of String(profile?.[key] || "").split(/\r?\n|;/)) {
       const g = parseGoalLine(line);
       if (g) found.push({ ...g, source: "perfil" });
@@ -3839,7 +3852,7 @@ async function readAppProfile() {
   try {
     const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: PROFILE_DATE, newest: PROFILE_DATE })}`), "wellness")[0];
     const m = String(e?.comments || "").match(/\[profile\] (\{.*\})/s);
-    return m ? JSON.parse(m[1]) : {};
+    return m ? migrateProfile(JSON.parse(m[1])) : {};
   } catch (_) { return {}; }
 }
 // Secciones y campos genéricos del perfil del atleta. Todos los datos del
@@ -3847,15 +3860,18 @@ async function readAppProfile() {
 // perfil); el archivo de instrucciones queda para el funcionamiento de las
 // herramientas. Las claves antiguas se conservan en su sección para no
 // perder datos ya guardados.
+// v7.49.0: esquema deduplicado. Cada dato vive en un solo campo; los
+// campos repetitivos de v7.48 se fusionaron (ver PROFILE_LEGACY_MERGE) y su
+// contenido guardado migra al campo que queda, sin perder texto ni
+// duplicar líneas ya presentes. VO2máx y HRV basal ya no son inputs: se
+// leen directamente de Garmin y se muestran con fuente y fecha.
 const PROFILE_SECTIONS = [
   ["datos_basicos", "Datos básicos", [
     ["nombre", "Nombre", "text"],
     ["fecha_nacimiento", "Fecha de nacimiento", "text"],
     ["altura_cm", "Altura (cm)", "text"],
-    ["peso_kg", "Peso (kg)", "text"],
-    ["peso_objetivo", "Peso objetivo / rango habitual", "text"],
-    ["experiencia", "Experiencia deportiva", "textarea"],
-    ["deportes", "Deportes que practica", "text"],
+    ["peso_kg", "Peso (kg) y rango habitual", "text"],
+    ["experiencia", "Experiencia y deportes", "textarea"],
   ]],
   ["fisiologia", "Fisiología y umbrales", [
     ["fc_max", "FC máxima (ppm)", "text"],
@@ -3863,78 +3879,96 @@ const PROFILE_SECTIONS = [
     ["lthr", "LTHR (ppm)", "text"],
     ["cs", "Velocidad crítica (ritmo)", "text"],
     ["d_prime", "D' (m)", "text"],
-    ["vo2max", "VO2máx", "text"],
-    ["hrv_baseline", "HRV basal / rango habitual", "text"],
     ["zonas_fc", "Zonas de FC (límites Z1-Z5, ppm)", "textarea"],
     ["zonas_ritmo", "Zonas de ritmo", "textarea"],
-    ["ritmos_referencia", "Ritmos de referencia (maratón, tempo…)", "textarea"],
-    ["umbrales_notas", "Notas de umbrales y tests", "textarea"],
+    ["umbrales_notas", "Ritmos de referencia, notas de umbrales y tests", "textarea"],
   ]],
   ["objetivos", "Objetivos y carreras", [
-    ["objetivo_principal", "Objetivo principal", "text"],
-    ["proxima_carrera", "Próxima carrera (fecha y distancia)", "text"],
-    ["objetivos_temporada", "Objetivos de la temporada", "textarea"],
-    ["marcas_personales", "Marcas personales", "textarea"],
-    ["marcas_objetivo", "Marcas objetivo", "textarea"],
-    ["prioridades", "Prioridades y orden de objetivos", "textarea"],
+    ["objetivos_temporada", "Objetivos y carreras (con fechas)", "textarea"],
+    ["marcas_personales", "Marcas personales y objetivo", "textarea"],
   ]],
   ["disponibilidad", "Disponibilidad y semana tipo", [
-    ["disponibilidad", "Disponibilidad semanal", "textarea"],
-    ["semana_tipo", "Semana tipo", "textarea"],
-    ["horas_semanales", "Horas / km semanales habituales", "text"],
-    ["dias_entreno", "Días de entreno y descanso", "text"],
-    ["horarios", "Horarios habituales", "text"],
+    ["semana_tipo", "Disponibilidad y semana tipo", "textarea"],
     ["entorno", "Entorno e instalaciones", "textarea"],
   ]],
   ["lesiones", "Lesiones y protocolos", [
-    ["lesiones", "Lesiones / molestias a vigilar", "textarea"],
-    ["historial_salud", "Historial de lesiones y salud", "textarea"],
-    ["molestias_habituales", "Molestias habituales y señales de aviso", "textarea"],
-    ["protocolos", "Protocolos (nutrición, fuerza, sueño…)", "textarea"],
-    ["prevencion_fuerza", "Prevención y fuerza específica", "textarea"],
-    ["limites", "Límites y precauciones", "textarea"],
+    ["lesiones", "Lesiones, historial y molestias a vigilar", "textarea"],
+    ["protocolos", "Protocolos y prevención", "textarea"],
+    ["limites", "Límites, señales de aviso y precauciones", "textarea"],
   ]],
   ["nutricion", "Nutrición e hidratación", [
-    ["nutricion_carrera", "Nutrición en carrera / tiradas largas", "textarea"],
-    ["geles", "Geles (tipo, g HC, cadencia)", "textarea"],
-    ["sal_electrolitos", "Sal y electrolitos", "textarea"],
-    ["hidratacion", "Hidratación", "textarea"],
-    ["nutricion_diaria", "Nutrición diaria", "textarea"],
-    ["suplementos", "Suplementos", "textarea"],
-    ["cafeina", "Cafeína", "text"],
-    ["intolerancias", "Intolerancias y preferencias", "textarea"],
+    ["nutricion_carrera", "Nutrición en carrera y tiradas (geles, sal, cafeína, hidratación)", "textarea"],
+    ["nutricion_diaria", "Nutrición diaria, suplementos e intolerancias", "textarea"],
   ]],
   ["sueno", "Sueño y recuperación", [
-    ["objetivo_sueno", "Objetivo de sueño", "text"],
-    ["hora_acostarse", "Hora habitual de acostarse", "text"],
-    ["hora_despertar", "Hora habitual de despertar", "text"],
-    ["siesta", "Siesta", "text"],
-    ["protocolos_sueno", "Protocolos de sueño", "textarea"],
-    ["recuperacion", "Recuperación (qué funciona / qué no)", "textarea"],
+    ["objetivo_sueno", "Objetivo y horarios de sueño", "textarea"],
+    ["protocolos_sueno", "Protocolos de sueño y recuperación", "textarea"],
   ]],
   ["material", "Material", [
     ["zapatillas", "Zapatillas (uso y rotación)", "textarea"],
-    ["material_carrera", "Material de carrera", "textarea"],
-    ["material_bici_natacion", "Material de bici y natación", "textarea"],
-    ["reloj_sensores", "Reloj y sensores", "text"],
+    ["material_carrera", "Material de carrera, bici, natación, reloj y sensores", "textarea"],
   ]],
   ["preferencias", "Preferencias y entrenador", [
     ["preferencias_entrenamiento", "Preferencias de entrenamiento", "textarea"],
-    ["formato_entrenos", "Formato de los entrenos", "textarea"],
-    ["superficies", "Superficies y recorridos", "textarea"],
-    ["calor_frio", "Calor, frío y clima", "textarea"],
-    ["fuerza", "Fuerza (rutina y cargas)", "textarea"],
-    ["deportes_complementarios", "Deportes complementarios", "textarea"],
-    ["notas", "Notas para el entrenador", "textarea"],
-    ["instrucciones", "Instrucciones del entrenador", "textarea"],
+    ["notas", "Notas e instrucciones para el entrenador", "textarea"],
   ]],
 ];
+// Campos eliminados en v7.49.0 -> campo que los absorbe. null = se retira
+// sin migrar (VO2máx/HRV: ahora vienen de Garmin, no se teclean).
+const PROFILE_LEGACY_MERGE = {
+  peso_objetivo: "peso_kg", deportes: "experiencia",
+  vo2max: null, hrv_baseline: null,
+  ritmos_referencia: "umbrales_notas",
+  objetivo_principal: "objetivos_temporada", proxima_carrera: "objetivos_temporada",
+  prioridades: "objetivos_temporada", marcas_objetivo: "marcas_personales",
+  disponibilidad: "semana_tipo", horas_semanales: "semana_tipo",
+  dias_entreno: "semana_tipo", horarios: "semana_tipo",
+  historial_salud: "lesiones", molestias_habituales: "lesiones",
+  prevencion_fuerza: "protocolos",
+  geles: "nutricion_carrera", sal_electrolitos: "nutricion_carrera",
+  hidratacion: "nutricion_carrera", cafeina: "nutricion_carrera",
+  suplementos: "nutricion_diaria", intolerancias: "nutricion_diaria",
+  hora_acostarse: "objetivo_sueno", hora_despertar: "objetivo_sueno",
+  siesta: "objetivo_sueno", recuperacion: "protocolos_sueno",
+  material_bici_natacion: "material_carrera", reloj_sensores: "material_carrera",
+  formato_entrenos: "preferencias_entrenamiento", superficies: "preferencias_entrenamiento",
+  calor_frio: "preferencias_entamiento", fuerza: "preferencias_entrenamiento",
+  deportes_complementarios: "preferencias_entrenamiento", instrucciones: "notas",
+};
 const PROFILE_FIELDS = PROFILE_SECTIONS.flatMap(([section, , fields]) =>
   fields.map(([key, label, type]) => ({ section, key, label, type })));
 const PROFILE_FIELD_MAP = new Map(PROFILE_FIELDS.map(f => [f.key, f]));
 // Etiquetas planas (compatibilidad con el formato anterior).
 const PROFILE_LABELS = PROFILE_FIELDS.map(f => [f.key, f.label]);
 const PROFILE_MAX_TOTAL_CHARS = 40000;
+// Fusiona el contenido de un campo eliminado en el que queda, línea a
+// línea y sin duplicar lo que ya esté (comparación normalizada).
+function mergeProfileText(base, extra) {
+  const norm = (t) => String(t).toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  let out = String(base || "").trim();
+  const seen = new Set(out.split(/\r?\n/).map(norm).filter(Boolean));
+  const whole = norm(out);
+  for (const line of String(extra || "").split(/\r?\n/)) {
+    const t = line.trim(); if (!t) continue;
+    const n = norm(t);
+    if (seen.has(n) || (n.length > 12 && whole.includes(n))) continue;
+    seen.add(n); out = out ? `${out}\n${t}` : t;
+  }
+  return out;
+}
+// Perfil deduplicado: aplica la migración de campos antiguos sobre lo
+// guardado. Las claves desconocidas ajenas al esquema se conservan.
+function migrateProfile(profile) {
+  const p = { ...(profile || {}) };
+  for (const [legacy, target] of Object.entries(PROFILE_LEGACY_MERGE)) {
+    if (!(legacy in p)) continue;
+    const value = String(p[legacy] ?? "").trim();
+    delete p[legacy];
+    if (target && value) p[target] = mergeProfileText(p[target], value);
+  }
+  return p;
+}
 // Valida un perfil completo o parcial para guardar/importar en bloque.
 // Solo claves conocidas: un error de tecleo al volcar el archivo de
 // instrucciones se rechaza en vez de perderse en silencio.
@@ -3943,13 +3977,14 @@ function validateProfileInput(input) {
     return { error: "El perfil debe ser un objeto con campos del perfil." };
   const entries = Object.entries(input);
   if (!entries.length) return { error: "No hay ningún campo que guardar." };
-  const unknown = entries.map(([k]) => k).filter(k => !PROFILE_FIELD_MAP.has(k));
+  const unknown = entries.map(([k]) => k)
+    .filter(k => !PROFILE_FIELD_MAP.has(k) && !(k in PROFILE_LEGACY_MERGE));
   if (unknown.length)
     return { error: `Campos no reconocidos en el perfil: ${unknown.join(", ")}. Revisa las claves de las secciones del perfil.` };
   const clean = {};
   let total = 0;
   for (const [k, v] of entries) {
-    const field = PROFILE_FIELD_MAP.get(k);
+    const field = PROFILE_FIELD_MAP.get(k) || { label: k, type: "textarea" };
     if (v != null && typeof v === "object")
       return { error: `El campo «${field.label}» debe ser texto, no una lista u objeto.` };
     const value = v == null ? "" : String(v).trim();
@@ -3957,8 +3992,14 @@ function validateProfileInput(input) {
     if (value.length > max)
       return { error: `El campo «${field.label}» supera los ${max} caracteres.` };
     total += value.length;
-    clean[k] = value;
+    if (PROFILE_FIELD_MAP.has(k))
+      clean[k] = value && clean[k] ? mergeProfileText(value, clean[k]) : value;
+    else if (PROFILE_LEGACY_MERGE[k] && value)
+      clean[PROFILE_LEGACY_MERGE[k]] = mergeProfileText(clean[PROFILE_LEGACY_MERGE[k]], value);
+    // vo2max/hrv_baseline antiguos se descartan: vienen de Garmin.
   }
+  if (!Object.keys(clean).length)
+    return { error: "No hay ningún campo que guardar. VO2máx y HRV basal se obtienen de Garmin, no se teclean." };
   if (total > PROFILE_MAX_TOTAL_CHARS)
     return { error: `El perfil supera los ${PROFILE_MAX_TOTAL_CHARS} caracteres en total; resume los campos más largos.` };
   return { clean };
@@ -3968,7 +4009,7 @@ function validateProfileInput(input) {
 // campos que trae. Las claves antiguas desconocidas se conservan.
 async function writeAppProfile(profile) {
   const existing = await readAppProfile().catch(() => ({}));
-  const clean = { ...existing, ...profile };
+  const clean = migrateProfile({ ...existing, ...profile });
   await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${PROFILE_DATE}`, "PUT",
     { id: PROFILE_DATE, comments: `[profile] ${JSON.stringify(clean)}` });
   return clean;
@@ -3981,13 +4022,53 @@ function profileSectionsMeta() {
 // El perfil es la fuente de verdad de los datos del atleta: el chat lo lee
 // en cada conversación y get_app_profile lo devuelve completo y clasificado
 // a Claude. Lo que no esté en el perfil está vacío: nada viene de Intervals.
-function formatAppProfile(profile) {
-  const p = profile || {};
+// VO2máx y HRV basal directos de Garmin (Personal API), con fecha y
+// fuente. Sin clave o sin respuesta: último valor conocido en memoria o
+// "sin datos", nunca inventado ni leído de Intervals.
+let garminProfileCache = null;
+async function garminProfile() {
+  if (!process.env.GARMIN_API_KEY)
+    return garminProfileCache || { status: "sin_clave", vo2max: null, hrv_baseline: null };
+  try {
+    const g = await fetchGarminSummary(14, today());
+    const hrv = [...(g.hrv || [])].reverse()
+      .find(x => x.baseline || x.media_semanal != null) || null;
+    const vo2 = [...(g.diario || [])].reverse().find(x => x.vo2max > 0) || null;
+    const out = { status: "ok", source: "Garmin",
+      vo2max: vo2 ? vo2.vo2max : garminProfileCache?.vo2max ?? null,
+      vo2max_date: vo2 ? vo2.fecha : garminProfileCache?.vo2max_date ?? null,
+      hrv_baseline: hrv?.baseline ?? garminProfileCache?.hrv_baseline ?? null,
+      hrv_weekly_avg: hrv?.media_semanal ?? garminProfileCache?.hrv_weekly_avg ?? null,
+      hrv_status: hrv?.estado ?? garminProfileCache?.hrv_status ?? null,
+      hrv_date: hrv ? hrv.fecha : garminProfileCache?.hrv_date ?? null };
+    if (out.vo2max != null || out.hrv_baseline) garminProfileCache = out;
+    return out;
+  } catch (_) {
+    return garminProfileCache
+      ? { ...garminProfileCache, status: "ultimo_conocido" }
+      : { status: "sin_datos", vo2max: null, hrv_baseline: null };
+  }
+}
+function garminProfileLines(g) {
+  if (!g || (g.vo2max == null && !g.hrv_baseline))
+    return ["- VO2máx (Garmin): sin datos de Garmin",
+            "- HRV basal (Garmin): sin datos de Garmin"];
+  const stale = g.status === "ultimo_conocido" ? ", último valor conocido" : "";
+  return [
+    `- VO2máx (Garmin${g.vo2max_date ? `, ${g.vo2max_date}` : ""}${stale}): ${g.vo2max ?? "sin datos de Garmin"}`,
+    `- HRV basal (Garmin${g.hrv_date ? `, ${g.hrv_date}` : ""}${stale}): ${g.hrv_baseline || "sin datos de Garmin"}`
+      + (g.hrv_weekly_avg != null ? ` · media semanal ${g.hrv_weekly_avg}` : "")
+      + (g.hrv_status ? ` · estado ${g.hrv_status}` : ""),
+  ];
+}
+function formatAppProfile(profile, garmin = null) {
+  const p = migrateProfile(profile || {});
   const lines = [];
-  for (const [, title, fields] of PROFILE_SECTIONS) {
+  for (const [id, title, fields] of PROFILE_SECTIONS) {
     lines.push(`## ${title}`);
     for (const [k, label] of fields)
       lines.push(`- ${label}: ${String(p[k] ?? "").trim() || "(sin rellenar)"}`);
+    if (id === "fisiologia") lines.push(...garminProfileLines(garmin));
   }
   const extras = Object.entries(p)
     .filter(([k, v]) => !PROFILE_FIELD_MAP.has(k) && String(v ?? "").trim());
@@ -4704,7 +4785,8 @@ app.post("/api/fueling-calc", requireApp, requireAuth, async (req, res) => {
 });
 
 app.get("/api/profile", requireApp, requireAuth, async (req, res) => {
-  try { res.json({ profile: await readAppProfile(), sections: profileSectionsMeta() }); }
+  try { res.json({ profile: await readAppProfile(), sections: profileSectionsMeta(),
+    garmin: await garminProfile() }); }
   catch (err) { res.status(502).json({ error: err.message }); }
 });
 app.post("/api/profile", requireApp, requireAuth, async (req, res) => {
@@ -5088,7 +5170,7 @@ async function callAnthropic(body) {
   return data;
 }
 
-function chatSystemBlocks(state, profile = {}) {
+function chatSystemBlocks(state, profile = {}, garmin = null) {
   const context = (state.context_files || []).map(f =>
     `## Archivo de contexto: ${f.name}\n\n${f.content}`).join("\n\n---\n\n");
   const base = [
@@ -5106,7 +5188,7 @@ function chatSystemBlocks(state, profile = {}) {
   // El perfil va en el bloque dinámico (sin caché): así un cambio en la
   // pestaña Perfil se refleja en la siguiente respuesta sin invalidar la
   // caché de instrucciones y archivos de contexto.
-  const { lines, filled } = formatAppProfile(profile);
+  const { lines, filled } = formatAppProfile(profile, garmin);
   const profileText = filled
     ? `\n# Perfil del atleta (app, fuente de verdad)\n${lines.join("\n")}`
     : "\n# Perfil del atleta (app, fuente de verdad)\nVacío todavía: no inventes peso, umbrales, objetivos ni lesiones; sugiere rellenarlo en la pestaña Perfil.";
@@ -5320,6 +5402,7 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
 
     const tools = chatToolsForApi();
     const athleteProfile = await readAppProfile().catch(() => ({}));
+    const athleteGarmin = await garminProfile().catch(() => null);
     const messages = windowMessages(conv, images);
     const toolsUsed = [];
     let reply = "";
@@ -5327,7 +5410,7 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
       if (spendView(state).paused) { reply = reply || "He alcanzado el tope mensual de gasto a mitad de respuesta. Seguimos el mes que viene o sube el tope en Railway."; break; }
       const data = await callAnthropic({
         model, max_tokens: Math.max(256, Math.min(16384, Number(process.env.CHAT_MAX_TOKENS) || 4096)),
-        system: chatSystemBlocks(state, athleteProfile), tools, messages,
+        system: chatSystemBlocks(state, athleteProfile, athleteGarmin), tools, messages,
       });
       addSpend(state, model, data.usage);
       const blocks = data.content || [];

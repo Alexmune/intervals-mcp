@@ -617,7 +617,6 @@ body.detail-on{overflow:hidden}
  .goal-row{grid-template-columns:auto minmax(0,1fr)}.goal-phase{display:none}}
 
 /* v7.45.0: riesgo interpretado, frescura visual y botones compactos */
-body:not([data-view="graficas"]) #cfgBtn{display:none!important}
 .new-event-btn{min-height:38px;padding:7px 12px;border-radius:11px;font-size:13px;white-space:nowrap}
 .fresh-dot{width:8px;height:8px;border-radius:99px;background:currentColor;flex:0 0 auto}
 .chip.fresh-good{color:#4ade80;border-color:#22c55e45}.chip.fresh-mid{color:#fbbf24;border-color:#f59e0b45}
@@ -660,7 +659,7 @@ body:not([data-view="graficas"]) #cfgBtn{display:none!important}
 .pain-intensity button.on.mid{color:#fbbf24;border-color:#f59e0b66;background:#f59e0b1f}
 .pain-intensity button.on.high{color:#fb7185;border-color:#f43f5e66;background:#f43f5e1f}
 .pain-intensity-label{margin:7px 0 0;color:var(--mut);font-size:12.5px;font-weight:700}
-/* v7.48.0: configuración de tarjetas en Hoy y perfil por secciones */
+/* v7.49.0: perfil deduplicado, Garmin en el perfil y engranaje en Hoy */
 body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!important}
 .cfg-sub{padding-left:28px}
 .cfg-sub label{color:var(--mut);font-size:13px}
@@ -669,6 +668,7 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 .profile-section>h3{margin:0 0 2px;font-size:11px;font-weight:850;letter-spacing:.1em;text-transform:uppercase;color:var(--acc)}
 .profile-form-section{margin-top:16px}
 .profile-form-section:first-child{margin-top:2px}
+.profile-form textarea{resize:none;overflow:hidden;min-height:42px}
 .profile-form-section>h3{margin:0 0 4px;font-size:11px;font-weight:850;letter-spacing:.1em;text-transform:uppercase;color:var(--acc)}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
@@ -1266,64 +1266,42 @@ function showReview(d){
 // con PROFILE_SECTIONS del servidor (importación en bloque incluida).
 const PROFILE_SECTIONS=[
  ['Datos básicos',[['nombre','Nombre','text'],['fecha_nacimiento','Fecha de nacimiento','text'],
-  ['altura_cm','Altura (cm)','text'],['peso_kg','Peso (kg)','text'],
-  ['peso_objetivo','Peso objetivo / rango habitual','text'],
-  ['experiencia','Experiencia deportiva','textarea'],['deportes','Deportes que practica','text']]],
+  ['altura_cm','Altura (cm)','text'],['peso_kg','Peso (kg) y rango habitual','text'],
+  ['experiencia','Experiencia y deportes','textarea']]],
  ['Fisiología y umbrales',[['fc_max','FC máxima (ppm)','text'],
   ['fc_reposo_habitual','FC en reposo habitual (ppm)','text'],['lthr','LTHR (ppm)','text'],
-  ['cs','Velocidad crítica (ritmo)','text'],['d_prime',"D' (m)",'text'],['vo2max','VO2máx','text'],
-  ['hrv_baseline','HRV basal / rango habitual','text'],
+  ['cs','Velocidad crítica (ritmo)','text'],['d_prime',"D' (m)",'text'],
   ['zonas_fc','Zonas de FC (límites Z1-Z5, ppm)','textarea'],
   ['zonas_ritmo','Zonas de ritmo','textarea'],
-  ['ritmos_referencia','Ritmos de referencia (maratón, tempo…)','textarea'],
-  ['umbrales_notas','Notas de umbrales y tests','textarea']]],
- ['Objetivos y carreras',[['objetivo_principal','Objetivo principal','text'],
-  ['proxima_carrera','Próxima carrera (fecha y distancia)','text'],
-  ['objetivos_temporada','Objetivos de la temporada','textarea'],
-  ['marcas_personales','Marcas personales','textarea'],
-  ['marcas_objetivo','Marcas objetivo','textarea'],
-  ['prioridades','Prioridades y orden de objetivos','textarea']]],
- ['Disponibilidad y semana tipo',[['disponibilidad','Disponibilidad semanal','textarea'],
-  ['semana_tipo','Semana tipo','textarea'],
-  ['horas_semanales','Horas / km semanales habituales','text'],
-  ['dias_entreno','Días de entreno y descanso','text'],
-  ['horarios','Horarios habituales','text'],
+  ['umbrales_notas','Ritmos de referencia, notas de umbrales y tests','textarea']]],
+ ['Objetivos y carreras',[['objetivos_temporada','Objetivos y carreras (con fechas)','textarea'],
+  ['marcas_personales','Marcas personales y objetivo','textarea']]],
+ ['Disponibilidad y semana tipo',[['semana_tipo','Disponibilidad y semana tipo','textarea'],
   ['entorno','Entorno e instalaciones','textarea']]],
- ['Lesiones y protocolos',[['lesiones','Lesiones / molestias a vigilar','textarea'],
-  ['historial_salud','Historial de lesiones y salud','textarea'],
-  ['molestias_habituales','Molestias habituales y señales de aviso','textarea'],
-  ['protocolos','Protocolos (nutrición, fuerza, sueño…)','textarea'],
-  ['prevencion_fuerza','Prevención y fuerza específica','textarea'],
-  ['limites','Límites y precauciones','textarea']]],
- ['Nutrición e hidratación',[['nutricion_carrera','Nutrición en carrera / tiradas largas','textarea'],
-  ['geles','Geles (tipo, g HC, cadencia)','textarea'],
-  ['sal_electrolitos','Sal y electrolitos','textarea'],
-  ['hidratacion','Hidratación','textarea'],
-  ['nutricion_diaria','Nutrición diaria','textarea'],
-  ['suplementos','Suplementos','textarea'],['cafeina','Cafeína','text'],
-  ['intolerancias','Intolerancias y preferencias','textarea']]],
- ['Sueño y recuperación',[['objetivo_sueno','Objetivo de sueño','text'],
-  ['hora_acostarse','Hora habitual de acostarse','text'],
-  ['hora_despertar','Hora habitual de despertar','text'],
-  ['siesta','Siesta','text'],
-  ['protocolos_sueno','Protocolos de sueño','textarea'],
-  ['recuperacion','Recuperación (qué funciona / qué no)','textarea']]],
+ ['Lesiones y protocolos',[['lesiones','Lesiones, historial y molestias a vigilar','textarea'],
+  ['protocolos','Protocolos y prevención','textarea'],
+  ['limites','Límites, señales de aviso y precauciones','textarea']]],
+ ['Nutrición e hidratación',[['nutricion_carrera','Nutrición en carrera y tiradas (geles, sal, cafeína, hidratación)','textarea'],
+  ['nutricion_diaria','Nutrición diaria, suplementos e intolerancias','textarea']]],
+ ['Sueño y recuperación',[['objetivo_sueno','Objetivo y horarios de sueño','textarea'],
+  ['protocolos_sueno','Protocolos de sueño y recuperación','textarea']]],
  ['Material',[['zapatillas','Zapatillas (uso y rotación)','textarea'],
-  ['material_carrera','Material de carrera','textarea'],
-  ['material_bici_natacion','Material de bici y natación','textarea'],
-  ['reloj_sensores','Reloj y sensores','text']]],
+  ['material_carrera','Material de carrera, bici, natación, reloj y sensores','textarea']]],
  ['Preferencias y entrenador',[['preferencias_entrenamiento','Preferencias de entrenamiento','textarea'],
-  ['formato_entrenos','Formato de los entrenos','textarea'],
-  ['superficies','Superficies y recorridos','textarea'],
-  ['calor_frio','Calor, frío y clima','textarea'],
-  ['fuerza','Fuerza (rutina y cargas)','textarea'],
-  ['deportes_complementarios','Deportes complementarios','textarea'],
-  ['notas','Notas para el entrenador','textarea'],
-  ['instrucciones','Instrucciones del entrenador','textarea']]]];
+  ['notas','Notas e instrucciones para el entrenador','textarea']]]];
 const PROFILE_FIELDS=PROFILE_SECTIONS.flatMap(([,fields])=>fields);
-let appProfile=null;
+let appProfile=null;let appGarmin=null;
 // Vista limpia de solo lectura por secciones: etiqueta y valor, sin cajas.
 // Lo vacío se muestra como "Sin rellenar"; el lápiz de abajo abre el editor.
+function garminProfileRows(){
+ const g=appGarmin||{};
+ const stale=g.status==='ultimo_conocido'?' · último valor conocido':'';
+ const vo2=g.vo2max!=null?g.vo2max+(g.vo2max_date?' · Garmin, '+g.vo2max_date:' · Garmin')+stale:'Sin datos de Garmin';
+ const hrv=g.hrv_baseline?g.hrv_baseline+(g.hrv_weekly_avg!=null?' · media semanal '+g.hrv_weekly_avg:'')
+  +(g.hrv_status?' · '+g.hrv_status:'')+(g.hrv_date?' · Garmin, '+g.hrv_date:' · Garmin')+stale:'Sin datos de Garmin';
+ return '<div class="profile-row"><span>VO2máx</span><b'+(g.vo2max!=null?'':' class="empty"')+'>'+esc(vo2)+'</b></div>'
+  +'<div class="profile-row"><span>HRV basal</span><b'+(g.hrv_baseline?'':' class="empty"')+'>'+esc(hrv)+'</b></div>';
+}
 function renderProfileView(){
  const prof=appProfile||{};
  $('profileView').innerHTML=PROFILE_SECTIONS.map(([title,fields])=>
@@ -1332,25 +1310,33 @@ function renderProfileView(){
    const v=String(prof[k]??'').trim();
    return '<div class="profile-row"><span>'+esc(label)+'</span>'
     +(v?'<b>'+esc(v)+'</b>':'<b class="empty">Sin rellenar</b>')+'</div>'}).join('')
+  +(title==='Fisiología y umbrales'?garminProfileRows():'')
   +'</div>').join('');
+}
+// Cada campo crece con su contenido: sin scroll interno ni huecos enormes.
+function autoSizeProfileField(el){el.style.height='auto';el.style.height=Math.max(42,el.scrollHeight+2)+'px'}
+function autoSizeProfileForm(){
+ document.querySelectorAll('#profileForm textarea.profile-auto').forEach(el=>{
+  autoSizeProfileField(el);el.oninput=()=>autoSizeProfileField(el)});
 }
 function buildProfileForm(){
  const prof=appProfile||{};
+ $('profileForm').classList.add('profile-form');
  $('profileForm').innerHTML=PROFILE_SECTIONS.map(([title,fields])=>
   '<div class="profile-form-section"><h3>'+esc(title)+'</h3>'
   +fields.map(([k,label,t])=>t==='textarea'
-   ?'<p><label class="sub">'+esc(label)+'</label><br><textarea id="pf_'+k+'" rows="3" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0d141e;color:var(--txt)">'+esc(prof[k]||'')+'</textarea></p>'
+   ?'<p><label class="sub">'+esc(label)+'</label><br><textarea class="profile-auto" id="pf_'+k+'" rows="1" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0d141e;color:var(--txt)">'+esc(prof[k]||'')+'</textarea></p>'
    :'<p><label class="sub">'+esc(label)+'</label><br><input id="pf_'+k+'" value="'+esc(prof[k]||'')+'" style="width:100%"></p>').join('')
   +'</div>').join('');
 }
 async function loadProfile(){
- const d=await api('/api/profile');appProfile=d.profile||{};
+ const d=await api('/api/profile');appProfile=d.profile||{};appGarmin=d.garmin||null;
  renderProfileView();
  const w=parseFloat(String(appProfile.peso_kg||'').replace(',','.'));
  if(w>0&&$('fcWeight')&&!$('fcWeight').value)$('fcWeight').value=w;
 }
 function setProfileEditing(on){
- if(on)buildProfileForm();
+ if(on){buildProfileForm();requestAnimationFrame(autoSizeProfileForm)}
  $('profileView').hidden=on;$('profileForm').hidden=!on;
  $('editProfile').hidden=on;$('saveProfile').hidden=!on;$('cancelProfile').hidden=!on;
  if(!on)$('profileMsg').textContent='';
