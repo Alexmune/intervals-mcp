@@ -63,6 +63,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.53.0
+
+- **Histórico solo con carreras marcadas**: fuera la detección por nombre —una actividad con «Carrera» en el título ya no cuenta como carrera—. El desplegable del histórico de preparación muestra solo eventos en modo carrera (RACE_A/B/C) ya disputados, actividades con categoría de carrera real en Intervals (RACE*) y fechas con notas guardadas en el histórico, para no dejar notas huérfanas.
+
 ## Novedades v7.52.0
 
 - **Histórico solo de carreras**: el desplegable del histórico de preparación muestra únicamente carreras —eventos en modo carrera (RACE_A/B/C) ya disputados con su actividad, y actividades clasificadas como carrera—, no cualquier tirada larga. Una carrera futura marcada no entra hasta que se corre.

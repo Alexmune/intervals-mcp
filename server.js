@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.52.0";
+const VERSION    = "7.53.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3798,13 +3798,15 @@ function racePrepSummary(acts, wl, raceDate, weeks = 18) {
     weekly,
   };
 }
-// Carreras pasadas candidatas: SOLO carreras, no cualquier tirada larga.
-// Entra una fecha si hay un evento marcado como carrera (modo carrera,
-// categoría RACE_A/B/C) ya disputado con su actividad de running ese día, o
-// una actividad clasificada como carrera (categoría RACE* o nombre de
-// carrera: maratón, media maratón, 10K, «… Carrera»). Una carrera futura
-// marcada en el calendario no entra hasta que se corre y tiene actividad.
-function racePrepCandidates(acts, events, ref) {
+// Carreras pasadas candidatas: SOLO carreras marcadas, no cualquier
+// actividad con «Carrera» en el nombre (así se llaman muchos rodajes).
+// Entra una fecha si hay un evento en modo carrera (categoría RACE_A/B/C)
+// ya disputado con su actividad de running ese día, o una actividad con
+// categoría de carrera real en Intervals (RACE*). También se conserva
+// cualquier fecha con notas guardadas en el histórico, para no dejar
+// notas huérfanas de carreras anteriores a marcar el modo carrera.
+// Una carrera futura marcada no entra hasta que se corre y tiene actividad.
+function racePrepCandidates(acts, events, ref, notes = {}) {
   const runsByDate = new Map();
   for (const a of acts || []) {
     const d = actDate(a);
@@ -3828,9 +3830,12 @@ function racePrepCandidates(acts, events, ref) {
   for (const a of acts || []) {
     const d = actDate(a);
     if (!isRun(a) || d > ref) continue;
-    const isRace = /^RACE/.test(String(a.category || "").toUpperCase())
-      || classifySession({ name: a.name, type: a.type, category: a.category }) === "race";
-    if (isRace) add(d, a.name, a, "carrera");
+    if (/^RACE/.test(String(a.category || "").toUpperCase()))
+      add(d, a.name, a, "carrera");
+  }
+  for (const d of Object.keys(notes || {})) {
+    if (!String(notes[d] || "").trim()) continue;
+    add(d, runsByDate.get(d)?.name, runsByDate.get(d), "notas guardadas");
   }
   return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
 }
@@ -3843,14 +3848,14 @@ async function racePrepData(raceDate = null, weeks = 18) {
     listActivities(lookback, ref),
     callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: lookback, newest: ref })}`).catch(() => []),
   ]);
-  const candidates = racePrepCandidates(acts, toArray(events, "events"), ref);
+  const notes = await readRacePrepNotes();
+  const candidates = racePrepCandidates(acts, toArray(events, "events"), ref, notes);
   const chosen = raceDate
     || candidates.find(c => (c.km || 0) >= 35)?.date
     || candidates[0]?.date || null;
-  if (!chosen) return { candidates, summary: null, notes: {} };
+  if (!chosen) return { candidates, summary: null, notes };
   const from = addDays(mondayOf(chosen), -7 * weeks);
   const wl = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: from, newest: chosen })}`).catch(() => []), "wellness");
-  const notes = await readRacePrepNotes();
   const summary = racePrepSummary(acts, wl, chosen, weeks);
   const cand = candidates.find(c => c.date === chosen);
   if (summary.race && cand?.name) summary.race.name = cand.name;
