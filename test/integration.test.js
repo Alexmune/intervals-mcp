@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.36.0");
+  assert.equal(h.version, "7.37.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -894,4 +894,165 @@ test("chat con foto: bloque image, miniatura en historial y límites de adjunto"
     child3.kill(); await mock3.close();
     await new Promise(r => anthropic.close(r));
   }
+});
+
+test("app: crear/editar/borrar eventos con bloques de running en formato intervals", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  // Sin token no se puede escribir
+  const denied = await fetch(`${base}/api/events`, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(denied.status, 401);
+
+  // Running detallado: calentamiento por FC, series por ritmo con descanso, enfriamiento
+  const r = await fetch(`${base}/api/events`, { method: "POST", headers: auth,
+    body: JSON.stringify({
+      sport: "run", name: "Series de ejemplo", date: day(4), time: "18:30",
+      blocks: [
+        { kind: "warmup", unit: "min", value: 15, target: "hrzone", hr_zone: 1 },
+        { kind: "series", reps: 6,
+          work: { unit: "min", value: 3, target: "pace", pace: "4:00" },
+          rest: { unit: "min", value: 2, target: "free" } },
+        { kind: "cooldown", unit: "km", value: 2, target: "hrbpm", hr_bpm: 130 },
+      ],
+      notes: "Nota de ejemplo",
+    }) });
+  assert.equal(r.status, 200);
+  const created = (await r.json()).event;
+  assert.ok(created.id);
+  const inMock = mock.state.events.find(e => String(e.id) === String(created.id));
+  assert.equal(inMock.type, "Run");
+  assert.equal(inMock.start_date_local, `${day(4)}T18:30:00`);
+  assert.match(inMock.description, /- 15m Z1 HR intensity=warmup/);
+  assert.match(inMock.description, /6x\n- 3m 4:00 Pace intensity=active\n- 2m intensity=recovery/);
+  assert.match(inMock.description, /- 2km 130bpm intensity=cooldown/);
+  assert.match(inMock.description, /Nota de ejemplo/);
+  // Duración total estimable: 15 + 6*(3+2) + 2 km sin ritmo no da tiempo -> null
+  assert.equal(inMock.moving_time, null);
+
+  // Parseo de vuelta a bloques editables
+  const got = await (await fetch(`${base}/api/events/${created.id}`, { headers: auth })).json();
+  assert.equal(got.event.parseable, true);
+  assert.equal(got.event.blocks.length, 3);
+  assert.equal(got.event.blocks[0].kind, "warmup");
+  assert.equal(got.event.blocks[1].kind, "series");
+  assert.equal(got.event.blocks[1].reps, 6);
+  assert.equal(got.event.blocks[1].work.pace, "4:00");
+  assert.equal(got.event.blocks[1].rest.value, 2);
+  assert.equal(got.event.blocks[2].unit, "km");
+  assert.equal(got.event.notes, "Nota de ejemplo");
+
+  // Editar: cambiar repeticiones y hora, se actualiza en intervals (mock)
+  const blocks = got.event.blocks;
+  blocks[1].reps = 8;
+  const upd = await fetch(`${base}/api/events/${created.id}`, { method: "PUT", headers: auth,
+    body: JSON.stringify({ sport: "run", name: "Series de ejemplo", date: day(4),
+      time: "19:00", blocks, notes: got.event.notes }) });
+  assert.equal(upd.status, 200);
+  assert.match(inMock.description, /8x/);
+  assert.equal(inMock.start_date_local, `${day(4)}T19:00:00`);
+
+  // Evento del entrenador ya existente en el mock: parseable y editable
+  const coach = await (await fetch(`${base}/api/events/ev-quality`, { headers: auth })).json();
+  assert.equal(coach.event.parseable, true);
+  assert.equal(coach.event.blocks[1].work.pace, "3:55");
+  assert.equal(coach.event.blocks[1].work.pace_to, "4:01");
+
+  // Básico: pesas con duración y notas
+  const gym = await fetch(`${base}/api/events`, { method: "POST", headers: auth,
+    body: JSON.stringify({ sport: "strength", name: "Fuerza de ejemplo", date: day(5),
+      time: "19:00", duration_mins: 55, notes: "Tren superior" }) });
+  assert.equal(gym.status, 200);
+  const gymEv = (await gym.json()).event;
+  const gymMock = mock.state.events.find(e => String(e.id) === String(gymEv.id));
+  assert.equal(gymMock.type, "WeightTraining");
+  assert.equal(gymMock.moving_time, 55 * 60);
+  assert.equal(gymMock.description, "Tren superior");
+
+  // Validaciones amables
+  const badSport = await fetch(`${base}/api/events`, { method: "POST", headers: auth,
+    body: JSON.stringify({ sport: "esqui", name: "X", date: day(5) }) });
+  assert.equal(badSport.status, 400);
+  const badPace = await fetch(`${base}/api/events`, { method: "POST", headers: auth,
+    body: JSON.stringify({ sport: "run", name: "X", date: day(5),
+      blocks: [{ kind: "run", unit: "min", value: 30, target: "pace", pace: "rapido" }] }) });
+  assert.equal(badPace.status, 400);
+  assert.match((await badPace.json()).error, /ritmo/i);
+  const noBlocks = await fetch(`${base}/api/events`, { method: "POST", headers: auth,
+    body: JSON.stringify({ sport: "run", name: "X", date: day(5), blocks: [] }) });
+  assert.equal(noBlocks.status, 400);
+
+  // Formato no parseable: se edita en texto sin romper la estructura
+  mock.state.events.push({ id: "ev-raro", name: "Evento raro", type: "Run", category: "WORKOUT",
+    start_date_local: `${day(6)}T19:00:00`, moving_time: 3600, distance: null, load: 50,
+    description: "Texto libre del entrenador\n- paso sin formato conocido 70% Pace" });
+  const raro = await (await fetch(`${base}/api/events/ev-raro`, { headers: auth })).json();
+  assert.equal(raro.event.parseable, false);
+  const rawUpd = await fetch(`${base}/api/events/ev-raro`, { method: "PUT", headers: auth,
+    body: JSON.stringify({ sport: "run", name: "Evento raro", date: day(6), time: "18:00",
+      duration_mins: 50, raw_description: raro.event.description }) });
+  assert.equal(rawUpd.status, 200);
+  const raroMock = mock.state.events.find(e => e.id === "ev-raro");
+  assert.equal(raroMock.description, raro.event.description);
+  assert.equal(raroMock.moving_time, 50 * 60);
+
+  // Borrar
+  const del = await fetch(`${base}/api/events/${created.id}`, { method: "DELETE", headers: auth });
+  assert.equal(del.status, 200);
+  assert.ok(!mock.state.events.find(e => String(e.id) === String(created.id)));
+});
+
+test("app: ida y vuelta formato intervals — series 5→4 y cambio de ritmo", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  // Evento como los que genera el entrenador: calentamiento por zonas,
+  // series con rango de ritmo y recuperación a ritmo, enfriamiento por zonas.
+  const desc = [
+    "- 2km Z1-Z2 HR intensity=warmup",
+    "",
+    "5x",
+    "- 3m 4:10-4:20 Pace intensity=active",
+    "- 2m 5:40-6:00 Pace intensity=recovery",
+    "",
+    "- 2km Z1-Z2 HR intensity=cooldown",
+  ].join("\n");
+  mock.state.events.push({ id: "ev-series5", name: "Series de ejemplo", type: "Run",
+    category: "WORKOUT", start_date_local: `${day(7)}T19:00:00`,
+    moving_time: 3600, distance: 10000, load: 70, description: desc });
+
+  const got = await (await fetch(`${base}/api/events/ev-series5`, { headers: auth })).json();
+  assert.equal(got.event.parseable, true, "debe abrirse en el editor por bloques");
+  assert.equal(got.event.blocks.length, 3);
+  assert.equal(got.event.blocks[0].hr_zone, 1);
+  assert.equal(got.event.blocks[0].hr_zone_to, 2);
+  assert.equal(got.event.blocks[1].reps, 5);
+  assert.equal(got.event.blocks[1].work.pace, "4:10");
+  assert.equal(got.event.blocks[1].work.pace_to, "4:20");
+  assert.equal(got.event.blocks[1].rest.pace, "5:40");
+
+  // Cambiar 5 → 4 repeticiones y el ritmo de las series; guardar.
+  const blocks = got.event.blocks;
+  blocks[1].reps = 4;
+  blocks[1].work.pace = "4:00";
+  blocks[1].work.pace_to = "4:10";
+  const upd = await fetch(`${base}/api/events/ev-series5`, { method: "PUT", headers: auth,
+    body: JSON.stringify({ sport: "run", name: got.event.name, date: got.event.date,
+      time: got.event.time, blocks, notes: got.event.notes }) });
+  assert.equal(upd.status, 200);
+
+  // La descripción regenerada es el mismo formato, solo con esos cambios.
+  const inMock = mock.state.events.find(e => e.id === "ev-series5");
+  assert.equal(inMock.description, [
+    "- 2km Z1-Z2 HR intensity=warmup",
+    "",
+    "4x",
+    "- 3m 4:00-4:10 Pace intensity=active",
+    "- 2m 5:40-6:00 Pace intensity=recovery",
+    "",
+    "- 2km Z1-Z2 HR intensity=cooldown",
+  ].join("\n"));
+
+  // Y vuelve a parsearse igual (ida y vuelta estable).
+  const again = await (await fetch(`${base}/api/events/ev-series5`, { headers: auth })).json();
+  assert.equal(again.event.parseable, true);
+  assert.equal(again.event.blocks[1].reps, 4);
+  assert.equal(again.event.blocks[1].work.pace, "4:00");
 });

@@ -63,6 +63,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.37.0
+
+- Creador/editor de eventos en el Calendario (y desde el plan de la semana en Entrenos): botón «Nuevo evento» y tocar cualquier evento planificado para editarlo, incluidos los creados por el entrenador en el chat.
+- Pesas, bici y natación con formulario básico (nombre, fecha, hora, duración, distancia opcional en bici/natación y notas). Running con constructor por bloques: calentamiento, carrera, series con repeticiones y descansos, descansos sueltos y enfriamiento; cada bloque con duración o distancia y objetivo por ritmo, zona de FC, FC en ppm, porcentaje o libre, con vista previa y totales estimados.
+- Al guardar se genera la descripción en el formato estructurado de intervals.icu (el mismo de los eventos del entrenador) y se escribe en intervals al momento vía API, para que lo parsee como entrenamiento estructurado. La edición parsea esa descripción de vuelta a bloques (repeticiones, ritmos y descansos editables); si un evento trae un formato que no se puede convertir con seguridad, se edita el texto tal cual con aviso, sin romper su estructura. También se puede borrar un evento con confirmación.
+- Que el entrenamiento llegue a Garmin depende de la sincronización de entrenamientos planificados que tengas activada en intervals; la app lo dice así y no promete más.
+
 ## Novedades v7.36.0
 
 - Tendencias de las gráficas con periodo explícito («media de los últimos 7 días vs 7 anteriores», etc.) y unidad interpretable: forma, fatiga y frescura en puntos (el porcentaje en series que cruzan cero o valen poco engaña), sueño en minutos, FC en reposo en ppm, predicciones en tiempo y VO2máx en valor absoluto; el porcentaje se mantiene en HRV, volumen y calorías.

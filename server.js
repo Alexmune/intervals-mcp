@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.36.0";
+const VERSION    = "7.37.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3827,6 +3827,333 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
+
+
+// ─── Creador/editor de eventos (app) ─────────────────────────────────────────
+// La app escribe en intervals.icu al momento con el mismo formato de texto
+// estructurado que ya usan los eventos del entrenador ("- 15m Z1 HR
+// intensity=warmup", bloques "6x" con trabajo y recuperación, etc.), para que
+// intervals lo parsee como entrenamiento estructurado. Que llegue a Garmin
+// depende de la sincronización que el usuario tenga activada en intervals;
+// la app no puede forzarla ni lo promete.
+const EVENT_SPORTS = { run: "Run", strength: "WeightTraining", ride: "Ride", swim: "Swim" };
+const sportOfType = (t) => Object.keys(EVENT_SPORTS).find(k => EVENT_SPORTS[k] === t) || "otro";
+const BLOCK_KINDS = ["warmup", "run", "series", "recovery", "cooldown"];
+const KIND_INTENSITY = { warmup: "warmup", run: "active", recovery: "recovery", cooldown: "cooldown" };
+
+class EventInputError extends Error {}
+const badEvent = (msg) => { throw new EventInputError(msg); };
+
+function cleanStep(raw, label) {
+  const s = raw && typeof raw === "object" ? raw : {};
+  const unit = ["min", "s", "km", "m"].includes(s.unit) ? s.unit : badEvent(`${label}: elige minutos, segundos, km o metros.`);
+  const value = Number(s.value);
+  if (!Number.isFinite(value) || value <= 0) badEvent(`${label}: la duración o distancia debe ser mayor que cero.`);
+  const max = unit === "km" ? 200 : unit === "m" ? 100000 : unit === "min" ? 1440 : 86400;
+  if (value > max) badEvent(`${label}: valor demasiado grande.`);
+  const target = ["free", "pace", "hrzone", "hrbpm", "hrpct", "pacepct"].includes(s.target) ? s.target : "free";
+  const out = { unit, value: Math.round(value * 100) / 100, target };
+  if (target === "pace") {
+    const pace = String(s.pace || "").trim();
+    if (!/^\d{1,2}:[0-5]\d$/.test(pace) || paceToSecs(pace) < 120 || paceToSecs(pace) > 1200)
+      badEvent(`${label}: ritmo no válido, usa el formato m:ss por km.`);
+    out.pace = pace;
+    const paceTo = String(s.pace_to || "").trim();
+    if (paceTo) {
+      if (!/^\d{1,2}:[0-5]\d$/.test(paceTo)) badEvent(`${label}: ritmo final no válido, usa m:ss.`);
+      out.pace_to = paceTo;
+    }
+  } else if (target === "hrzone") {
+    const z = Math.round(Number(s.hr_zone));
+    if (!(z >= 1 && z <= 5)) badEvent(`${label}: elige una zona de FC entre Z1 y Z5.`);
+    out.hr_zone = z;
+    const zTo = s.hr_zone_to != null && s.hr_zone_to !== "" ? Math.round(Number(s.hr_zone_to)) : null;
+    if (zTo != null) {
+      if (!(zTo >= 1 && zTo <= 5)) badEvent(`${label}: zona de FC final no válida.`);
+      if (zTo !== z) out.hr_zone_to = zTo;
+    }
+  } else if (target === "hrpct" || target === "pacepct") {
+    const pct = Math.round(Number(s.pct));
+    if (!(pct >= 30 && pct <= 150)) badEvent(`${label}: porcentaje no válido, entre 30 y 150.`);
+    out.pct = pct;
+    const pctTo = s.pct_to != null && s.pct_to !== "" ? Math.round(Number(s.pct_to)) : null;
+    if (pctTo != null) {
+      if (!(pctTo >= 30 && pctTo <= 150)) badEvent(`${label}: porcentaje final no válido.`);
+      if (pctTo !== pct) out.pct_to = pctTo;
+    }
+    if (target === "hrpct") out.pct_kind = s.pct_kind === "HR" ? "HR" : "LTHR";
+  } else if (target === "hrbpm") {
+    const bpm = Math.round(Number(s.hr_bpm));
+    if (!(bpm >= 60 && bpm <= 230)) badEvent(`${label}: FC no válida, entre 60 y 230 ppm.`);
+    out.hr_bpm = bpm;
+    const bpmTo = s.hr_bpm_to != null && s.hr_bpm_to !== "" ? Math.round(Number(s.hr_bpm_to)) : null;
+    if (bpmTo != null) {
+      if (!(bpmTo >= 60 && bpmTo <= 230)) badEvent(`${label}: FC final no válida.`);
+      if (bpmTo !== bpm) out.hr_bpm_to = bpmTo;
+    }
+  }
+  return out;
+}
+
+function cleanBlocks(raw) {
+  if (!Array.isArray(raw) || !raw.length) badEvent("Añade al menos un bloque al entrenamiento.");
+  if (raw.length > 30) badEvent("Demasiados bloques: máximo 30.");
+  return raw.map((b, i) => {
+    const kind = BLOCK_KINDS.includes(b?.kind) ? b.kind : badEvent(`Bloque ${i + 1}: tipo no válido.`);
+    if (kind === "series") {
+      const reps = Math.round(Number(b.reps));
+      if (!(reps >= 1 && reps <= 50)) badEvent(`Bloque ${i + 1}: repeticiones entre 1 y 50.`);
+      return { kind, reps,
+        work: cleanStep(b.work, `Bloque ${i + 1} (trabajo)`),
+        rest: b.rest ? cleanStep(b.rest, `Bloque ${i + 1} (descanso)`) : null };
+    }
+    return { kind, ...cleanStep(b, `Bloque ${i + 1}`) };
+  });
+}
+
+const stepLenText = (s) => s.unit === "km" ? `${s.value}km`
+  : s.unit === "m" ? `${Math.round(s.value)}mtr`
+  : s.unit === "s" ? `${Math.round(s.value)}s`
+  : s.value >= 60 && Number.isInteger(s.value)
+    ? `${Math.floor(s.value / 60)}h${s.value % 60 ? `${s.value % 60}m` : ""}`
+    : `${s.value}m`;
+const stepTargetText = (s) => s.target === "pace" ? ` ${s.pace}${s.pace_to ? `-${s.pace_to}` : ""} Pace`
+  : s.target === "hrzone" ? ` Z${s.hr_zone}${s.hr_zone_to ? `-Z${s.hr_zone_to}` : ""} HR`
+  : s.target === "hrbpm" ? ` ${s.hr_bpm}${s.hr_bpm_to ? `-${s.hr_bpm_to}` : ""}bpm`
+  : s.target === "hrpct" ? ` ${s.pct}${s.pct_to ? `-${s.pct_to}` : ""}% ${s.pct_kind || "LTHR"}`
+  : s.target === "pacepct" ? ` ${s.pct}${s.pct_to ? `-${s.pct_to}` : ""}% Pace`
+  : "";
+const stepLine = (s, intensity) => `- ${stepLenText(s)}${stepTargetText(s)} intensity=${intensity}`;
+
+function buildWorkoutDescription(blocks, notes = "") {
+  const parts = [];
+  for (const b of blocks) {
+    if (b.kind === "series") {
+      const lines = [`${b.reps}x`, stepLine(b.work, "active")];
+      if (b.rest) lines.push(stepLine(b.rest, "recovery"));
+      parts.push(lines.join("\n"));
+    } else {
+      parts.push(stepLine(b, KIND_INTENSITY[b.kind]));
+    }
+  }
+  const cleanNotes = String(notes || "").trim().slice(0, 4000);
+  if (cleanNotes) parts.push(cleanNotes);
+  return parts.join("\n\n");
+}
+
+// Totales estimados: solo se afirman si TODOS los bloques se pueden estimar
+// (un bloque por distancia sin ritmo no da duración fiable, y al revés).
+function stepTotals(s) {
+  const paceSecs = s.target === "pace"
+    ? (paceToSecs(s.pace) + (s.pace_to ? paceToSecs(s.pace_to) : paceToSecs(s.pace))) / 2 : null;
+  let secs = null, meters = null;
+  if (s.unit === "min") secs = s.value * 60;
+  else if (s.unit === "s") secs = s.value;
+  else if (s.unit === "km") meters = s.value * 1000;
+  else if (s.unit === "m") meters = s.value;
+  if (secs != null && paceSecs) meters = secs / paceSecs * 1000;
+  if (meters != null && paceSecs) secs = meters / 1000 * paceSecs;
+  return { secs, meters };
+}
+function blocksTotals(blocks) {
+  let secs = 0, meters = 0, secsOk = true, metersOk = true;
+  const add = (s, n) => {
+    const t = stepTotals(s);
+    if (t.secs == null) secsOk = false; else secs += t.secs * n;
+    if (t.meters == null) metersOk = false; else meters += t.meters * n;
+  };
+  for (const b of blocks) {
+    if (b.kind === "series") { add(b.work, b.reps); if (b.rest) add(b.rest, b.reps); }
+    else add(b, 1);
+  }
+  return { moving_time: secsOk ? Math.round(secs) : null,
+           distance: metersOk ? Math.round(meters) : null };
+}
+
+// Parseo de vuelta a bloques editables. Solo se acepta si CADA línea encaja en
+// el formato conocido; si no, parseable=false y la app edita el texto tal cual
+// sin romper la estructura original.
+function parseStepLine(body) {
+  const tokens = body.split(/\s+/).filter(Boolean);
+  if (!tokens.length) return null;
+  const len = parseLenToken(tokens[0]);
+  if (len.secs == null && len.meters == null) return null;
+  let rest = tokens.slice(1).join(" ");
+  let intensity = "active";
+  const im = rest.match(/\bintensity=(\w+)\b/i);
+  if (im) { intensity = im[1].toLowerCase(); rest = rest.replace(im[0], " ").trim(); }
+  if (!["warmup", "active", "recovery", "cooldown", "rest", "interval"].includes(intensity)) return null;
+  const step = len.meters != null
+    ? (len.meters >= 1000 && len.meters % 100 === 0
+        ? { unit: "km", value: len.meters / 1000 } : { unit: "m", value: len.meters })
+    : (len.secs % 60 === 0 ? { unit: "min", value: len.secs / 60 } : { unit: "s", value: len.secs });
+  let m;
+  if (!rest) step.target = "free";
+  else if ((m = rest.match(/^(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?\s*(?:\/km\s*)?Pace$/i))) {
+    step.target = "pace"; step.pace = m[1]; if (m[2] && m[2] !== m[1]) step.pace_to = m[2];
+  } else if ((m = rest.match(/^(\d{2,3})(?:\s*-\s*(\d{2,3}))?\s*%\s*(LTHR|HR|Pace)$/i))) {
+    if (/pace/i.test(m[3])) { step.target = "pacepct"; }
+    else { step.target = "hrpct"; step.pct_kind = m[3].toUpperCase(); }
+    step.pct = +m[1];
+    if (m[2] && +m[2] !== +m[1]) step.pct_to = +m[2];
+  } else if ((m = rest.match(/^Z(\d)(?:\s*-\s*Z?(\d))?(?:\s+HR)?$/i))) {
+    step.target = "hrzone"; step.hr_zone = +m[1];
+    if (m[2] && +m[2] !== +m[1]) step.hr_zone_to = +m[2];
+  } else if ((m = rest.match(/^(\d{2,3})(?:\s*-\s*(\d{2,3}))?\s*bpm$/i))) {
+    step.target = "hrbpm"; step.hr_bpm = +m[1];
+    if (m[2] && +m[2] !== +m[1]) step.hr_bpm_to = +m[2];
+  } else return null;
+  return { step, intensity };
+}
+
+function parseWorkoutBlocks(description) {
+  const text = String(description || "");
+  if (!text.trim()) return { parseable: false, blocks: [], notes: "" };
+  const blocks = [], noteLines = [];
+  let rep = null, sawStep = false;
+  const flushRep = () => {
+    if (!rep) return true;
+    if (!rep.steps.length || rep.steps.length > 2) return false;
+    const [work, rest] = rep.steps;
+    if (rest && !/recovery|rest/.test(rest.intensity)) return false;
+    blocks.push({ kind: "series", reps: rep.n, work: work.step, rest: rest ? rest.step : null });
+    rep = null;
+    return true;
+  };
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) { if (!flushRep()) return { parseable: false, blocks: [], notes: "" }; continue; }
+    if (/^(warmup|calentamiento|main( set)?|parte principal|cooldown|vuelta a la calma|series|descanso)s?:?$/i.test(line)) {
+      if (!flushRep()) return { parseable: false, blocks: [], notes: "" };
+      continue;
+    }
+    const rm = line.match(/^(?:repeat\s*)?(\d+)\s*x$/i);
+    if (rm) {
+      if (!flushRep()) return { parseable: false, blocks: [], notes: "" };
+      rep = { n: +rm[1], steps: [] };
+      continue;
+    }
+    if (line.startsWith("-")) {
+      const parsed = parseStepLine(line.slice(1).trim());
+      if (!parsed) return { parseable: false, blocks: [], notes: "" };
+      sawStep = true;
+      if (rep) rep.steps.push(parsed);
+      else {
+        const kind = parsed.intensity === "warmup" ? "warmup"
+          : parsed.intensity === "cooldown" ? "cooldown"
+          : /recovery|rest/.test(parsed.intensity) ? "recovery" : "run";
+        blocks.push({ kind, ...parsed.step });
+      }
+      continue;
+    }
+    // Texto libre: solo se acepta como nota si ya hubo estructura y no
+    // estamos dentro de un bloque de repeticiones.
+    if (!sawStep || rep) return { parseable: false, blocks: [], notes: "" };
+    noteLines.push(line);
+  }
+  if (!flushRep() || !blocks.length) return { parseable: false, blocks: [], notes: "" };
+  return { parseable: true, blocks, notes: noteLines.join("\n") };
+}
+
+function eventBodyFromInput(b, current = null) {
+  const sport = ["run", "strength", "ride", "swim", "otro"].includes(b?.sport) ? b.sport : badEvent("Elige un deporte: pesas, running, bici o natación.");
+  const name = String(b?.name || "").trim().slice(0, 200);
+  if (!name) badEvent("Pon un nombre al entrenamiento.");
+  const date = String(b?.date || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(`${date}T12:00:00Z`))) badEvent("Fecha no válida.");
+  const time = String(b?.time || "19:00");
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) badEvent("Hora no válida, usa HH:MM.");
+  const body = {
+    start_date_local: `${date}T${time}:00`,
+    name,
+    type: sport === "otro" ? (current?.type || "Run") : EVENT_SPORTS[sport],
+    category: current?.category || "WORKOUT",
+  };
+  if (b.raw_description != null) {
+    // Edición en texto de un evento que no se pudo parsear a bloques: se
+    // guarda tal cual para no romper su estructura original.
+    body.description = String(b.raw_description).slice(0, 20000);
+    const dur = Number(b.duration_mins);
+    body.moving_time = dur > 0 && dur <= 1440 ? Math.round(dur * 60) : (current?.moving_time ?? null);
+    body.distance = current?.distance ?? null;
+    return body;
+  }
+  if (sport === "run") {
+    const blocks = cleanBlocks(b.blocks);
+    body.description = buildWorkoutDescription(blocks, b.notes);
+    const totals = blocksTotals(blocks);
+    body.moving_time = totals.moving_time;
+    body.distance = totals.distance;
+  } else {
+    const dur = Number(b.duration_mins);
+    if (!(dur > 0 && dur <= 1440)) badEvent("Elige una duración en minutos.");
+    body.description = String(b.notes || "").trim().slice(0, 4000);
+    body.moving_time = Math.round(dur * 60);
+    const distKm = Number(b.distance_km);
+    body.distance = distKm > 0 && distKm <= 500 ? Math.round(distKm * 1000) : null;
+  }
+  return body;
+}
+
+const eventView = (e) => {
+  const parsed = parseWorkoutBlocks(e?.description);
+  return {
+    id: e?.id ?? null,
+    name: e?.name || "", type: e?.type || "", sport: sportOfType(e?.type),
+    category: e?.category || "WORKOUT",
+    date: (e?.start_date_local || "").split("T")[0] || "",
+    time: (e?.start_date_local || "").split("T")[1]?.slice(0, 5) || "19:00",
+    description: e?.description || "",
+    moving_time: e?.moving_time ?? null, distance: e?.distance ?? null,
+    load: firstDefined(e?.icu_training_load, e?.load) ?? null,
+    parseable: parsed.parseable, blocks: parsed.blocks, notes: parsed.notes,
+  };
+};
+
+app.get("/api/events/:id", requireApp, requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+    const e = await callIntervals(`/athlete/${ATHLETE_ID}/events/${id}`);
+    if (!e?.id) return res.status(404).json({ error: "Evento no encontrado." });
+    res.json({ event: eventView(e) });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+app.post("/api/events", requireApp, requireAuth, async (req, res) => {
+  try {
+    const body = eventBodyFromInput(req.body || {});
+    const created = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/events/bulk`, "POST", [body]), "events");
+    const ev = created.find(c => (c.start_date_local || "").startsWith(body.start_date_local.slice(0, 10)) && c.name === body.name) || created[0];
+    // Igual que create_events: fijar la duración de las sesiones de fuerza.
+    if (ev?.id && body.type === "WeightTraining" && body.moving_time) {
+      try { await callIntervals(`/athlete/${ATHLETE_ID}/events/${ev.id}`, "PUT", { moving_time: body.moving_time }); } catch (_) {}
+    }
+    res.json({ ok: true, event: eventView(ev || body) });
+  } catch (err) {
+    res.status(err instanceof EventInputError ? 400 : 502).json({ error: err.message });
+  }
+});
+
+app.put("/api/events/:id", requireApp, requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+    const current = await callIntervals(`/athlete/${ATHLETE_ID}/events/${id}`).catch(() => null);
+    if (!current?.id) return res.status(404).json({ error: "Evento no encontrado." });
+    const body = eventBodyFromInput(req.body || {}, current);
+    const updated = await callIntervals(`/athlete/${ATHLETE_ID}/events/${id}`, "PUT", body);
+    res.json({ ok: true, event: eventView(updated?.id ? updated : { ...current, ...body }) });
+  } catch (err) {
+    res.status(err instanceof EventInputError ? 400 : 502).json({ error: err.message });
+  }
+});
+
+app.delete("/api/events/:id", requireApp, requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+    await callIntervals(`/athlete/${ATHLETE_ID}/events/${id}`, "DELETE");
+    res.json({ ok: true });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
 
 app.get("/api/profile", requireApp, requireAuth, async (req, res) => {
   try { res.json({ profile: await readAppProfile() }); }
