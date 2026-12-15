@@ -63,6 +63,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.38.0
+
+- Espacio optimizado en toda la app: paneles, píldoras, márgenes, huecos y fuentes más compactos para que quepa más contenido por pantalla en el móvil, sin reducir los botones ni la navegación por debajo de un tamaño cómodo al tacto.
+- Cada gráfica lleva un botón «?» arriba a la derecha que abre una explicación breve: qué representa, qué es la métrica (HRV, CTL/ATL/TSB, sueño, FC en reposo, volumen, zonas de FC, calorías, VO2máx, predicciones, ritmo, FC, cadencia y altitud), qué supone tenerla alta o baja y qué conviene mirar. También en el anillo de Body Battery y en las tarjetas clave de Hoy.
+
 ## Novedades v7.37.0
 
 - Creador/editor de eventos en el Calendario (y desde el plan de la semana en Entrenos): botón «Nuevo evento» y tocar cualquier evento planificado para editarlo, incluidos los creados por el entrenador en el chat.

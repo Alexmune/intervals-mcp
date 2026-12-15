@@ -400,6 +400,97 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
  nav button{font-size:10px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* v7.38: densidad compacta + ayuda por gráfica */
+body{font-size:14.5px;line-height:1.45}
+header{padding:78px 18px 10px;gap:12px}.eyebrow{font-size:10.5px;margin-bottom:3px}h1{font-size:28px}
+h3{font-size:15px;margin:18px 0 8px}.sub{font-size:12.5px;line-height:1.45}
+main{padding:4px 18px 104px;gap:12px}.view{gap:12px}.grid{gap:10px}
+.card{padding:16px;border-radius:20px}.card h2{margin-bottom:10px;font-size:10.5px}
+.big{font-size:28px}.big small{font-size:13px}
+.chart canvas{height:190px}.legend{gap:6px 12px;font-size:11.5px;margin:0 0 7px}
+.chart-note{gap:5px 13px;margin-bottom:7px;font-size:12px}
+td,th{padding:8px}.kv{gap:2px 22px}.kv div{padding:8px 0;font-size:13.5px}
+details{margin-top:9px}summary{padding:6px 0}
+input,select,textarea{padding:10px 12px;border-radius:12px}
+button{min-height:42px;padding:9px 15px;border-radius:12px}
+.hero{padding:18px;gap:18px}.ringwrap,.ringwrap svg{width:128px;height:128px}
+.ringnum b{font-size:31px}.ringnum span{font-size:9.5px}
+.hero .action{font-size:20px;margin-bottom:11px}.chips{gap:6px}
+.chip{padding:6px 10px;font-size:12px}
+.metric-grid{gap:9px;margin:12px 0 2px}.metric{padding:12px;border-radius:15px}
+.metric span{font-size:10px;margin-bottom:4px}.metric b{font-size:19px}
+.actcard,.plancard{padding:13px;margin:8px 0;border-radius:17px}
+.act-name,.plan-name{font-size:15px}.act-meta,.plan-meta{gap:6px;margin-top:9px}
+.pill{padding:5px 9px;font-size:12px;gap:5px}.pill b{font-size:12.5px}
+.plan-desc{margin-top:10px;padding-top:10px;gap:7px}.plan-block{gap:10px}
+.plan-block ul{gap:3px;font-size:13px}.plan-block li{line-height:1.4}
+.plan-empty{margin-top:8px;font-size:12.5px}
+.chart-block{margin-top:16px;padding-top:13px}.chart-head{gap:8px 14px;margin-bottom:5px}
+.chart-stats{gap:8px 18px}.chart-stats b{font-size:17px}.chart-stats span{font-size:10px}
+.detail-title{font-size:22px;margin:2px 0 4px}
+.seg{padding:3px;border-radius:14px}.seg button{min-height:40px;padding:7px 12px}
+.cal-grid{gap:4px}.cal-dow{padding:2px 0 5px;font-size:10.5px}
+.cal-day{min-height:62px;padding:6px;border-radius:12px}.cal-num{font-size:12px;margin-bottom:4px}
+.cal-chip{padding:3px 4px;margin:3px 0;font-size:10px;border-radius:7px}
+.zone-row{margin:8px 0}.zone-track{height:9px}
+#cfgBtn{width:42px;height:42px;border-radius:13px;font-size:18px}
+.zone-y,.zone-bars{height:132px}.zone-detail{margin-top:10px;padding:11px;border-radius:14px}
+.zone-detail h4{margin-bottom:7px;font-size:13px}.zone-detail .zrow{padding:3px 0;font-size:12.5px}
+.form-grid>div{padding:8px 0;font-size:13.5px;gap:10px}
+body.chat-on main{padding-top:72px;padding-bottom:16px}
+.chat-card{padding:9px 11px;height:min(940px,calc(100dvh - 92px))}
+.chat-bar{padding:0 0 7px}.chat-msgs{gap:8px;padding:9px 1px 7px}
+.msg{padding:9px 12px;font-size:14px;line-height:1.48;border-radius:17px}
+.chat-composer{padding-top:8px}.chat-composer textarea{min-height:44px;padding:10px 12px}
+.icon-btn{width:44px;height:44px;min-height:44px}
+.panel-body{padding:13px}.panel-sec{margin-bottom:15px}
+.ctx-file,.conv-item{padding:10px 11px;margin:7px 0;border-radius:14px}
+.ev-sheet{padding:14px 15px calc(14px + env(safe-area-inset-bottom))}
+.ev-sports{gap:6px;margin:10px 0}.ev-sports button{min-height:56px}
+.ev-grid{gap:9px}.ev-block{padding:11px;border-radius:15px}.ev-blocks{gap:8px}
+.ev-preview{margin-top:12px;padding:11px}.ev-actions{margin-top:13px}
+.has-help{position:relative}.has-help>h2,.has-help .chart-head h3{padding-right:42px}
+.help-btn{position:absolute;top:10px;right:10px;z-index:6;width:34px;height:34px;min-height:34px;padding:0;
+ border-radius:99px;background:#ffffff0d;border:1px solid var(--line2);color:var(--mut);
+ box-shadow:none;font-size:15px;font-weight:850;line-height:1}
+.help-btn:hover{background:#38bdf822;color:var(--txt)}
+.chart-block .help-btn{top:8px;right:0}
+.hero .help-btn{top:12px;right:12px}
+.help-backdrop{position:fixed;inset:0;z-index:70;background:#02060cd9;opacity:0;pointer-events:none;transition:opacity .3s var(--ease)}
+.help-backdrop.on{opacity:1;pointer-events:auto}
+.help-sheet{position:fixed;z-index:71;left:50%;bottom:0;transform:translate(-50%,105%);
+ width:min(620px,100vw);max-height:calc(100dvh - 24px);overflow-y:auto;-webkit-overflow-scrolling:touch;
+ background:linear-gradient(180deg,#121e31,#0b1422);border:1px solid var(--line2);border-bottom:0;
+ border-radius:24px 24px 0 0;padding:16px 18px calc(18px + env(safe-area-inset-bottom));
+ box-shadow:0 -18px 60px #000a;transition:transform .35s var(--ease)}
+.help-sheet.on{transform:translate(-50%,0)}
+.help-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.help-head h2{margin:0;font-size:19px;letter-spacing:-.02em}
+.help-body{color:#d7e3f2;font-size:14px;line-height:1.55}
+.help-body p{margin:0 0 10px}.help-body ul{margin:0;padding:0;list-style:none;display:grid;gap:7px}
+.help-body li{position:relative;padding-left:16px}.help-body li::before{content:"";position:absolute;left:1px;top:.58em;
+ width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.help-body b{color:var(--txt)}
+@media(max-width:640px){
+ header{padding:14px 13px 6px}h1{font-size:24px}
+ main{padding:3px 10px calc(112px + env(safe-area-inset-bottom));gap:10px}
+ .view{gap:10px}.card{padding:13px;border-radius:18px}.big{font-size:24px}
+ .grid{gap:8px}.grid .card{padding:12px}.chart canvas{height:168px}
+ nav{bottom:calc(8px + env(safe-area-inset-bottom));width:calc(100vw - 16px);border-radius:21px}
+ nav .inner{padding:5px 4px}nav button{min-height:52px;padding:6px 1px;border-radius:16px}
+ nav button svg{width:20px;height:20px}
+ .hero{padding:14px;gap:12px}.ringwrap,.ringwrap svg{width:106px;height:106px}
+ .ringnum b{font-size:26px}.hero .action{font-size:18px;margin-bottom:9px}
+ .metric-grid{gap:8px}.metric{padding:10px}.metric b{font-size:17px}
+ .actcard,.plancard{padding:12px;border-radius:16px}
+ .cal-day{min-height:54px;padding:5px}.detail-title{font-size:20px}
+ body.chat-on main{padding:4px 4px calc(86px + env(safe-area-inset-bottom))}
+ .chat-card{height:calc(100dvh - 92px - env(safe-area-inset-bottom));padding:8px 9px;border-radius:18px}
+ .msg{font-size:14px;padding:9px 11px}.chat-msgs{gap:7px}
+ .help-btn{top:8px;right:8px}.chart-block .help-btn{top:6px;right:0}
+ .help-sheet{padding:14px 15px calc(15px + env(safe-area-inset-bottom))}
+}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
@@ -420,16 +511,16 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
 <div class="view" id="view-graficas">
 <div style="text-align:right"><button id="cfgBtn" title="Configurar gráficas" style="padding:6px 12px;font-size:20px;background:#1a2432;border:1px solid var(--line);border-radius:12px">⚙️</button></div>
 <section class="card" id="cfgCard" hidden><h2>Mostrar gráficas</h2><div id="cfgPanel"></div></section>
-<section class="card"><h2>HRV y sueño · 7 días</h2><div id="ch1"></div></section>
-<section class="card"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
-<section class="card"><h2>Volumen semanal</h2><div id="ch3"></div></section>
-<section class="card"><h2>Zonas de FC por semana</h2><div id="zoneWeeks"></div></section>
-<section class="card"><h2>FC en reposo · 7 días</h2><div id="resting"></div></section>
-<section class="card"><h2>Calorías por semana</h2><div id="calWeeks"></div></section>
-<section class="card"><h2>Evolución de predicciones</h2><div id="predHist"></div></section>
-<section class="card"><h2>VO2máx</h2><div id="vo2"></div></section>
-<section class="card"><h2>Sueño · 7 días</h2><div id="sleepCh"></div></section>
-<section class="card"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
+<section class="card" data-help="hrv-sueno"><h2>HRV y sueño · 7 días</h2><div id="ch1"></div></section>
+<section class="card" data-help="forma"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
+<section class="card" data-help="volumen"><h2>Volumen semanal</h2><div id="ch3"></div></section>
+<section class="card" data-help="zonas"><h2>Zonas de FC por semana</h2><div id="zoneWeeks"></div></section>
+<section class="card" data-help="fc-reposo"><h2>FC en reposo · 7 días</h2><div id="resting"></div></section>
+<section class="card" data-help="calorias"><h2>Calorías por semana</h2><div id="calWeeks"></div></section>
+<section class="card" data-help="predicciones"><h2>Evolución de predicciones</h2><div id="predHist"></div></section>
+<section class="card" data-help="vo2"><h2>VO2máx</h2><div id="vo2"></div></section>
+<section class="card" data-help="sueno"><h2>Sueño · 7 días</h2><div id="sleepCh"></div></section>
+<section class="card" data-help="marcas"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
 </div>
 <div class="view" id="view-entrenos">
 <section class="card"><div class="cal-head"><h2>Esta semana · planificado</h2><button class="ghost" data-new-event="">＋ Nuevo evento</button></div><div id="week"></div></section>
@@ -497,7 +588,7 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
 </section>
 </div>
 <div class="view" id="view-perfil">
-<section class="card"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
+<section class="card" data-help="predicciones"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
 <section class="card"><h2>App</h2><p class="sub">Añádela a la pantalla de inicio para usarla como app.</p><button onclick="enableNotifs()">Activar notificaciones</button></section>
 <section class="card"><h2>Perfil del atleta</h2><div id="profile"></div>
 <p class="sub">Tus datos y objetivos. Claude los lee directamente.</p>
@@ -515,6 +606,8 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
 <div id="cal" style="margin-top:12px"></div></section>
 </div>
 </main></div>
+<div class="help-backdrop" id="helpBackdrop"></div>
+<div class="help-sheet" id="helpSheet" role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="ev-grab"></div><div class="help-head"><h2 id="helpTitle"></h2><button class="ghost mini-btn" id="helpClose">Cerrar</button></div><div class="help-body" id="helpBody"></div></div>
 <div class="ev-backdrop" id="evBackdrop"></div>
 <div class="ev-sheet" id="evSheet" role="dialog" aria-label="Editor de evento"></div>
 <script>
@@ -535,6 +628,53 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const durFmt=s=>{if(!s)return null;const t=Math.round(s/60);return t>=60?Math.floor(t/60)+' h '+String(t%60).padStart(2,'0')+' min':t+' min'};
 const typeEs=t=>({Run:'Carrera',WeightTraining:'Fuerza',Ride:'Ciclismo',Swim:'Natación',Walk:'Caminata',Hike:'Senderismo',VirtualRun:'Carrera virtual',VirtualRide:'Ciclismo virtual'}[t]||t||'Sesión');
 const metricPill=(icon,label,value,cls='')=>value==null||value===''?'':'<span class="pill '+cls+'"><span class="pi">'+icon+'</span><span class="pl">'+label+'</span><b>'+esc(value)+'</b></span>';
+// Ayuda por gráfica: textos genéricos, breves y sin diagnóstico.
+const HELP={
+ 'body-battery':['Body Battery','<p>Estimación de tu energía disponible, de 0 a 100 %. Suele subir al dormir y bajar con actividad, estrés y el paso del día.</p><ul><li><b>Al despertar alto:</b> buena recarga nocturna.</li><li><b>Al despertar bajo:</b> sueño insuficiente o carga acumulada; conviene prudencia.</li><li><b>Qué mirar:</b> el valor al despertar y cómo cae durante el día, no un dato suelto.</li></ul>'],
+ 'semaforo':['Semáforo de hoy','<p>Resumen diario de disposición para entrenar. Cruza sueño, HRV, Body Battery al despertar, estrés, frescura y molestias registradas.</p><ul><li><b>Verde:</b> sesión según el plan.</li><li><b>Ámbar:</b> entrena con cautela o reduce carga.</li><li><b>Rojo:</b> prioriza descanso o trabajo muy suave.</li></ul>'],
+ 'hrv':['HRV','<p>Variabilidad entre latidos, en milisegundos. Refleja el equilibrio entre esfuerzo y recuperación; se interpreta frente a tu propia línea base.</p><ul><li><b>En tu rango o por encima:</b> recuperación adecuada.</li><li><b>Claramente por debajo:</b> fatiga, estrés, enfermedad o mal sueño pueden influir.</li><li><b>Qué mirar:</b> la tendencia de varios días, no una mañana aislada.</li></ul>'],
+ 'sueno-hoy':['Sueño','<p>Duración dormida la noche anterior. La cantidad importa, pero también la regularidad y cómo te levantas.</p><ul><li><b>Más sueño:</b> suele favorecer recuperación y rendimiento.</li><li><b>Poco sueño repetido:</b> puede elevar fatiga y empeorar HRV y FC en reposo.</li><li><b>Qué mirar:</b> media semanal y noches muy cortas seguidas.</li></ul>'],
+ 'forma-hoy':['Forma, fatiga y frescura','<p>CTL resume la carga acumulada de semanas, ATL la fatiga reciente y TSB la diferencia entre ambas.</p><ul><li><b>CTL alto:</b> más base construida.</li><li><b>ATL alto:</b> mucha carga reciente.</li><li><b>TSB positivo:</b> más frescura; negativo, más fatiga acumulada.</li></ul>'],
+ 'hrv-sueno':['HRV y sueño','<p>La línea es la HRV diaria y las barras, las horas de sueño. Juntas ayudan a ver si la recuperación acompaña a la carga.</p><ul><li><b>HRV estable o subiendo con buen sueño:</b> señal favorable.</li><li><b>HRV bajando y sueño corto:</b> posible acumulación de fatiga.</li><li><b>Qué mirar:</b> patrones de varios días frente a tu línea base.</li></ul>'],
+ 'forma':['Forma · CTL, ATL y TSB','<p>CTL es la forma o carga crónica, ATL la fatiga aguda y TSB la frescura resultante.</p><ul><li><b>CTL subiendo poco a poco:</b> construyes base.</li><li><b>ATL muy por encima de CTL:</b> semana exigente y TSB negativo.</li><li><b>TSB positivo:</b> llegas más fresco, útil antes de competir.</li><li><b>Qué mirar:</b> subidas graduales y descargas que devuelvan frescura.</li></ul>'],
+ 'volumen':['Volumen semanal','<p>Kilómetros de carrera por semana. Sirve para controlar la progresión y detectar saltos bruscos.</p><ul><li><b>Subida gradual:</b> adaptación más segura.</li><li><b>Salto grande:</b> más riesgo de sobrecarga.</li><li><b>Bajada:</b> puede ser descarga, viaje, molestias o menor disponibilidad.</li></ul>'],
+ 'zonas':['Zonas de FC por semana','<p>Tiempo semanal en cada zona de frecuencia cardiaca, de Z1 a Z5. Toca una barra para ver el porcentaje de cada zona esa semana.</p><ul><li><b>Mucho Z1–Z2:</b> base aeróbica y recuperación.</li><li><b>Mucho Z3:</b> intensidad media que puede acumular fatiga.</li><li><b>Z4–Z5:</b> trabajo de calidad, potente pero costoso.</li><li><b>Qué mirar:</b> el reparto completo, no solo las horas totales.</li></ul>'],
+ 'fc-reposo':['FC en reposo','<p>Pulsaciones al despertar o en reposo. Se interpreta frente a tu media habitual.</p><ul><li><b>Estable o algo más baja:</b> suele acompañar buena recuperación o forma.</li><li><b>Claramente más alta varios días:</b> fatiga, estrés, calor o enfermedad pueden influir.</li><li><b>Qué mirar:</b> cambios sostenidos, no un día suelto.</li></ul>'],
+ 'calorias':['Calorías por semana','<p>Energía estimada gastada en los entrenamientos de cada semana. Es una aproximación, no una medición exacta.</p><ul><li><b>Subiendo:</b> más volumen, duración o intensidad.</li><li><b>Bajando:</b> semana más ligera o de descarga.</li><li><b>Qué mirar:</b> la tendencia junto al volumen y la carga.</li></ul>'],
+ 'predicciones':['Predicciones','<p>Tiempos estimados con tu forma actual a partir de mejores esfuerzos, velocidad crítica y carga reciente. No son objetivos ni garantías.</p><ul><li><b>Tiempo bajando:</b> la estimación mejora.</li><li><b>Tiempo subiendo:</b> puede reflejar fatiga, menos datos recientes o pérdida de forma.</li><li><b>Qué mirar:</b> el rango y la evolución de semanas, no un día.</li></ul>'],
+ 'vo2':['VO2máx','<p>Estimación del consumo máximo de oxígeno, en ml/kg/min. Resume capacidad aeróbica máxima.</p><ul><li><b>Subiendo:</b> mejora aeróbica probable.</li><li><b>Bajando:</b> puede deberse a fatiga, calor, enfermedad o estimación imprecisa.</li><li><b>Qué mirar:</b> cambios lentos durante meses y junto a tus marcas.</li></ul>'],
+ 'sueno':['Sueño · 7 días','<p>Horas dormidas cada noche. La regularidad suele importar tanto como una noche larga aislada.</p><ul><li><b>Media suficiente y estable:</b> mejor base para recuperar.</li><li><b>Varias noches cortas:</b> puede resentirse la disposición para entrenar.</li><li><b>Qué mirar:</b> media semanal y noches por debajo de tu objetivo.</li></ul>'],
+ 'marcas':['Mejores marcas recientes','<p>Mejores tiempos recientes por distancia dentro de tus actividades. Pueden venir de entrenamientos o carreras y no siempre son esfuerzos máximos comparables.</p><ul><li><b>Marca mejorando:</b> señal de progreso en esa distancia.</li><li><b>Marca antigua:</b> puede faltar un esfuerzo reciente, no necesariamente forma.</li></ul>'],
+ 'ritmo':['Ritmo','<p>Velocidad de la sesión a lo largo del recorrido o del tiempo. En carrera se lee en min/km y en natación en min/100m.</p><ul><li><b>Línea estable:</b> ritmo controlado.</li><li><b>Picos lentos:</b> pausas, cuestas, giros o fatiga.</li><li><b>Qué mirar:</b> media, regularidad y cómo termina la sesión.</li></ul>'],
+ 'fc':['Frecuencia cardiaca','<p>Pulsaciones durante la sesión. Sube con intensidad, calor, deshidratación y fatiga.</p><ul><li><b>Estable a igual ritmo:</b> buena eficiencia.</li><li><b>Subiendo sin acelerar:</b> deriva cardiaca, habitual en sesiones largas o con calor.</li><li><b>Qué mirar:</b> media, máxima y relación con el ritmo.</li></ul>'],
+ 'cadencia':['Cadencia','<p>Pasos por minuto al correr. No hay un número ideal para todo el mundo; depende de ritmo, zancada y contexto.</p><ul><li><b>Más alta:</b> pasos más cortos y frecuentes.</li><li><b>Más baja:</b> zancada más larga.</li><li><b>Qué mirar:</b> cambios a igual ritmo y si se mantiene al fatigarte.</li></ul>'],
+ 'altitud':['Altitud','<p>Perfil de altura del recorrido. Explica cambios de ritmo y frecuencia cardiaca en subidas y bajadas.</p><ul><li><b>Subida:</b> normal ir más lento con FC más alta.</li><li><b>Bajada:</b> ritmo más rápido, con más impacto muscular.</li><li><b>Qué mirar:</b> desnivel total y dónde se concentran las cuestas.</li></ul>'],
+ 'zonas-detalle':['Tiempo en zonas de FC','<p>Minutos y porcentaje de esta sesión en cada zona de frecuencia cardiaca.</p><ul><li><b>Z1–Z2:</b> trabajo suave y aeróbico.</li><li><b>Z3:</b> intensidad media sostenida.</li><li><b>Z4–Z5:</b> esfuerzo alto o muy alto.</li><li><b>Qué mirar:</b> si el reparto coincide con el objetivo de la sesión.</li></ul>'],
+ 'ruta':['Mapa del recorrido','<p>Trazado GPS de la actividad. Sirve para ubicar dónde ocurrieron cambios de ritmo, FC o altitud.</p><ul><li><b>Saltos o cortes:</b> pueden deberse a pérdida de señal GPS.</li></ul>'],
+};
+function helpBtn(key){return HELP[key]?'<button type="button" class="help-btn" data-help="'+key+'" aria-label="Explicación: '+esc(HELP[key][0])+'" title="Qué significa">?</button>':''}
+function attachHelp(root=document){
+ root.querySelectorAll('[data-help]').forEach(el=>{
+  if(el.classList.contains('help-btn'))return;
+  el.classList.add('has-help');
+  if(!el.querySelector(':scope > .help-btn'))el.insertAdjacentHTML('afterbegin',helpBtn(el.dataset.help));
+ });
+}
+function openHelp(key){
+ const h=HELP[key];if(!h)return;
+ $('helpTitle').textContent=h[0];$('helpBody').innerHTML=h[1];
+ $('helpBackdrop').classList.add('on');$('helpSheet').classList.add('on');
+}
+function closeHelp(){$('helpBackdrop').classList.remove('on');$('helpSheet').classList.remove('on')}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('.help-btn');
+ if(b){e.preventDefault();e.stopPropagation();openHelp(b.dataset.help)}
+});
+$('helpClose').onclick=closeHelp;
+$('helpBackdrop').onclick=closeHelp;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeHelp()});
+attachHelp();
+
 function planBlocks(desc){
  const lines=String(desc||'').split('\n').map(x=>x.trim()).filter(Boolean);
  if(!lines.length)return '';
@@ -627,7 +767,7 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
  cv.addEventListener('dblclick',()=>{view=[0,xlabels.length-1];draw()});
 }
 function drawMap(el,gps){
- el.innerHTML='<h3>Mapa del recorrido</h3><div class="chart"><canvas style="height:300px"></canvas></div><div class="sub">© OpenStreetMap</div>';
+ el.className='chart-block has-help';el.innerHTML=helpBtn('ruta')+'<div class="chart-head"><h3>Mapa del recorrido</h3></div><div class="chart"><canvas style="height:240px"></canvas></div><div class="sub">© OpenStreetMap</div>';
  const cv=el.querySelector('canvas');
  const lats=gps.map(p=>p.lat),lngs=gps.map(p=>p.lng);
  const minLa=Math.min(...lats),maxLa=Math.max(...lats),minLn=Math.min(...lngs),maxLn=Math.max(...lngs);
@@ -736,7 +876,7 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   +'<circle class="ringbg" cx="74" cy="74" r="62"></circle>'
   +'<circle class="ringfg" cx="74" cy="74" r="62" stroke-dasharray="'+C+'" stroke-dashoffset="'+C+'"></circle></svg>'
   +'<div class="ringnum"><b id="ringNum">0</b><span>'+ringLabel+'</span></div></div>'
-  +'<div class="meta"><h2>Semáforo de hoy · '+levelEs+'</h2>'
+  +helpBtn('body-battery')+'<div class="meta"><h2>Semáforo de hoy · '+levelEs+'</h2>'
   +'<div class="action">'+(rd.action||'Entrena según el plan')+'</div>'
   +'<div class="chips">'
   +(bbWake!=null?'<span class="chip">🌅 Al despertar <b>'+bbWake+'%</b></span>':'')
@@ -745,19 +885,19 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   +(w.sleepSecs?'<span class="chip">😴 Sueño <b>'+fmtSleep(w.sleepSecs)+'</b>'+(sleepScore!=null?' · '+sleepScore+'/100':'')+'</span>':'')
   +(g.stress_level?'<span class="chip">Estrés ayer <b>'+cap(g.stress_level)+'</b></span>':'')
   +(f.tsb!=null?'<span class="chip">TSB <b>'+Math.round(f.tsb)+'</b></span>':'')
-  +'</div><div class="sub" style="margin-top:10px">'+((rd.reasons||[]).map(cap).join(' · ')||'Sin alertas')+'</div></div>';
+  +'</div><div class="sub" style="margin-top:7px">'+((rd.reasons||[]).map(cap).join(' · ')||'Sin alertas')+'</div></div>';
  requestAnimationFrame(()=>{const fg=$('hero').querySelector('.ringfg');
   if(fg)fg.style.strokeDashoffset=C*(1-Math.max(0,Math.min(100,ringVal))/100);
   countUp($('ringNum'),ringVal,0,bb!=null?'%':'')});
  cascade('hoy');
  $('cards').innerHTML=[
-  ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).map(cap).join(' · ')||'Sin alertas'],
-  ['HRV hoy',(w.hrv??'—')+' <small>ms</small>','Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—')],
-  ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm'],
-  ['CTL / ATL / TSB',[f.ctl,f.atl,f.tsb].map(v=>v==null?'—':Math.round(v)).join(' / '),'Forma · Fatiga · Frescura'],
+  ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).map(cap).join(' · ')||'Sin alertas','semaforo'],
+  ['HRV hoy',(w.hrv??'—')+' <small>ms</small>','Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—'),'hrv'],
+  ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm','sueno-hoy'],
+  ['CTL / ATL / TSB',[f.ctl,f.atl,f.tsb].map(v=>v==null?'—':Math.round(v)).join(' / '),'Forma · Fatiga · Frescura','forma-hoy'],
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras')],
   ['Peso',w.weight?w.weight+' <small>kg</small>':'—',''],
- ].map((c,i)=>'<div class="card" style="--i:'+i+'"><h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
+ ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
  const dates=d.wellness.map(x=>x.date.slice(5));const w7=d.wellness.slice(-7),w14=d.wellness.slice(-14);
  const hrv7=w7.map(x=>x.hrv),sleep7=w7.map(x=>x.sleepSecs?x.sleepSecs/3600:null);
  chart($('ch1'),{xlabels:w7.map(x=>x.date.slice(5)),ylabel:'HRV (ms)',series:[{name:'HRV',color:'#4da3ff',data:hrv7}],
@@ -890,7 +1030,7 @@ async function loadInsights(){
   const d=await api('/api/insights');
   const names={5000:'5K',10000:'10K',21097.5:'Media maratón',42195:'Maratón'};
   $('preds').innerHTML='<div class="grid">'+d.predictions.map(p=>'<div class="card" style="padding:12px"><h2>'+names[p.distance_m]+'</h2>'
-   +(p.secs?'<div class="big" style="font-size:24px">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
+   +(p.secs?'<div class="big" style="font-size:21px">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
    +'</div><p class="sub">VO2máx ('+(d.vo2_source||'estimado')+'): <b>'+(d.vo2max??'—')+' ml/kg/min</b> · Estimación de forma actual desde tus mejores esfuerzos y velocidad crítica; no es el objetivo de carrera.</p>';
   $('best').innerHTML=d.best_efforts.length?table(['Distancia','Marca','Ritmo','Fecha'],
    d.best_efforts.map(b=>[(b.distance_m/1000).toFixed(b.distance_m%1000?1:0)+' km',hms(b.secs),paceFmt(b.secs/(b.distance_m/1000)),b.date]))
@@ -977,7 +1117,7 @@ async function detail(id){
   +'<div class="metric-grid">'+metrics.slice(0,6).map((m,i)=>'<div class="metric" style="border-top-color:'+['#34d399','#38bdf8','#38bdf8','#fb7185','#fb7185','#fbbf24','#c084fc','#34d399'][i%8]+'"><span>'+m[0]+'</span><b>'+m[1]+' '+m[2]+'</b></div>').join('')+'</div>'
   +'<div id="dmap"></div><div id="dcharts"></div>';
  if(d.zones?.some(z=>z.secs>0)){const zt=d.zones.reduce((a,z)=>a+z.secs,0);
-  h+='<div class="chart-block"><div class="chart-head"><h3>Tiempo en zonas de FC</h3></div>'
+  h+='<div class="chart-block has-help">'+helpBtn('zonas-detalle')+'<div class="chart-head"><h3>Tiempo en zonas de FC</h3></div>'
    +d.zones.filter(z=>z.secs>0).map(z=>'<div class="zone-row"><div style="display:flex;justify-content:space-between;gap:14px" class="sub"><span>Z'+z.zone+' (≤'+z.upper+' ppm)</span><span>'+Math.floor(z.secs/60)+' min '+String(z.secs%60).padStart(2,'0')+' s · '+Math.round(z.secs/zt*100)+'%</span></div><div class="zone-track"><div class="zone-fill" style="width:'+Math.round(z.secs/zt*100)+'%;background:'+['#34d399','#a3e635','#facc15','#fbbf24','#fb7185','#c084fc','#38bdf8'][z.zone-1]+'"></div></div></div>').join('')+'</div>'}
  if(!strength&&d.intervals?.length>1)h+='<div class="chart-block"><div class="chart-head"><h3>Intervalos</h3></div>'+table(['Tipo','Distancia','Tiempo','Ritmo','FC media'],
   d.intervals.map(x=>[esc(cap(x.type||'—')),x.distance?(swim?Math.round(x.distance)+' m':(x.distance/1000).toFixed(2)+' km'):'—',x.moving_time?durFmt(x.moving_time):'—',
@@ -990,12 +1130,12 @@ async function detail(id){
  const hasData=vals=>vals.filter(v=>v!=null&&v!==0).length>8;
  // Resumen de cada gráfica: solo los extremos que aportan (sin FC mínima ni
  // ritmo más lento) y la unidad una sola vez, junto al valor.
- const addChart=(title,vals,fmt,unit,stats,color,ylabel)=>{
+ const addChart=(title,vals,fmt,unit,stats,color,ylabel,helpKey)=>{
   if(!hasData(vals))return;
   const vv=vals.filter(v=>v!=null&&v!==0);
   const statVal={avg:vv.reduce((a,b)=>a+b,0)/vv.length,max:Math.max(...vv),min:Math.min(...vv)};
-  const wrap=document.createElement('div');wrap.className='chart-block';
-  wrap.innerHTML='<div class="chart-head"><h3>'+title+'</h3><div class="chart-stats">'
+  const wrap=document.createElement('div');wrap.className='chart-block has-help';
+  wrap.innerHTML=helpBtn(helpKey)+'<div class="chart-head"><h3>'+title+'</h3><div class="chart-stats">'
    +stats.map(([label,kind])=>'<div><b>'+fmt(statVal[kind])+(unit?' <small>'+unit+'</small>':'')+'</b><span>'+label+'</span></div>').join('')
    +'</div></div><div class="chart-host"></div>';
   $('dcharts').appendChild(wrap);
@@ -1005,18 +1145,18 @@ async function detail(id){
  const paceBare=v=>paceFmt(v,swim).replace(swim?'/100m':'/km','');
  if(strength){
   addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',
-   [['Media','avg'],['Máxima','max']],'#fb7185','FC (ppm)');
+   [['Media','avg'],['Máxima','max']],'#fb7185','FC (ppm)','fc');
  }else{
   addChart('Ritmo',pts.map(p=>p.pace),paceBare,swim?'/100m':'/km',
-   [['Media','avg'],['Más rápido','min']],'#38bdf8','Ritmo ('+(swim?'/100m':'/km')+')');
+   [['Media','avg'],['Más rápido','min']],'#38bdf8','Ritmo ('+(swim?'/100m':'/km')+')','ritmo');
   addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',
-   [['Media','avg'],['Máxima','max']],'#fb7185','FC (ppm)');
+   [['Media','avg'],['Máxima','max']],'#fb7185','FC (ppm)','fc');
   if(!swim)addChart('Cadencia',pts.map(p=>p.cad?p.cad*2:null),v=>Math.round(v),'pasos/min',
-   [['Media','avg'],['Máxima','max']],'#c084fc','Cadencia (pasos/min)');
+   [['Media','avg'],['Máxima','max']],'#c084fc','Cadencia (pasos/min)','cadencia');
   const alt=pts.map(p=>p.alt),altVals=alt.filter(v=>v!=null);
   if(!swim&&altVals.length>8&&Math.max(...altVals)-Math.min(...altVals)>=8)
    addChart('Altitud',alt,v=>Math.round(v),'m',
-    [['Máxima','max'],['Mínima','min']],'#34d399','Altitud (m)');
+    [['Máxima','max'],['Mínima','min']],'#34d399','Altitud (m)','altitud');
  }
 }
 
