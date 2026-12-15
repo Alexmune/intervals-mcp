@@ -76,7 +76,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.59.0");
+  assert.equal(h.version, "7.60.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1816,7 +1816,7 @@ test("v7.58: insights con caché y cliente con timeout/error", async () => {
 test("v7.59: 429 abre enfriamiento global y se sirve la copia sin ráfagas", async () => {
   const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
   const page = await (await fetch(`${base}/app`)).text();
-  for (const needle of ["Intervals está limitando · datos de las", "profile_cache",
+  for (const needle of ["Intervals está limitando · reintentando", "profile_cache",
       "chat_state_cache", "cal_cache_", "loadCalInner(calLocalCopy()",
       "No se pudo cargar el histórico.", "insightsLoading"])
     assert.ok(page.includes(needle), `falta en la página: ${needle}`);
@@ -1869,6 +1869,57 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.59.0");
+  assert.equal(health.version, "7.60.0");
   mock.state.fail.length = 0;
+});
+
+test("v7.60: 429 en frío sin copias espera y recupera perfil/chat/predicciones", async () => {
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ["scheduleRetry", "noteRateLimit", "waitHtml",
+      "Intervals está limitando · reintentando", "chat_conv_cache",
+      "Sin datos todavía."])
+    assert.ok(page.includes(needle), `falta en la página: ${needle}`);
+  // Servidor nuevo en frío, sin ninguna copia, con Intervals limitando.
+  const mock2 = await startMock(createState());
+  mock2.state.fail.push({ method: "GET", includes: "/athlete/",
+    status: 429, remaining: 2, retryAfter: 1 });
+  const port2 = await freePort();
+  const child2 = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port2),
+      INTERVALS_API_KEY: "test-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mock2.url, INTERVALS_TIMEOUT_MS: "400",
+      INTERVALS_COOLDOWN_MS: "300", INTERVALS_COOLDOWN_MAX_MS: "1200",
+      INTERVALS_ESSENTIAL_PROBE_MS: "200",
+      MCP_AUTH_TOKEN: TOKEN, TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const base2 = `http://127.0.0.1:${port2}`;
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${base2}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    // En frío y limitado: error 429 con cuándo reintentar, no error seco.
+    const prof1 = await fetch(`${base2}/api/profile`, auth);
+    const prof1Body = await prof1.json();
+    assert.equal(prof1.status, 429, "perfil en frío limitado responde 429");
+    assert.equal(prof1Body.rate_limited, true, "avisa del límite");
+    assert.ok(prof1Body.retry_after_ms > 0, "dice cuándo reintentar");
+    const reqsDuring = mock2.requests.length;
+    const chat1 = await fetch(`${base2}/api/chat/state`, auth);
+    assert.equal(chat1.status, 429, "chat en frío limitado responde 429");
+    assert.equal(mock2.requests.length, reqsDuring,
+      "sin ráfagas: el chat no golpea Intervals durante el enfriamiento");
+    // Al expirar (lo que hace el reintento automático del cliente), todo
+    // se recupera sin intervención: perfil, chat y predicciones.
+    await new Promise(r => setTimeout(r, prof1Body.retry_after_ms + 500));
+    const prof2 = await (await fetch(`${base2}/api/profile`, auth)).json();
+    assert.ok(prof2.profile && !prof2.rate_limited, "perfil recuperado solo");
+    const chat2 = await (await fetch(`${base2}/api/chat/state`, auth)).json();
+    assert.ok(chat2 && !chat2.error, "chat/historial recuperado solo");
+    const ins = await (await fetch(`${base2}/api/insights`, auth)).json();
+    assert.ok(Array.isArray(ins.predictions), "predicciones recuperadas solas");
+  } finally { child2.kill(); await mock2.close(); }
 });
