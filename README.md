@@ -43,7 +43,10 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 | `PORT` | No | Puerto (Railway lo asigna automáticamente) |
 | `STREAM_CACHE_MAX` | No | Máximo de streams en caché (default 50) |
 | `INTERVALS_BASE_URL` | No | URL base alternativa de la API (pruebas) |
-| `INTERVALS_TIMEOUT_MS` | No | Timeout de cada petición a intervals en ms (default 25000) |
+| `INTERVALS_TIMEOUT_MS` | No | Timeout de cada petición a intervals en ms (default 10000) |
+| `INTERVALS_DEADLINE_MS` | No | Plazo total de cada lectura a intervals, cola incluida (default 15000) |
+| `INTERVALS_COOLDOWN_MS` | No | Enfriamiento global tras un 429 de intervals, sin Retry-After (default 60000) |
+| `INTERVALS_COOLDOWN_MAX_MS` | No | Tope del enfriamiento global tras 429 (default 900000) |
 | `APP_ENABLED` | No | `false` apaga la app web (`/app` devuelve 404) sin tocar las herramientas MCP |
 | `GARMIN_API_KEY` | No | Clave Personal API de Garmin para `get_garmin_health` y el semáforo |
 | `ANTHROPIC_API_KEY` | No | Clave de la API de Anthropic para el chat de entrenador de la app. Sin ella la pestaña Chat explica cómo activarlo y el resto funciona igual. Nunca se pega en el chat ni en el repo |
@@ -65,6 +68,13 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.59.0
+
+- **Circuit breaker ante el límite de Intervals (429)**: la causa raíz de que la app no cargara era golpear el rate limit de Intervals (más de mil respuestas 429 en un día en producción) y perpetuarlo con reintentos por petición. Ahora un 429 nunca se reintenta: abre una ventana global de enfriamiento compartida por todas las lecturas y escrituras (con `Retry-After` si viene, si no backoff serio creciente), durante la que no sale ninguna petición a Intervals y se sirven las copias en caché con aviso «Intervals está limitando · datos de las HH:MM». Al expirar, una sola sonda prueba la recuperación.
+- **Cola con prioridades y plazos reales**: la cola de lecturas a Intervals tiene límite de espera por prioridad (persistencia de perfil/chat/push primero, streams e histórico al final), plazo total por lectura y liberación garantizada del hueco aunque falle la respuesta. Ningún endpoint de la app queda colgado: plazo duro de servidor con error claro, y el calendario pinta su rejilla aunque los eventos fallen.
+- **Optimización de peticiones**: caché breve de wellness/activities/events/settings con copia anterior en enfriamiento, deduplicación en vuelo, eventos del dashboard en una sola lectura, insights sin duplicar la lectura de actividades y streams solo de actividades candidatas a marca, Garmin cacheado con plazo corto, histórico y comprobación push en baja prioridad (push no lee nada en enfriamiento) y copia local en el dispositivo de dashboard, insights, calendario, perfil y chat. Abrir la app repetido apenas pide nada nuevo a Intervals.
+- **Persistencia protegida**: si la lectura del perfil, el chat o las suscripciones push falla, ya no se cachea un estado vacío que un guardado posterior pudiera pisar sobre los datos reales.
 
 ## Novedades v7.58.0
 
