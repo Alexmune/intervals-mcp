@@ -202,6 +202,62 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
  .chart-stats{gap:16px}.detail-title{font-size:22px}
  input,select,textarea{font-size:16px}
 }
+/* Creador/editor de eventos */
+.plancard{cursor:pointer}.plan-edit{margin-left:auto;color:var(--acc);font-size:12px;font-weight:800;white-space:nowrap}
+.cal-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.ev-backdrop{position:fixed;inset:0;z-index:60;background:#02060cd9;opacity:0;pointer-events:none;transition:opacity .3s var(--ease)}
+.ev-backdrop.on{opacity:1;pointer-events:auto}
+.ev-sheet{position:fixed;z-index:61;left:50%;bottom:0;transform:translate(-50%,105%);width:min(680px,100vw);
+ max-height:calc(100dvh - 18px);overflow-y:auto;-webkit-overflow-scrolling:touch;
+ background:linear-gradient(180deg,#101b2b,#0b1422);border:1px solid var(--line2);border-bottom:0;
+ border-radius:26px 26px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));
+ box-shadow:0 -18px 60px #000a;transition:transform .38s var(--ease)}
+.ev-sheet.on{transform:translate(-50%,0)}
+.ev-grab{width:44px;height:5px;border-radius:99px;background:#ffffff2b;margin:0 auto 14px}
+.ev-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px}
+.ev-head h2{margin:0;font-size:21px;letter-spacing:-.02em}
+.ev-sports{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0}
+.ev-sports button{flex-direction:column;gap:4px;min-height:64px;padding:10px 4px;border-radius:16px;
+ background:#ffffff07;border:1px solid var(--line2);color:var(--mut);box-shadow:none;font-size:13px}
+.ev-sports button .ico{font-size:21px;line-height:1}
+.ev-sports button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;border-color:#38bdf880}
+.ev-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ev-field{display:grid;gap:6px}
+.ev-field.full{grid-column:1/-1}
+.ev-field label{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mut2)}
+.ev-field input,.ev-field select,.ev-field textarea{width:100%;min-width:0}
+.ev-blocks{display:grid;gap:10px;margin-top:6px}
+.ev-block{border:1px solid var(--line);border-radius:18px;padding:13px;background:#ffffff05}
+.ev-block-top{display:flex;align-items:center;gap:8px;margin-bottom:11px}
+.ev-block-top .kind{font-weight:850;font-size:14.5px;letter-spacing:-.01em}
+.ev-block-top .sp{flex:1}
+.ev-icon-btn{width:40px;height:40px;min-height:40px;padding:0;border-radius:12px;background:#ffffff0a;
+ border:1px solid var(--line2);color:var(--txt);box-shadow:none;font-size:15px}
+.ev-icon-btn:disabled{opacity:.3}
+.ev-step{display:grid;grid-template-columns:1.05fr .8fr 1.25fr 1fr;gap:8px;align-items:end}
+.ev-step .ev-field label{font-size:10px}
+.ev-step input,.ev-step select{padding:10px 9px;border-radius:12px}
+.ev-sub{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mut2);margin:12px 0 7px}
+.ev-reps{display:grid;grid-template-columns:110px 1fr;gap:10px;align-items:end;margin-bottom:4px}
+.ev-add{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.ev-add button{min-height:44px;padding:9px 13px;border-radius:999px;font-size:13px}
+.ev-preview{margin-top:16px;padding:14px;border:1px solid #38bdf84d;border-radius:16px;background:#38bdf80d}
+.ev-preview h3{margin:0 0 8px;font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--acc)}
+.ev-preview .tot{font-weight:850;font-size:15px;margin-bottom:8px}
+.ev-preview ul{margin:0;padding:0;list-style:none;display:grid;gap:4px;color:#dbe7f5;font-size:13.5px}
+.ev-preview li{position:relative;padding-left:15px;line-height:1.45}
+.ev-preview li::before{content:"";position:absolute;left:1px;top:.6em;width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.ev-actions{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+.ev-actions .save{flex:1;min-height:52px;font-size:15px}
+.ev-actions .del{background:#f26d6d1a;border:1px solid #f26d6d66;color:#fda4a4;box-shadow:none}
+.ev-note{margin-top:12px;color:var(--mut2);font-size:12.5px;line-height:1.5}
+.ev-err{color:var(--red);font-size:13.5px;font-weight:700;margin-top:12px;min-height:18px}
+.ev-raw{width:100%;min-height:150px;resize:vertical;font-family:ui-monospace,monospace;font-size:13px;line-height:1.5}
+@media(max-width:640px){
+ .ev-sheet{padding:14px 14px calc(14px + env(safe-area-inset-bottom));border-radius:22px 22px 0 0}
+ .ev-step{grid-template-columns:1fr 1fr}
+ .ev-sports button{font-size:12px;min-height:60px}
+}
 /* Alineación: cada texto en su sitio, iconos/etiquetas/valores centrados entre sí */
 body{text-align:left}
 header .eyebrow,header h1,.card h2,.hero .meta,.hero .action,.detail-head,.detail-title,
@@ -376,7 +432,7 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
 <section class="card"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
 </div>
 <div class="view" id="view-entrenos">
-<section class="card"><h2>Esta semana · planificado</h2><div id="week"></div></section>
+<section class="card"><div class="cal-head"><h2>Esta semana · planificado</h2><button class="ghost" data-new-event="">＋ Nuevo evento</button></div><div id="week"></div></section>
 <section class="card"><h2>Entrenamientos de la última semana</h2><div id="acts"></div></section>
 <section class="card" id="detail" hidden><h2 id="dtitle">Detalle</h2><div id="dbody"></div></section>
 </div>
@@ -449,7 +505,7 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
 <div class="row" style="margin-top:12px"><button id="editProfile">✏️ Editar</button><button id="saveProfile" hidden>Guardar perfil</button><span class="sub" id="profileMsg"></span></div></section>
 </div>
 <div class="view" id="view-calendario">
-<section class="card"><h2>Calendario</h2>
+<section class="card"><div class="cal-head"><h2>Calendario</h2><button data-new-event="">＋ Nuevo evento</button></div>
 <div class="row" style="justify-content:space-between">
  <span class="row"><button class="ghost" id="cprev">‹</button><b id="clabel"></b><button class="ghost" id="cnext">›</button>
  <button class="ghost" id="ctoday">Hoy</button></span>
@@ -459,6 +515,8 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
 <div id="cal" style="margin-top:12px"></div></section>
 </div>
 </main></div>
+<div class="ev-backdrop" id="evBackdrop"></div>
+<div class="ev-sheet" id="evSheet" role="dialog" aria-label="Editor de evento"></div>
 <script>
 const $=id=>document.getElementById(id);
 const REDUCED=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -506,7 +564,7 @@ function planBlocks(desc){
 function planCard(e,compact=false){
  const blocks=planBlocks(e.description);
  const date=e.date?cap(new Date(e.date+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})):'';
- return '<article class="plancard"><div class="plan-top"><div class="plan-name">'+esc(cap(e.name))+'</div><div class="plan-date">'+esc(date)+(e.time?' · '+esc(e.time):'')+'</div></div>'
+ return '<article class="plancard"'+(e.id?' data-event="'+esc(e.id)+'" role="button" tabindex="0" title="Toca para editar"':'')+'><div class="plan-top"><div class="plan-name">'+esc(cap(e.name))+'</div><div class="plan-date">'+esc(date)+(e.time?' · '+esc(e.time):'')+(e.id?'<span class="plan-edit"> ✏️ Editar</span>':'')+'</div></div>'
   +'<div class="plan-meta"><span class="pill">'+esc(typeEs(e.type))+'</span>'
   +metricPill('⏱','Tiempo',durFmt(e.moving_time),'m-time')
   +metricPill('📏','Distancia',e.distance?distFmt(e.distance/1000,e.type):null,'m-dist')
@@ -979,7 +1037,7 @@ async function loadCal(){
  all.events.forEach(e=>{(plan[e.date]=plan[e.date]||[]).push(e)});
  all.wellness.forEach(w=>{well[w.date]=w});
  const chip=a=>'<div class="cal-chip" data-day="'+esc(a.id)+'" title="'+esc(a.name)+'">'+(a.km?a.km+' km':'●')+'</div>';
- const chipPlan=e=>'<div class="cal-chip cal-plan" title="'+esc(e.name)+'">Plan</div>';
+ const chipPlan=e=>'<div class="cal-chip cal-plan"'+(e.id?' data-event="'+esc(e.id)+'"':'')+' title="'+esc(e.name)+'">Plan</div>';
  let h='';
  if(mode==='month'){
   $('clabel').textContent=cap(cursor.toLocaleDateString('es-ES',{month:'long',year:'numeric'}));
@@ -1010,7 +1068,8 @@ async function loadCal(){
    +'<div><span>HRV</span><b>'+(w?.hrv??'—')+'</b></div><div><span>Sueño</span><b>'+fmtSleep(w?.sleepSecs)+'</b></div><div><span>CTL</span><b>'+(w?.ctl?Math.round(w.ctl):'—')+'</b></div></div>'
    +((byDay[ds]||[]).map(a=>'<div data-day="'+a.id+'" style="cursor:pointer;border:1px solid #1d2a3a;border-radius:10px;padding:12px;margin:8px 0">🏃 <b>'+esc(cap(a.name))+'</b><br><span class="sub">'+(a.km?a.km+' km · ':'')+(a.load?'Carga '+Math.round(a.load)+' · ':'')+(a.rpe?'RPE '+a.rpe+'/10':'')+' · Toca para ver el detalle</span></div>').join('')
      +(plan[ds]||[]).map(e=>planCard(e)).join('')
-     ||'<p class="sub">Sin actividad este día.</p>');
+     ||'<p class="sub">Sin actividad este día.</p>')
+   +'<div style="margin-top:12px"><button class="ghost" data-new-event="'+ds+'">＋ Nuevo evento este día</button></div>';
  }
  $('cal').innerHTML=h;
  document.querySelectorAll('[data-day]').forEach(el=>el.onclick=e=>{e.stopPropagation();detail(el.dataset.day)});
@@ -1027,6 +1086,257 @@ function showView(v){document.body.classList.toggle('chat-on',v==='chat');
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{showView(b.dataset.view);if(b.dataset.view==='chat')loadChat()});
+// ── Creador/editor de eventos ────────────────────────────────────────────────
+// Escribe en intervals.icu al momento (formato estructurado de intervals).
+// Que llegue a Garmin depende de la sincronización activada en intervals.
+const EV_SPORTS=[['run','🏃','Running'],['strength','💪','Pesas'],['ride','🚴','Bici'],['swim','🏊','Natación']];
+const EV_KINDS={warmup:'Calentamiento',run:'Carrera',series:'Series',recovery:'Descanso',cooldown:'Enfriamiento'};
+let evEd=null;
+const evDefaultStep=(unit='min',value=10,target='free')=>({unit,value,target,
+ ...(target==='pace'?{pace:'5:00'}:target==='hrzone'?{hr_zone:2}:target==='hrbpm'?{hr_bpm:145}:{})});
+const evDefaultBlock=kind=>kind==='series'
+ ?{kind,reps:6,work:{unit:'min',value:3,target:'pace',pace:'4:00'},rest:{unit:'min',value:2,target:'free'}}
+ :kind==='warmup'?{kind,unit:'min',value:15,target:'hrzone',hr_zone:1}
+ :kind==='cooldown'?{kind,unit:'min',value:10,target:'hrzone',hr_zone:1}
+ :kind==='recovery'?{kind,unit:'min',value:2,target:'free'}
+ :{kind,unit:'min',value:30,target:'hrzone',hr_zone:2};
+const evToday=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+
+function openEventEditor(date){
+ evEd={id:null,sport:'run',name:'',date:date||evToday(),time:'19:00',duration_mins:45,
+  distance_km:'',notes:'',rawMode:false,raw:'',
+  blocks:[evDefaultBlock('warmup'),evDefaultBlock('series'),evDefaultBlock('cooldown')]};
+ renderEvEditor();showEvSheet(true);
+}
+async function openEventEdit(id){
+ if(!id)return;
+ try{
+  const r=await fetch('/api/events/'+encodeURIComponent(id),
+   {headers:{Authorization:'Bearer '+localStorage.getItem('panel_token')}});
+  const d=await r.json();
+  if(!r.ok||!d.event)throw new Error(d.error||'No se pudo cargar el evento.');
+  const e=d.event;
+  const basic=e.sport!=='run';
+  evEd={id:e.id,sport:basic?e.sport:'run',name:e.name||'',date:e.date||evToday(),
+   time:e.time||'19:00',duration_mins:e.moving_time?Math.round(e.moving_time/60):45,
+   distance_km:e.distance?+(e.distance/1000).toFixed(2):'',
+   notes:basic?(e.description||''):e.notes||'',
+   blocks:e.parseable&&e.blocks.length?e.blocks:[evDefaultBlock('run')],
+   rawMode:!basic&&!e.parseable,raw:e.description||''};
+  renderEvEditor();showEvSheet(true);
+ }catch(err){alert(err.message)}
+}
+function showEvSheet(on){
+ $('evBackdrop').classList.toggle('on',on);
+ $('evSheet').classList.toggle('on',on);
+ document.body.style.overflow=on?'hidden':'';
+}
+const evPaceSecs=p=>{const m=String(p||'').match(/^(\d{1,2}):([0-5]\d)$/);return m?+m[1]*60+ +m[2]:null};
+function evStepTotals(s){
+ const pace=s.target==='pace'?evPaceSecs(s.pace):null;
+ const paceTo=s.target==='pace'&&s.pace_to?evPaceSecs(s.pace_to):pace;
+ const avgPace=pace&&paceTo?(pace+paceTo)/2:null;
+ let secs=null,meters=null;
+ if(s.unit==='min')secs=s.value*60;else if(s.unit==='s')secs=s.value;
+ else if(s.unit==='km')meters=s.value*1000;else if(s.unit==='m')meters=s.value;
+ if(secs!=null&&avgPace)meters=secs/avgPace*1000;
+ if(meters!=null&&avgPace)secs=meters/1000*avgPace;
+ return{secs,meters};
+}
+function evTotals(){
+ let secs=0,meters=0,secsOk=true,metersOk=true;
+ const add=(s,n)=>{const t=evStepTotals(s);
+  if(t.secs==null)secsOk=false;else secs+=t.secs*n;
+  if(t.meters==null)metersOk=false;else meters+=t.meters*n};
+ for(const b of evEd.blocks){
+  if(b.kind==='series'){add(b.work,b.reps||1);if(b.rest)add(b.rest,b.reps||1)}
+  else add(b,1);
+ }
+ return{secs:secsOk?secs:null,meters:metersOk?meters:null};
+}
+const evStepText=s=>{
+ const len=s.unit==='km'?s.value+' km':s.unit==='m'?s.value+' m'
+  :s.unit==='s'?s.value+' s':s.value+' min';
+ const tgt=s.target==='pace'?' a '+s.pace+(s.pace_to?'–'+s.pace_to:'')+' /km'
+  :s.target==='hrzone'?' en Z'+s.hr_zone+(s.hr_zone_to?'–Z'+s.hr_zone_to:'')
+  :s.target==='hrbpm'?' a '+s.hr_bpm+(s.hr_bpm_to?'–'+s.hr_bpm_to:'')+' ppm'
+  :s.target==='hrpct'?' al '+s.pct+(s.pct_to?'–'+s.pct_to:'')+'% '+(s.pct_kind||'LTHR')
+  :s.target==='pacepct'?' al '+s.pct+(s.pct_to?'–'+s.pct_to:'')+'% de ritmo':' libre';
+ return len+tgt;
+};
+function evPreviewHtml(){
+ if(evEd.sport!=='run'||evEd.rawMode)return'';
+ const t=evTotals();
+ const tot=[t.secs!=null?durFmt(t.secs):null,
+  t.meters!=null?(t.meters/1000).toFixed(1)+' km estimados':null].filter(Boolean).join(' · ');
+ const items=evEd.blocks.map(b=>b.kind==='series'
+  ?'<li><b>'+b.reps+' ×</b> '+esc(evStepText(b.work))+(b.rest?' · Descanso '+esc(evStepText(b.rest)):'')+'</li>'
+  :'<li><b>'+EV_KINDS[b.kind]+':</b> '+esc(evStepText(b))+'</li>').join('');
+ return '<div class="ev-preview"><h3>Vista previa</h3>'
+  +(tot?'<div class="tot">'+esc(tot)+'</div>':'')
+  +'<ul>'+items+'</ul></div>';
+}
+function evStepHtml(s,path,label){
+ const zoneOpts=sel=>'<option value="">—</option>'+[1,2,3,4,5].map(z=>'<option value="'+z+'"'+(+sel===z?' selected':'')+'>Z'+z+'</option>').join('');
+ const tgtVal=s.target==='pace'
+  ?'<div class="ev-field"><label>Ritmo /km</label><input data-ev="'+path+'.pace" value="'+esc(s.pace||'')+'" placeholder="4:00" inputmode="numeric"></div>'
+   +'<div class="ev-field"><label>Hasta (opcional)</label><input data-ev="'+path+'.pace_to" value="'+esc(s.pace_to||'')+'" placeholder="4:10" inputmode="numeric"></div>'
+  :s.target==='hrzone'
+  ?'<div class="ev-field"><label>Zona FC</label><select data-ev="'+path+'.hr_zone">'+zoneOpts(s.hr_zone)+'</select></div>'
+   +'<div class="ev-field"><label>Hasta (opcional)</label><select data-ev="'+path+'.hr_zone_to">'+zoneOpts(s.hr_zone_to)+'</select></div>'
+  :s.target==='hrbpm'
+  ?'<div class="ev-field"><label>FC (ppm)</label><input type="number" min="60" max="230" data-ev="'+path+'.hr_bpm" value="'+esc(s.hr_bpm??'')+'"></div>'
+   +'<div class="ev-field"><label>Hasta (opcional)</label><input type="number" min="60" max="230" data-ev="'+path+'.hr_bpm_to" value="'+esc(s.hr_bpm_to??'')+'"></div>'
+  :s.target==='hrpct'||s.target==='pacepct'
+  ?'<div class="ev-field"><label>Porcentaje</label><input type="number" min="30" max="150" data-ev="'+path+'.pct" value="'+esc(s.pct??'')+'"></div>'
+   +'<div class="ev-field"><label>Hasta (opcional)</label><input type="number" min="30" max="150" data-ev="'+path+'.pct_to" value="'+esc(s.pct_to??'')+'"></div>'
+  :'<div class="ev-field"><label>Objetivo</label><input value="Libre" disabled></div>';
+ return (label?'<div class="ev-sub">'+label+'</div>':'')
+  +'<div class="ev-step">'
+  +'<div class="ev-field"><label>Cantidad</label><input type="number" min="0" step="any" data-ev="'+path+'.value" value="'+esc(s.value)+'"></div>'
+  +'<div class="ev-field"><label>Unidad</label><select data-ev="'+path+'.unit">'
+  +[['min','Minutos'],['s','Segundos'],['km','Km'],['m','Metros']]
+    .map(([v,l])=>'<option value="'+v+'"'+(s.unit===v?' selected':'')+'>'+l+'</option>').join('')
+  +'</select></div>'
+  +'<div class="ev-field"><label>Objetivo</label><select data-ev="'+path+'.target">'
+  +[['free','Libre'],['pace','Ritmo'],['hrzone','Zona FC'],['hrbpm','FC ppm'],['hrpct','% FC'],['pacepct','% Ritmo']]
+    .map(([v,l])=>'<option value="'+v+'"'+(s.target===v?' selected':'')+'>'+l+'</option>').join('')
+  +'</select></div>'+tgtVal+'</div>';
+}
+function renderEvEditor(){
+ const e=evEd;if(!e)return;
+ const basic=e.sport!=='run';
+ let h='<div class="ev-grab"></div><div class="ev-head"><h2>'
+  +(e.id?'Editar evento':'Nuevo evento')+'</h2>'
+  +'<button class="ghost mini-btn" id="evClose">Cerrar</button></div>'
+  +'<div class="ev-sports">'+EV_SPORTS.map(([v,ico,l])=>
+    '<button data-sport="'+v+'" class="'+(e.sport===v?'on':'')+'"><span class="ico">'+ico+'</span>'+l+'</button>').join('')
+  +'</div><div class="ev-grid">'
+  +'<div class="ev-field full"><label>Nombre</label><input data-ev="name" value="'+esc(e.name)+'" placeholder="Nombre del entrenamiento"></div>'
+  +'<div class="ev-field"><label>Fecha</label><input type="date" data-ev="date" value="'+esc(e.date)+'"></div>'
+  +'<div class="ev-field"><label>Hora</label><input type="time" data-ev="time" value="'+esc(e.time)+'"></div>';
+ if(basic){
+  h+='<div class="ev-field"><label>Duración (min)</label><input type="number" min="1" max="1440" data-ev="duration_mins" value="'+esc(e.duration_mins)+'"></div>'
+   +(e.sport==='ride'||e.sport==='swim'
+     ?'<div class="ev-field"><label>Distancia (km, opcional)</label><input type="number" min="0" step="any" data-ev="distance_km" value="'+esc(e.distance_km)+'"></div>'
+     :'<div class="ev-field"><label>Duración</label><input value="'+esc(durFmt(e.duration_mins*60)||'')+'" disabled></div>')
+   +'<div class="ev-field full"><label>Notas</label><textarea rows="4" data-ev="notes" placeholder="Ejercicios, series, material…">'+esc(e.notes)+'</textarea></div>';
+ }else if(e.rawMode){
+  h+='<div class="ev-field"><label>Duración (min)</label><input type="number" min="1" max="1440" data-ev="duration_mins" value="'+esc(e.duration_mins)+'"></div>'
+   +'<div class="ev-field full"><label>Descripción (formato intervals)</label>'
+   +'<p class="sub" style="margin:0">Este evento no se ha podido pasar a bloques sin riesgo de romperlo. Edita el texto tal cual y se guardará sin cambiar su estructura.</p>'
+   +'<textarea class="ev-raw" data-ev="raw">'+esc(e.raw)+'</textarea></div>';
+ }else{
+  h+='</div><div class="ev-sub">Bloques del entrenamiento</div><div class="ev-blocks">'
+   +e.blocks.map((b,i)=>{
+     let inner='';
+     if(b.kind==='series'){
+      inner='<div class="ev-reps"><div class="ev-field"><label>Repeticiones</label>'
+       +'<input type="number" min="1" max="50" data-ev="blocks.'+i+'.reps" value="'+esc(b.reps)+'"></div>'
+       +'<div class="sub">Trabajo y descanso se repiten en cada serie.</div></div>'
+       +evStepHtml(b.work,'blocks.'+i+'.work','Trabajo')
+       +(b.rest?evStepHtml(b.rest,'blocks.'+i+'.rest','Descanso')
+         +'<div class="ev-add"><button class="ghost" data-evact="norest" data-i="'+i+'">Quitar descanso</button></div>'
+         :'<div class="ev-add"><button class="ghost" data-evact="rest" data-i="'+i+'">Añadir descanso</button></div>');
+     }else inner=evStepHtml(b,'blocks.'+i,'');
+     return '<div class="ev-block"><div class="ev-block-top"><span class="kind">'+EV_KINDS[b.kind]+'</span><span class="sp"></span>'
+      +'<button class="ev-icon-btn" data-evact="up" data-i="'+i+'" '+(i===0?'disabled':'')+' aria-label="Subir bloque">↑</button>'
+      +'<button class="ev-icon-btn" data-evact="down" data-i="'+i+'" '+(i===e.blocks.length-1?'disabled':'')+' aria-label="Bajar bloque">↓</button>'
+      +'<button class="ev-icon-btn" data-evact="del" data-i="'+i+'" aria-label="Borrar bloque">✕</button></div>'
+      +inner+'</div>';
+    }).join('')
+   +'</div><div class="ev-add">'
+   +Object.keys(EV_KINDS).map(k=>'<button class="ghost" data-evact="add" data-kind="'+k+'">＋ '+EV_KINDS[k]+'</button>').join('')
+   +'</div><div id="evPreview">'+evPreviewHtml()+'</div>'
+   +'<div class="ev-grid" style="margin-top:14px"><div class="ev-field full"><label>Notas (opcional)</label>'
+   +'<textarea rows="2" data-ev="notes" placeholder="Notas para ti o tu entrenador…">'+esc(e.notes)+'</textarea></div>';
+ }
+ h+='</div><div class="ev-err" id="evErr"></div>'
+  +'<div class="ev-actions">'
+  +(e.id?'<button class="del" id="evDelete">Borrar</button>':'')
+  +'<button class="ghost" id="evCancel">Cancelar</button>'
+  +'<button class="save" id="evSave">'+(e.id?'Guardar cambios':'Crear evento')+'</button></div>'
+  +'<p class="ev-note">Se guarda en Intervals al momento. Llega a Garmin si tienes la sincronización de entrenamientos activada allí.</p>';
+ $('evSheet').innerHTML=h;
+ wireEvEditor();
+}
+function evSet(path,value){
+ const parts=path.split('.');let o=evEd;
+ for(let i=0;i<parts.length-1;i++)o=o[parts[i]];
+ const key=parts[parts.length-1];
+ o[key]=['value','reps','hr_zone','hr_zone_to','hr_bpm','hr_bpm_to','pct','pct_to','duration_mins','distance_km'].includes(key)
+  ?(value===''?'':Number(value)):value;
+ if(key==='target'){
+  if(value==='pace'&&!o.pace)o.pace='5:00';
+  if(value==='hrzone'&&!o.hr_zone)o.hr_zone=2;
+  if(value==='hrbpm'&&!o.hr_bpm)o.hr_bpm=145;
+  if((value==='hrpct'||value==='pacepct')&&!o.pct)o.pct=80;
+  if(value==='hrpct'&&!o.pct_kind)o.pct_kind='LTHR';
+ }
+}
+function wireEvEditor(){
+ $('evClose').onclick=()=>showEvSheet(false);
+ $('evCancel').onclick=()=>showEvSheet(false);
+ document.querySelectorAll('[data-sport]').forEach(b=>b.onclick=()=>{
+  evEd.sport=b.dataset.sport;if(evEd.sport==='run')evEd.rawMode=false;renderEvEditor()});
+ document.querySelectorAll('[data-ev]').forEach(inp=>{
+  const upd=()=>{
+   evSet(inp.dataset.ev,inp.value);
+   if(inp.dataset.ev.endsWith('.target'))renderEvEditor();
+   else{const p=$('evPreview');if(p)p.innerHTML=evPreviewHtml()}
+  };
+  inp.addEventListener('input',upd);inp.addEventListener('change',upd);
+ });
+ document.querySelectorAll('[data-evact]').forEach(b=>b.onclick=()=>{
+  const i=+b.dataset.i,act=b.dataset.evact;
+  if(act==='add')evEd.blocks.push(evDefaultBlock(b.dataset.kind));
+  else if(act==='del')evEd.blocks.splice(i,1);
+  else if(act==='up'&&i>0)[evEd.blocks[i-1],evEd.blocks[i]]=[evEd.blocks[i],evEd.blocks[i-1]];
+  else if(act==='down'&&i<evEd.blocks.length-1)[evEd.blocks[i+1],evEd.blocks[i]]=[evEd.blocks[i],evEd.blocks[i+1]];
+  else if(act==='rest')evEd.blocks[i].rest={unit:'min',value:2,target:'free'};
+  else if(act==='norest')evEd.blocks[i].rest=null;
+  renderEvEditor();
+ });
+ $('evSave').onclick=saveEvent;
+ const del=$('evDelete');if(del)del.onclick=deleteEvent;
+}
+async function evApi(path,method,body){
+ const r=await fetch(path,{method,headers:{'Content-Type':'application/json',
+  Authorization:'Bearer '+localStorage.getItem('panel_token')},
+  ...(body?{body:JSON.stringify(body)}:{})});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(d.error||'No se pudo guardar. Inténtalo de nuevo.');
+ return d;
+}
+async function saveEvent(){
+ const e=evEd,btn=$('evSave');btn.disabled=true;btn.textContent='Guardando…';
+ try{
+  const payload={sport:e.sport,name:e.name,date:e.date,time:e.time,
+   duration_mins:e.duration_mins,distance_km:e.distance_km,notes:e.notes,
+   ...(e.sport==='run'?(e.rawMode?{raw_description:e.raw}:{blocks:e.blocks}):{})};
+  await evApi(e.id?'/api/events/'+encodeURIComponent(e.id):'/api/events',
+   e.id?'PUT':'POST',payload);
+  showEvSheet(false);calState.cache={};await load();
+ }catch(err){
+  $('evErr').textContent=err.message;btn.disabled=false;
+  btn.textContent=e.id?'Guardar cambios':'Crear evento';
+ }
+}
+async function deleteEvent(){
+ if(!confirm('¿Borrar este evento del calendario?'))return;
+ try{
+  await evApi('/api/events/'+encodeURIComponent(evEd.id),'DELETE');
+  showEvSheet(false);calState.cache={};await load();
+ }catch(err){$('evErr').textContent=err.message}
+}
+document.addEventListener('click',ev=>{
+ const card=ev.target.closest('[data-event]');
+ if(card){ev.stopPropagation();openEventEdit(card.dataset.event);return}
+ const nb=ev.target.closest('[data-new-event]');
+ if(nb){openEventEditor(nb.dataset.newEvent||undefined)}
+});
+$('evBackdrop').onclick=()=>showEvSheet(false);
+
 // ── Chat de entrenador ────────────────────────────────────────────────────────
 let chatState=null,chatConvId=null,chatLoaded=false,ctxEditId=null,chatSending=false;
 let pendingPhotos=[]; // {name,media_type,data,thumb:{media_type,data},preview}
