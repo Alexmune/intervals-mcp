@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.47.0";
+const VERSION    = "7.48.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3457,7 +3457,7 @@ function createServer() {
 
 
   srv.tool("get_app_profile",
-    "Read the complete athlete profile the user maintains in the training app (goals, next race, weight, max HR, LTHR, critical speed, HR zones, injuries, protocols, availability, notes). This profile is the source of truth for athlete data: if it contradicts coach instructions or memory files, the app profile wins. Call it whenever you need athlete data instead of relying on older instructions; empty fields come back marked as not filled in, so never invent them.",
+    "Read the complete athlete profile the user maintains in the training app, classified by sections (basic data, physiology and thresholds, goals and races, availability and typical week, injuries and protocols, nutrition and hydration, sleep and recovery, gear, preferences and coach notes). This profile is the source of truth for athlete data and is maintained only as app inputs, never read from Intervals: if it contradicts coach instructions or memory files, the app profile wins. Call it whenever you need athlete data instead of relying on older instructions; empty fields come back marked as not filled in, so never invent them.",
     {},
     async () => {
       try {
@@ -3842,40 +3842,160 @@ async function readAppProfile() {
     return m ? JSON.parse(m[1]) : {};
   } catch (_) { return {}; }
 }
-async function writeAppProfile(profile) {
+// Secciones y campos genéricos del perfil del atleta. Todos los datos del
+// atleta se meten como inputs en la app (nada se lee de Intervals para el
+// perfil); el archivo de instrucciones queda para el funcionamiento de las
+// herramientas. Las claves antiguas se conservan en su sección para no
+// perder datos ya guardados.
+const PROFILE_SECTIONS = [
+  ["datos_basicos", "Datos básicos", [
+    ["nombre", "Nombre", "text"],
+    ["fecha_nacimiento", "Fecha de nacimiento", "text"],
+    ["altura_cm", "Altura (cm)", "text"],
+    ["peso_kg", "Peso (kg)", "text"],
+    ["peso_objetivo", "Peso objetivo / rango habitual", "text"],
+    ["experiencia", "Experiencia deportiva", "textarea"],
+    ["deportes", "Deportes que practica", "text"],
+  ]],
+  ["fisiologia", "Fisiología y umbrales", [
+    ["fc_max", "FC máxima (ppm)", "text"],
+    ["fc_reposo_habitual", "FC en reposo habitual (ppm)", "text"],
+    ["lthr", "LTHR (ppm)", "text"],
+    ["cs", "Velocidad crítica (ritmo)", "text"],
+    ["d_prime", "D' (m)", "text"],
+    ["vo2max", "VO2máx", "text"],
+    ["hrv_baseline", "HRV basal / rango habitual", "text"],
+    ["zonas_fc", "Zonas de FC (límites Z1-Z5, ppm)", "textarea"],
+    ["zonas_ritmo", "Zonas de ritmo", "textarea"],
+    ["ritmos_referencia", "Ritmos de referencia (maratón, tempo…)", "textarea"],
+    ["umbrales_notas", "Notas de umbrales y tests", "textarea"],
+  ]],
+  ["objetivos", "Objetivos y carreras", [
+    ["objetivo_principal", "Objetivo principal", "text"],
+    ["proxima_carrera", "Próxima carrera (fecha y distancia)", "text"],
+    ["objetivos_temporada", "Objetivos de la temporada", "textarea"],
+    ["marcas_personales", "Marcas personales", "textarea"],
+    ["marcas_objetivo", "Marcas objetivo", "textarea"],
+    ["prioridades", "Prioridades y orden de objetivos", "textarea"],
+  ]],
+  ["disponibilidad", "Disponibilidad y semana tipo", [
+    ["disponibilidad", "Disponibilidad semanal", "textarea"],
+    ["semana_tipo", "Semana tipo", "textarea"],
+    ["horas_semanales", "Horas / km semanales habituales", "text"],
+    ["dias_entreno", "Días de entreno y descanso", "text"],
+    ["horarios", "Horarios habituales", "text"],
+    ["entorno", "Entorno e instalaciones", "textarea"],
+  ]],
+  ["lesiones", "Lesiones y protocolos", [
+    ["lesiones", "Lesiones / molestias a vigilar", "textarea"],
+    ["historial_salud", "Historial de lesiones y salud", "textarea"],
+    ["molestias_habituales", "Molestias habituales y señales de aviso", "textarea"],
+    ["protocolos", "Protocolos (nutrición, fuerza, sueño…)", "textarea"],
+    ["prevencion_fuerza", "Prevención y fuerza específica", "textarea"],
+    ["limites", "Límites y precauciones", "textarea"],
+  ]],
+  ["nutricion", "Nutrición e hidratación", [
+    ["nutricion_carrera", "Nutrición en carrera / tiradas largas", "textarea"],
+    ["geles", "Geles (tipo, g HC, cadencia)", "textarea"],
+    ["sal_electrolitos", "Sal y electrolitos", "textarea"],
+    ["hidratacion", "Hidratación", "textarea"],
+    ["nutricion_diaria", "Nutrición diaria", "textarea"],
+    ["suplementos", "Suplementos", "textarea"],
+    ["cafeina", "Cafeína", "text"],
+    ["intolerancias", "Intolerancias y preferencias", "textarea"],
+  ]],
+  ["sueno", "Sueño y recuperación", [
+    ["objetivo_sueno", "Objetivo de sueño", "text"],
+    ["hora_acostarse", "Hora habitual de acostarse", "text"],
+    ["hora_despertar", "Hora habitual de despertar", "text"],
+    ["siesta", "Siesta", "text"],
+    ["protocolos_sueno", "Protocolos de sueño", "textarea"],
+    ["recuperacion", "Recuperación (qué funciona / qué no)", "textarea"],
+  ]],
+  ["material", "Material", [
+    ["zapatillas", "Zapatillas (uso y rotación)", "textarea"],
+    ["material_carrera", "Material de carrera", "textarea"],
+    ["material_bici_natacion", "Material de bici y natación", "textarea"],
+    ["reloj_sensores", "Reloj y sensores", "text"],
+  ]],
+  ["preferencias", "Preferencias y entrenador", [
+    ["preferencias_entrenamiento", "Preferencias de entrenamiento", "textarea"],
+    ["formato_entrenos", "Formato de los entrenos", "textarea"],
+    ["superficies", "Superficies y recorridos", "textarea"],
+    ["calor_frio", "Calor, frío y clima", "textarea"],
+    ["fuerza", "Fuerza (rutina y cargas)", "textarea"],
+    ["deportes_complementarios", "Deportes complementarios", "textarea"],
+    ["notas", "Notas para el entrenador", "textarea"],
+    ["instrucciones", "Instrucciones del entrenador", "textarea"],
+  ]],
+];
+const PROFILE_FIELDS = PROFILE_SECTIONS.flatMap(([section, , fields]) =>
+  fields.map(([key, label, type]) => ({ section, key, label, type })));
+const PROFILE_FIELD_MAP = new Map(PROFILE_FIELDS.map(f => [f.key, f]));
+// Etiquetas planas (compatibilidad con el formato anterior).
+const PROFILE_LABELS = PROFILE_FIELDS.map(f => [f.key, f.label]);
+const PROFILE_MAX_TOTAL_CHARS = 40000;
+// Valida un perfil completo o parcial para guardar/importar en bloque.
+// Solo claves conocidas: un error de tecleo al volcar el archivo de
+// instrucciones se rechaza en vez de perderse en silencio.
+function validateProfileInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    return { error: "El perfil debe ser un objeto con campos del perfil." };
+  const entries = Object.entries(input);
+  if (!entries.length) return { error: "No hay ningún campo que guardar." };
+  const unknown = entries.map(([k]) => k).filter(k => !PROFILE_FIELD_MAP.has(k));
+  if (unknown.length)
+    return { error: `Campos no reconocidos en el perfil: ${unknown.join(", ")}. Revisa las claves de las secciones del perfil.` };
   const clean = {};
-  for (const [k, v] of Object.entries(profile || {}).slice(0, 40))
-    clean[String(k).slice(0, 40)] = String(v ?? "").slice(0, 2000);
+  let total = 0;
+  for (const [k, v] of entries) {
+    const field = PROFILE_FIELD_MAP.get(k);
+    if (v != null && typeof v === "object")
+      return { error: `El campo «${field.label}» debe ser texto, no una lista u objeto.` };
+    const value = v == null ? "" : String(v).trim();
+    const max = field.type === "textarea" ? 8000 : 1000;
+    if (value.length > max)
+      return { error: `El campo «${field.label}» supera los ${max} caracteres.` };
+    total += value.length;
+    clean[k] = value;
+  }
+  if (total > PROFILE_MAX_TOTAL_CHARS)
+    return { error: `El perfil supera los ${PROFILE_MAX_TOTAL_CHARS} caracteres en total; resume los campos más largos.` };
+  return { clean };
+}
+// Guarda fusionando sobre lo existente: el formulario envía todos los
+// campos (vaciar uno lo limpia) y la importación parcial solo toca los
+// campos que trae. Las claves antiguas desconocidas se conservan.
+async function writeAppProfile(profile) {
+  const existing = await readAppProfile().catch(() => ({}));
+  const clean = { ...existing, ...profile };
   await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${PROFILE_DATE}`, "PUT",
     { id: PROFILE_DATE, comments: `[profile] ${JSON.stringify(clean)}` });
   return clean;
 }
-// Etiquetas genéricas del perfil de la app, en el orden en que se presenta.
+function profileSectionsMeta() {
+  return PROFILE_SECTIONS.map(([id, title, fields]) => ({
+    id, title, fields: fields.map(([key, label, type]) => ({ key, label, type })),
+  }));
+}
 // El perfil es la fuente de verdad de los datos del atleta: el chat lo lee
-// en cada conversación y get_app_profile lo devuelve completo a Claude.
-const PROFILE_LABELS = [
-  ["objetivo_principal", "Objetivo principal"],
-  ["proxima_carrera", "Próxima carrera (fecha y distancia)"],
-  ["objetivos_temporada", "Objetivos de la temporada"],
-  ["peso_kg", "Peso (kg)"],
-  ["fc_max", "FC máxima (ppm)"],
-  ["lthr", "LTHR (ppm)"],
-  ["cs", "Velocidad crítica (ritmo)"],
-  ["zonas_fc", "Zonas de FC (límites Z1-Z5, ppm)"],
-  ["lesiones", "Lesiones / molestias a vigilar"],
-  ["protocolos", "Protocolos (nutrición, fuerza, sueño…)"],
-  ["disponibilidad", "Disponibilidad semanal"],
-  ["notas", "Notas para el entrenador"],
-  ["instrucciones", "Instrucciones del entrenador"],
-];
+// en cada conversación y get_app_profile lo devuelve completo y clasificado
+// a Claude. Lo que no esté en el perfil está vacío: nada viene de Intervals.
 function formatAppProfile(profile) {
   const p = profile || {};
-  const known = new Set(PROFILE_LABELS.map(([k]) => k));
-  const lines = PROFILE_LABELS.map(([k, label]) =>
-    `- ${label}: ${String(p[k] ?? "").trim() || "(sin rellenar)"}`);
-  for (const [k, v] of Object.entries(p))
-    if (!known.has(k) && String(v ?? "").trim()) lines.push(`- ${k}: ${v}`);
-  const filled = PROFILE_LABELS.some(([k]) => String(p[k] ?? "").trim());
+  const lines = [];
+  for (const [, title, fields] of PROFILE_SECTIONS) {
+    lines.push(`## ${title}`);
+    for (const [k, label] of fields)
+      lines.push(`- ${label}: ${String(p[k] ?? "").trim() || "(sin rellenar)"}`);
+  }
+  const extras = Object.entries(p)
+    .filter(([k, v]) => !PROFILE_FIELD_MAP.has(k) && String(v ?? "").trim());
+  if (extras.length) {
+    lines.push("## Otros datos guardados");
+    for (const [k, v] of extras) lines.push(`- ${k}: ${v}`);
+  }
+  const filled = PROFILE_FIELDS.some(f => String(p[f.key] ?? "").trim());
   return { lines, filled };
 }
 
@@ -3903,11 +4023,10 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     const days = Math.min(90, Math.max(7, Number(req.query.days) || 28));
     const oldest = addDays(d, -(days + 30));
     const mon = mondayOf(d), sun = addDays(mon, 6);
-    const [wData, acts, eData, cfg, appProfile, futureData] = await Promise.all([
+    const [wData, acts, eData, appProfile, futureData] = await Promise.all([
       callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest, newest: d })}`),
       listActivities(addDays(d, -252), d),
       callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: mon, newest: sun })}`).catch(() => []),
-      getRunConfig().catch(() => null),
       readAppProfile().catch(() => ({})),
       callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: d, newest: addDays(d, 400) })}`).catch(() => []),
     ]);
@@ -3963,9 +4082,6 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
         toArray(futureData, "events").filter(e => String(e.category || "").toUpperCase().startsWith("RACE")), d),
       pain: parsePainRecords(wl).filter(p => p.date > addDays(d, -days)),
       reviewed_ids: [...new Set(wl.flatMap(w => [...String(w.comments || "").matchAll(/\[review\] activity=([A-Za-z0-9_-]+)/g)].map(m => m[1])))],
-      profile: cfg ? { max_hr: cfg.max_hr ?? null, lthr: cfg.lthr ?? null, cs_pace: cfg.threshold_pace ? fmtPace(cfg.threshold_pace) : null,
-        hr_zones: await getHrZoneUpper().catch(() => null),
-        pace_zones: cfg.threshold_pace ? paceZonesFromCs(1000 / cfg.threshold_pace) : null } : null,
     });
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -4588,12 +4704,25 @@ app.post("/api/fueling-calc", requireApp, requireAuth, async (req, res) => {
 });
 
 app.get("/api/profile", requireApp, requireAuth, async (req, res) => {
-  try { res.json({ profile: await readAppProfile() }); }
+  try { res.json({ profile: await readAppProfile(), sections: profileSectionsMeta() }); }
   catch (err) { res.status(502).json({ error: err.message }); }
 });
 app.post("/api/profile", requireApp, requireAuth, async (req, res) => {
-  try { res.json({ ok: true, profile: await writeAppProfile(req.body?.profile || {}) }); }
+  const { clean, error } = validateProfileInput(req.body?.profile ?? req.body);
+  if (error) return res.status(400).json({ error });
+  try { res.json({ ok: true, profile: await writeAppProfile(clean) }); }
   catch (err) { res.status(502).json({ error: err.message }); }
+});
+// Importación en bloque del perfil (completo o parcial): para volcar de una
+// vez la información del atleta clasificada por secciones, sin teclear campo
+// a campo. Solo fusiona los campos que trae; el resto queda como estaba.
+app.post("/api/profile/import", requireApp, requireAuth, async (req, res) => {
+  const { clean, error } = validateProfileInput(req.body?.profile ?? req.body);
+  if (error) return res.status(400).json({ error });
+  try {
+    const profile = await writeAppProfile(clean);
+    res.json({ ok: true, updated: Object.keys(clean), profile, sections: profileSectionsMeta() });
+  } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
 
@@ -4966,7 +5095,7 @@ function chatSystemBlocks(state, profile = {}) {
     "Eres el entrenador personal del atleta en su app de entrenamiento.",
     "Responde en el idioma del atleta, breve y directo salvo que pida detalle.",
     "Tienes herramientas para leer y modificar sus datos de entrenamiento (intervals.icu y Garmin) y búsqueda web para información actual (tiempo, carreras, normativa). Úsalas antes de afirmar datos: no inventes cifras de entrenamiento, salud ni calendario.",
-    "El perfil del atleta de la app, que recibes en cada conversación, es la fuente de verdad para sus datos (peso, FC máxima, LTHR, velocidad crítica, zonas de FC, objetivos, próxima carrera, lesiones, protocolos y disponibilidad). Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
+    "El perfil del atleta de la app, que recibes en cada conversación clasificado por secciones, es la fuente de verdad para todos sus datos (datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, lesiones y protocolos, nutrición e hidratación, sueño y recuperación, material y preferencias). Esos datos se mantienen solo como inputs de la app, nunca desde Intervals. Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
     "Si el perfil está vacío o le faltan datos que necesitas, dilo y sugiere rellenarlo en la pestaña Perfil de la app; no inventes esos datos.",
     "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra salvo que contradigan el perfil de la app.",
     "Si el atleta adjunta fotos (comida, material, una molestia, una captura), analízalas y responde sobre lo que se ve en ellas.",

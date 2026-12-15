@@ -660,13 +660,23 @@ body:not([data-view="graficas"]) #cfgBtn{display:none!important}
 .pain-intensity button.on.mid{color:#fbbf24;border-color:#f59e0b66;background:#f59e0b1f}
 .pain-intensity button.on.high{color:#fb7185;border-color:#f43f5e66;background:#f43f5e1f}
 .pain-intensity-label{margin:7px 0 0;color:var(--mut);font-size:12.5px;font-weight:700}
+/* v7.48.0: configuración de tarjetas en Hoy y perfil por secciones */
+body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!important}
+.cfg-sub{padding-left:28px}
+.cfg-sub label{color:var(--mut);font-size:13px}
+.profile-section{margin-top:14px}
+.profile-section:first-child{margin-top:2px}
+.profile-section>h3{margin:0 0 2px;font-size:11px;font-weight:850;letter-spacing:.1em;text-transform:uppercase;color:var(--acc)}
+.profile-form-section{margin-top:16px}
+.profile-form-section:first-child{margin-top:2px}
+.profile-form-section>h3{margin:0 0 4px;font-size:11px;font-weight:850;letter-spacing:.1em;text-transform:uppercase;color:var(--acc)}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
 <div class="row"><input id="tok" type="password" placeholder="Token" style="flex:1"><button id="go">Entrar</button></div>
 <p id="lerr" class="err"></p></div>
 <div id="app" hidden>
-<header><div><div class="eyebrow">Entrenamiento</div><h1>Tu panel</h1><div class="updated-at" id="updatedAt" hidden></div></div><button id="cfgBtn" title="Configurar gráficas" aria-label="Configurar gráficas" hidden>⚙️</button></header>
+<header><div><div class="eyebrow">Entrenamiento</div><h1>Tu panel</h1><div class="updated-at" id="updatedAt" hidden></div></div><button id="cfgBtn" title="Configurar tarjetas" aria-label="Configurar tarjetas" hidden>⚙️</button></header>
 <nav><div class="inner">
 <button data-view="hoy" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Hoy</span></button><button data-view="graficas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Gráficas</span></button>
 <button data-view="entrenos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17c3-1 4-7 8-7 3 0 3 4 8 3"/><path d="M4 21h16"/></svg><span>Entrenos</span></button><button data-view="calendario"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Calendario</span></button><button data-view="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg><span>Chat</span></button><button data-view="perfil"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg><span>Perfil</span></button>
@@ -674,9 +684,11 @@ body:not([data-view="graficas"]) #cfgBtn{display:none!important}
 <main>
 <div class="view on" id="view-hoy">
 <section class="card hero" id="hero"></section>
-<section class="card has-help" id="goalsCard" data-help="objetivos"><h2>Cuenta atrás · objetivos</h2><div id="goals"><p class="sub">Cargando…</p></div></section>
-<section class="grid" id="cards"></section>
-<section class="card" id="review" hidden style="border-color:var(--acc)"></section>
+<section class="card" id="homeCfgCard" hidden><h2>Configurar tarjetas de inicio</h2>
+<p class="sub" style="margin:0 0 8px">Marca cuáles se ven y usa las flechas para cambiar su orden. El panel de arriba siempre se ve.</p><div id="homeCfgPanel"></div></section>
+<section class="card has-help" id="goalsCard" data-home-id="objetivos" data-help="objetivos"><h2>Cuenta atrás · objetivos</h2><div id="goals"><p class="sub">Cargando…</p></div></section>
+<section class="grid" id="cards" data-home-id="metricas"></section>
+<section class="card" id="review" data-home-id="formulario" hidden style="border-color:var(--acc)"></section>
 </div>
 <div class="view" id="view-graficas">
 <section class="card" id="cfgCard" hidden><h2>Configurar gráficas</h2>
@@ -773,7 +785,7 @@ body:not([data-view="graficas"]) #cfgBtn{display:none!important}
 <div class="util-result" id="fcResult"></div></section>
 <section class="card"><h2>App</h2><p class="sub">Añádela a la pantalla de inicio para usarla como app.</p><button onclick="enableNotifs()">Activar notificaciones</button></section>
 <section class="card"><h2>Perfil del atleta</h2>
-<p class="sub" style="margin:0 0 6px">Tus datos y objetivos. Tu entrenador los lee de aquí en cada conversación.</p>
+<p class="sub" style="margin:0 0 6px">Todos tus datos como inputs de la app, clasificados por secciones y editables en todo momento. Tu entrenador los lee de aquí en cada conversación.</p>
 <div id="profileView" class="profile-view"><p class="sub">Cargando…</p></div>
 <div id="profileForm" hidden></div>
 <div class="profile-actions"><span class="sub" id="profileMsg"></span><span class="spacer"></span>
@@ -1138,12 +1150,12 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   countUp($('ringNum'),ringVal,0,bb!=null?'%':'')});
  cascade('hoy');
  $('cards').innerHTML=[
-  ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).map(cap).join(' · ')||'Sin alertas','semaforo'],
-  ['HRV hoy',(w.hrv??'—')+' <small>ms</small>','Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—'),'hrv'],
-  ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm','sueno-hoy'],
-  ['Forma · Fatiga · Frescura',(f.ctl==null?'—':Math.round(f.ctl))+' / '+(f.atl==null?'—':Math.round(f.atl))+' / '+(f.tsb==null?'—':Math.round(f.tsb)),'CTL · ATL · TSB','forma-hoy'],
-  ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras')],
- ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
+  ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).map(cap).join(' · ')||'Sin alertas','semaforo','semaforo'],
+  ['HRV hoy',(w.hrv??'—')+' <small>ms</small>','Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—'),'hrv','hrv'],
+  ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm','sueno-hoy','sueno-hoy'],
+  ['Forma · Fatiga · Frescura',(f.ctl==null?'—':Math.round(f.ctl))+' / '+(f.atl==null?'—':Math.round(f.atl))+' / '+(f.tsb==null?'—':Math.round(f.tsb)),'CTL · ATL · TSB','forma-hoy','forma-hoy'],
+  ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras'),null,'km-semana'],
+ ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" data-home-metric="'+c[4]+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
  const dates=d.wellness.map(x=>x.date.slice(5));const w7=d.wellness.slice(-7),w14=d.wellness.slice(-14);
  const hrv7=w7.map(x=>x.hrv),sleep7=w7.map(x=>x.sleepSecs?x.sleepSecs/3600:null);
  chart($('ch1'),{xlabels:w7.map(x=>x.date.slice(5)),ylabel:'HRV (ms)',series:[{name:'HRV',color:'#4da3ff',data:hrv7}],
@@ -1172,12 +1184,9 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
    +'</div></article>'}).join('')
   ||'<p class="sub">Sin entrenamientos esta semana.</p>';
  document.querySelectorAll('[data-act]').forEach(el=>el.onclick=()=>detail(el.dataset.act));
- // Umbrales y zonas configurados en Intervals: se usan como referencia en la
- // vista de Perfil cuando el campo del perfil está vacío.
- intervalsProfile=d.profile||{};
  if(appProfile)renderProfileView();
  renderGoals(d.goals);
- showReview(d);loadCal();loadProfile();loadInsights();
+ showReview(d);applyHomeCfg();loadCal();loadProfile();loadInsights();
 }
 
 function showReview(d){
@@ -1251,32 +1260,88 @@ function showReview(d){
 }
 
 
-const PROFILE_FIELDS=[
- ['objetivo_principal','Objetivo principal','text'],['proxima_carrera','Próxima carrera (fecha y distancia)','text'],
- ['objetivos_temporada','Objetivos de la temporada','textarea'],['peso_kg','Peso (kg)','text'],
- ['fc_max','FC máxima (ppm)','text'],['lthr','LTHR (ppm)','text'],['cs','Velocidad crítica (ritmo)','text'],
- ['zonas_fc','Zonas de FC (límites Z1-Z5, ppm)','text'],
- ['lesiones','Lesiones / molestias a vigilar','textarea'],['protocolos','Protocolos (nutrición, fuerza, sueño…)','textarea'],
- ['disponibilidad','Disponibilidad semanal','textarea'],['notas','Notas para el entrenador','textarea'],['instrucciones','Instrucciones del entrenador','textarea']];
-let appProfile=null,intervalsProfile={};
-// Vista limpia de solo lectura: etiqueta y valor, sin cajas de formulario.
+// Perfil del atleta por secciones: todos sus datos se meten como inputs en
+// la app y se editan aquí en todo momento. Nada del perfil viene de
+// Intervals: lo que no esté relleno se muestra vacío. Las claves coinciden
+// con PROFILE_SECTIONS del servidor (importación en bloque incluida).
+const PROFILE_SECTIONS=[
+ ['Datos básicos',[['nombre','Nombre','text'],['fecha_nacimiento','Fecha de nacimiento','text'],
+  ['altura_cm','Altura (cm)','text'],['peso_kg','Peso (kg)','text'],
+  ['peso_objetivo','Peso objetivo / rango habitual','text'],
+  ['experiencia','Experiencia deportiva','textarea'],['deportes','Deportes que practica','text']]],
+ ['Fisiología y umbrales',[['fc_max','FC máxima (ppm)','text'],
+  ['fc_reposo_habitual','FC en reposo habitual (ppm)','text'],['lthr','LTHR (ppm)','text'],
+  ['cs','Velocidad crítica (ritmo)','text'],['d_prime',"D' (m)",'text'],['vo2max','VO2máx','text'],
+  ['hrv_baseline','HRV basal / rango habitual','text'],
+  ['zonas_fc','Zonas de FC (límites Z1-Z5, ppm)','textarea'],
+  ['zonas_ritmo','Zonas de ritmo','textarea'],
+  ['ritmos_referencia','Ritmos de referencia (maratón, tempo…)','textarea'],
+  ['umbrales_notas','Notas de umbrales y tests','textarea']]],
+ ['Objetivos y carreras',[['objetivo_principal','Objetivo principal','text'],
+  ['proxima_carrera','Próxima carrera (fecha y distancia)','text'],
+  ['objetivos_temporada','Objetivos de la temporada','textarea'],
+  ['marcas_personales','Marcas personales','textarea'],
+  ['marcas_objetivo','Marcas objetivo','textarea'],
+  ['prioridades','Prioridades y orden de objetivos','textarea']]],
+ ['Disponibilidad y semana tipo',[['disponibilidad','Disponibilidad semanal','textarea'],
+  ['semana_tipo','Semana tipo','textarea'],
+  ['horas_semanales','Horas / km semanales habituales','text'],
+  ['dias_entreno','Días de entreno y descanso','text'],
+  ['horarios','Horarios habituales','text'],
+  ['entorno','Entorno e instalaciones','textarea']]],
+ ['Lesiones y protocolos',[['lesiones','Lesiones / molestias a vigilar','textarea'],
+  ['historial_salud','Historial de lesiones y salud','textarea'],
+  ['molestias_habituales','Molestias habituales y señales de aviso','textarea'],
+  ['protocolos','Protocolos (nutrición, fuerza, sueño…)','textarea'],
+  ['prevencion_fuerza','Prevención y fuerza específica','textarea'],
+  ['limites','Límites y precauciones','textarea']]],
+ ['Nutrición e hidratación',[['nutricion_carrera','Nutrición en carrera / tiradas largas','textarea'],
+  ['geles','Geles (tipo, g HC, cadencia)','textarea'],
+  ['sal_electrolitos','Sal y electrolitos','textarea'],
+  ['hidratacion','Hidratación','textarea'],
+  ['nutricion_diaria','Nutrición diaria','textarea'],
+  ['suplementos','Suplementos','textarea'],['cafeina','Cafeína','text'],
+  ['intolerancias','Intolerancias y preferencias','textarea']]],
+ ['Sueño y recuperación',[['objetivo_sueno','Objetivo de sueño','text'],
+  ['hora_acostarse','Hora habitual de acostarse','text'],
+  ['hora_despertar','Hora habitual de despertar','text'],
+  ['siesta','Siesta','text'],
+  ['protocolos_sueno','Protocolos de sueño','textarea'],
+  ['recuperacion','Recuperación (qué funciona / qué no)','textarea']]],
+ ['Material',[['zapatillas','Zapatillas (uso y rotación)','textarea'],
+  ['material_carrera','Material de carrera','textarea'],
+  ['material_bici_natacion','Material de bici y natación','textarea'],
+  ['reloj_sensores','Reloj y sensores','text']]],
+ ['Preferencias y entrenador',[['preferencias_entrenamiento','Preferencias de entrenamiento','textarea'],
+  ['formato_entrenos','Formato de los entrenos','textarea'],
+  ['superficies','Superficies y recorridos','textarea'],
+  ['calor_frio','Calor, frío y clima','textarea'],
+  ['fuerza','Fuerza (rutina y cargas)','textarea'],
+  ['deportes_complementarios','Deportes complementarios','textarea'],
+  ['notas','Notas para el entrenador','textarea'],
+  ['instrucciones','Instrucciones del entrenador','textarea']]]];
+const PROFILE_FIELDS=PROFILE_SECTIONS.flatMap(([,fields])=>fields);
+let appProfile=null;
+// Vista limpia de solo lectura por secciones: etiqueta y valor, sin cajas.
 // Lo vacío se muestra como "Sin rellenar"; el lápiz de abajo abre el editor.
 function renderProfileView(){
- const prof=appProfile||{},ip=intervalsProfile||{};
- const fallback={fc_max:ip.max_hr?ip.max_hr+' (Intervals)':'',lthr:ip.lthr?ip.lthr+' (Intervals)':'',
-  cs:ip.cs_pace?ip.cs_pace+' (Intervals)':'',
-  zonas_fc:ip.hr_zones?ip.hr_zones.map((u,i)=>'Z'+(i+1)+' ≤'+u).join(' · ')+' ppm (Intervals)':''};
- $('profileView').innerHTML=PROFILE_FIELDS.map(([k,label])=>{
-  const v=String(prof[k]??'').trim()||fallback[k]||'';
-  return '<div class="profile-row"><span>'+esc(label)+'</span>'
-   +(v?'<b>'+esc(v)+'</b>':'<b class="empty">Sin rellenar</b>')+'</div>'}).join('')
-  +(ip.pace_zones?'<div class="profile-row"><span>Zonas de ritmo (desde CS)</span><b>'+esc(String(ip.pace_zones))+' /km</b></div>':'');
+ const prof=appProfile||{};
+ $('profileView').innerHTML=PROFILE_SECTIONS.map(([title,fields])=>
+  '<div class="profile-section"><h3>'+esc(title)+'</h3>'
+  +fields.map(([k,label])=>{
+   const v=String(prof[k]??'').trim();
+   return '<div class="profile-row"><span>'+esc(label)+'</span>'
+    +(v?'<b>'+esc(v)+'</b>':'<b class="empty">Sin rellenar</b>')+'</div>'}).join('')
+  +'</div>').join('');
 }
 function buildProfileForm(){
  const prof=appProfile||{};
- $('profileForm').innerHTML=PROFILE_FIELDS.map(([k,label,t])=>t==='textarea'
-  ?'<p><label class="sub">'+esc(label)+'</label><br><textarea id="pf_'+k+'" rows="3" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0d141e;color:var(--txt)">'+esc(prof[k]||'')+'</textarea></p>'
-  :'<p><label class="sub">'+esc(label)+'</label><br><input id="pf_'+k+'" value="'+esc(prof[k]||'')+'" style="width:100%"></p>').join('');
+ $('profileForm').innerHTML=PROFILE_SECTIONS.map(([title,fields])=>
+  '<div class="profile-form-section"><h3>'+esc(title)+'</h3>'
+  +fields.map(([k,label,t])=>t==='textarea'
+   ?'<p><label class="sub">'+esc(label)+'</label><br><textarea id="pf_'+k+'" rows="3" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0d141e;color:var(--txt)">'+esc(prof[k]||'')+'</textarea></p>'
+   :'<p><label class="sub">'+esc(label)+'</label><br><input id="pf_'+k+'" value="'+esc(prof[k]||'')+'" style="width:100%"></p>').join('')
+  +'</div>').join('');
 }
 async function loadProfile(){
  const d=await api('/api/profile');appProfile=d.profile||{};
@@ -1294,10 +1359,10 @@ $('saveProfile').onclick=async()=>{
  const profile={};PROFILE_FIELDS.forEach(([k])=>profile[k]=$('pf_'+k).value.trim());
  $('profileMsg').textContent='Guardando…';
  const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify({profile})});
- if(r.ok){const d=await r.json().catch(()=>({}));appProfile=d.profile||profile;renderProfileView();setProfileEditing(false);$('profileMsg').textContent='✅ Guardado.'}
- else $('profileMsg').textContent='Error al guardar.';
+ const d=await r.json().catch(()=>({}));
+ if(r.ok){appProfile=d.profile||profile;renderProfileView();setProfileEditing(false);$('profileMsg').textContent='✅ Guardado.'}
+ else $('profileMsg').textContent=cap(d.error||'Error al guardar.');
 };
-
 
 
 // ── Utilidades v7.44.0 ──────────────────────────────────────────────────────
@@ -1830,7 +1895,7 @@ $('cnext').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMon
 $('ctoday').onclick=()=>{calState.cursor=new Date();loadCal()};
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
-function showView(v){document.body.classList.toggle('chat-on',v==='chat');document.body.dataset.view=v;$('cfgBtn').hidden=v!=='graficas';if(v!=='graficas')$('cfgCard').hidden=true;
+function showView(v){document.body.classList.toggle('chat-on',v==='chat');document.body.dataset.view=v;$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy';$('cfgBtn').title=v==='hoy'?'Configurar tarjetas de inicio':'Configurar gráficas';$('cfgBtn').setAttribute('aria-label',$('cfgBtn').title);if(v!=='graficas')$('cfgCard').hidden=true;if(v!=='hoy')$('homeCfgCard').hidden=true;
  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
@@ -2475,6 +2540,65 @@ $('ctxUpload').addEventListener('change',async e=>{
  e.target.value='';
 });
 load();
+
+// Configuración de tarjetas de Hoy (v7.48.0): mostrar/ocultar y reordenar
+// los bloques de abajo (objetivos, métricas, formulario) y cada tarjeta de
+// métrica. El hero de Body Battery/semáforo siempre se ve. Preferencia en
+// el dispositivo, como en Gráficas.
+const HOME_BLOCKS=[['objetivos','Cuenta atrás · objetivos'],['metricas','Tarjetas de métricas'],
+ ['formulario','Formulario post-entreno']];
+const HOME_METRICS=[['semaforo','Semáforo de hoy'],['hrv','HRV hoy'],['sueno-hoy','Sueño anoche'],
+ ['forma-hoy','Forma · Fatiga · Frescura'],['km-semana','Km esta semana']];
+function applyHomeCfg(){
+ const view=$('view-hoy');if(!view)return;
+ let cfg={};try{cfg=JSON.parse(localStorage.getItem('home_cfg')||'{}')}catch(_){}
+ const normOrder=(key,ids)=>{let o=[];try{o=JSON.parse(localStorage.getItem(key)||'[]')}catch(_){}
+  return [...o.filter(id=>ids.includes(id)),...ids.filter(id=>!o.includes(id))]};
+ let order=normOrder('home_order',HOME_BLOCKS.map(b=>b[0]));
+ let metricOrder=normOrder('home_metric_order',HOME_METRICS.map(m=>m[0]));
+ const save=()=>{localStorage.setItem('home_cfg',JSON.stringify(cfg));
+  localStorage.setItem('home_order',JSON.stringify(order));
+  localStorage.setItem('home_metric_order',JSON.stringify(metricOrder))};
+ save();
+ for(const id of order){
+  const sec=view.querySelector(':scope > [data-home-id="'+id+'"]');
+  if(!sec)continue;
+  sec.style.display=cfg[id]===false?'none':'';
+  view.appendChild(sec);
+ }
+ const grid=$('cards');
+ if(grid)for(const id of metricOrder){
+  const card=grid.querySelector('[data-home-metric="'+id+'"]');
+  if(!card)continue;
+  card.style.display=cfg[id]===false?'none':'';
+  grid.appendChild(card);
+ }
+ const panel=$('homeCfgPanel');if(!panel)return;
+ panel.innerHTML='';
+ const rowFor=(id,title,i,list,setList,sub)=>{
+  const row=document.createElement('div');row.className='cfg-row'+(sub?' cfg-sub':'');
+  const lab=document.createElement('label');
+  const cb=document.createElement('input');cb.type='checkbox';cb.checked=cfg[id]!==false;
+  cb.setAttribute('aria-label','Mostrar '+title);
+  cb.onchange=()=>{cfg[id]=cb.checked;save();applyHomeCfg()};
+  lab.append(cb,document.createTextNode(title));
+  const move=(dir,label)=>{
+   const b=document.createElement('button');b.type='button';b.className='ghost cfg-move';
+   b.textContent=label;b.disabled=dir<0?i===0:i===list.length-1;
+   b.setAttribute('aria-label',(dir<0?'Subir ':'Bajar ')+title);
+   b.onclick=()=>{const next=[...list];const j=i+dir;[next[i],next[j]]=[next[j],next[i]];
+    setList(next);save();applyHomeCfg()};
+   return b};
+  row.append(lab,move(-1,'↑'),move(1,'↓'));
+  panel.appendChild(row);
+ };
+ order.forEach((id,i)=>{
+  rowFor(id,HOME_BLOCKS.find(b=>b[0]===id)[1],i,order,v=>order=v,false);
+  if(id==='metricas')metricOrder.forEach((mid,j)=>
+   rowFor(mid,HOME_METRICS.find(m=>m[0]===mid)[1],j,metricOrder,v=>metricOrder=v,true));
+ });
+}
+
 function applyChartCfg(){
  const view=$('view-graficas');
  const sections=[...view.querySelectorAll(':scope > section.card[data-chart-id]')];
@@ -2517,8 +2641,10 @@ function applyChartCfg(){
   panel.appendChild(row);
  });
 }
-$('cfgBtn').onclick=()=>{$('cfgCard').hidden=!$('cfgCard').hidden;applyChartCfg()};
-setTimeout(applyChartCfg,1500);
+$('cfgBtn').onclick=()=>{const v=document.body.dataset.view||'hoy';
+ if(v==='hoy'){$('homeCfgCard').hidden=!$('homeCfgCard').hidden;applyHomeCfg()}
+ else{$('cfgCard').hidden=!$('cfgCard').hidden;applyChartCfg()}};
+setTimeout(()=>{applyChartCfg();applyHomeCfg()},1500);
 $('fcCalc').onclick=runFuelingCalc;
 $('editProfile').onclick=()=>setProfileEditing(true);
 $('cancelProfile').onclick=()=>setProfileEditing(false);
