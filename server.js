@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.49.0";
+const VERSION    = "7.50.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3472,6 +3472,27 @@ function createServer() {
     }
   );
 
+  srv.tool("get_race_prep_history",
+    "History of how a past race was prepared, computed from Intervals activities and wellness: weekly run volume and load for the weeks before the race, long runs, quality sessions, strength sessions, CTL progression, peak week, taper and the race result, plus the athlete's own editable lessons/notes for that preparation (maintained in the app). Defaults to the most recent marathon-distance race. Use it when planning running training, especially a marathon block: compare the current preparation with what was done before that race (volume progression, peak week, long runs, taper) instead of planning from scratch, and respect the athlete's notes on what worked.",
+    {
+      race_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Fecha de la carrera pasada YYYY-MM-DD (opcional; por defecto el maratón más reciente)"),
+      weeks: z.number().int().min(6).max(30).optional().describe("Semanas de preparación a resumir (default: 18)"),
+    },
+    async ({ race_date, weeks = 18 }) => {
+      try {
+        const { candidates, summary, note } = await racePrepData(race_date || null, weeks);
+        if (!summary) return { content: [{ type: "text", text: "No hay ninguna carrera pasada registrada (actividad larga o evento de carrera) para construir el histórico. Pasa race_date si la carrera consta con otra fecha." }] };
+        const others = candidates.filter(c => c.date !== summary.race_date)
+          .map(c => `${c.date} ${c.name}${c.km ? ` (${c.km} km)` : ""}`).join(" · ");
+        const text = racePrepText(summary, note)
+          + "\nTenlo en cuenta al planificar: compara volumen, semana pico, tiradas largas y taper con la preparación actual, sobre todo si es un bloque de maratón."
+          + (others ? `\nOtras carreras con histórico: ${others}` : "")
+          + "\n" + JSON.stringify(summary);
+        return { content: [{ type: "text", text }] };
+      } catch (err) { return { content: [{ type: "text", text: `❌ get_race_prep_history: ${err.message}` }] }; }
+    }
+  );
+
   srv.tool("get_garmin_health",
     "Garmin health data that does not reach intervals, via the official Garmin Personal API (own account, read-only): sleep with stages and score (including naps when Garmin reports them), Body Battery, stress, SpO2 and HRV. Requires GARMIN_API_KEY in the server environment (key created by the user in Garmin Connect web, up to 1 year); without it, explains how to enable it. Raw fields are returned trimmed so the coach can see exactly what Garmin provides.",
     {
@@ -3642,10 +3663,19 @@ function parseGoalLine(line) {
     if (mes) date = `${m[3]}-${String(mes).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
   }
   if (!date || isNaN(Date.parse(`${date}T12:00:00Z`))) return null;
-  const name = text.replace(new RegExp(m[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), " ")
+  const raw = text.replace(new RegExp(m[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), " ");
+  return { name: shortGoalName(raw), date };
+}
+// Nombre corto para la cuenta atrás: solo la carrera, sin la parrafada del
+// perfil (paréntesis, aclaraciones tras coma/punto y coletillas).
+function shortGoalName(raw) {
+  let name = String(raw || "")
+    .replace(/\([^)]*\)/g, " ")
+    .split(/[,;:·•]|\.\s|\s[-–—]\s/)[0]
     .replace(/^[\s\-–—:·•,]+|[\s\-–—:·•,]+$/g, "")
-    .replace(/\s{2,}/g, " ").trim().slice(0, 90) || "Objetivo";
-  return { name, date };
+    .replace(/\s{2,}/g, " ").trim();
+  if (name.length > 48) name = name.slice(0, 48).replace(/\s+\S*$/, "").trim();
+  return name || "Objetivo";
 }
 function goalsCountdown(profile, raceEvents, ref) {
   const found = [];
@@ -3668,17 +3698,176 @@ function goalsCountdown(profile, raceEvents, ref) {
     .filter(g => g.days >= 0)
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(0, 6)
-    .map(g => {
-      const phase = macrocyclePhase(g.days);
-      const milestones = [["Test de recalibración", -63], ["Carrera B / ensayo", -35],
-        ["Semana pico", -21], ["Inicio de taper", -18], ["Carrera", 0]]
-        .map(([name, off]) => ({ name, date: addDays(g.date, off) }))
-        .filter(x => x.date >= ref);
-      return { ...g, weeks: Math.round(g.days / 7 * 10) / 10,
-        phase: phase.name, phase_focus: phase.focus,
-        next_milestone: milestones[0] || null };
-    });
+    // Solo nombre y cuánto falta: nada de fase, hitos ni texto largo.
+    .map(g => ({ name: shortGoalName(g.name), date: g.date, source: g.source,
+      days: g.days, weeks: Math.round(g.days / 7 * 10) / 10 }));
 }
+
+// ── Histórico de preparación de carrera (v7.50.0) ─────────────────────────
+// Resumen genérico de la preparación previa a una carrera pasada, calculado
+// desde las actividades y el wellness de Intervals: volumen y carga por
+// semana, tiradas largas, sesiones de calidad, progresión de forma (CTL),
+// semana pico, taper y resultado. Sirve para que el entrenador tenga en
+// cuenta cómo se preparó una carrera (p. ej. un maratón) al planificar la
+// siguiente. Las notas/lecciones del atleta se guardan fuera del repo, en
+// el comentario wellness de una fecha fija, como el perfil.
+const RACE_PREP_NOTES_DATE = "2000-01-03";
+async function readRacePrepNotes() {
+  try {
+    const e = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: RACE_PREP_NOTES_DATE, newest: RACE_PREP_NOTES_DATE })}`), "wellness")[0];
+    const m = String(e?.comments || "").match(/\[raceprep\] (\{.*\})/s);
+    const parsed = m ? JSON.parse(m[1]) : {};
+    return parsed && typeof parsed === "object" && parsed.notes ? parsed.notes : {};
+  } catch (_) { return {}; }
+}
+async function writeRacePrepNote(date, text) {
+  const notes = await readRacePrepNotes();
+  if (text) notes[date] = text; else delete notes[date];
+  await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${RACE_PREP_NOTES_DATE}`, "PUT",
+    { id: RACE_PREP_NOTES_DATE, comments: `[raceprep] ${JSON.stringify({ notes })}` });
+  racePrepCache = null;
+  return notes;
+}
+const isQualityRun = (a) => isRun(a) &&
+  ((a.icu_rpe ?? a.rpe ?? 0) >= 7 ||
+   /serie|tempo|umbral|fartlek|interval|bloque|ritmo|calidad/i.test(a.name || ""));
+function racePrepSummary(acts, wl, raceDate, weeks = 18) {
+  const raceMon = mondayOf(raceDate);
+  const startMon = addDays(raceMon, -7 * weeks);
+  const prep = (acts || []).filter(a => actDate(a) >= startMon && actDate(a) < raceDate);
+  const weekly = [];
+  for (let k = weeks - 1; k >= 0; k--) {
+    const mon = addDays(raceMon, -7 * (k + 1)), sun = addDays(mon, 6);
+    const wa = prep.filter(a => actDate(a) >= mon && actDate(a) <= sun);
+    const runs = wa.filter(isRun);
+    weekly.push({ week: mon, weeks_to_race: k + 1,
+      km: Math.round(runs.reduce((s2, a) => s2 + (a.distance || 0), 0) / 100) / 10,
+      load: Math.round(wa.reduce((s2, a) => s2 + loadOf(a), 0)),
+      runs: runs.length, sessions: wa.length,
+      longest_km: runs.length ? Math.round(Math.max(...runs.map(a => (a.distance || 0) / 1000)) * 10) / 10 : 0,
+      quality: runs.filter(isQualityRun).length,
+      strength: wa.filter(a => isStrengthType(a.type, a.name)).length });
+  }
+  const runs = prep.filter(isRun);
+  const peak = weekly.reduce((b, w) => (w.km > (b?.km ?? -1) ? w : b), null);
+  const lastFull = weekly.slice(-3); // 3 semanas previas a la de carrera
+  const ctlIn = (from, to) => {
+    const rows = (wl || []).filter(w => w.ctl != null && w.id >= from && w.id <= to);
+    return rows.length ? rows : null;
+  };
+  const ctlStart = ctlIn(startMon, addDays(startMon, 13))?.[0]?.ctl ?? null;
+  const ctlRows = ctlIn(startMon, raceDate);
+  const ctlEnd = ctlRows ? ctlRows[ctlRows.length - 1].ctl : null;
+  const ctlMax = ctlRows ? Math.max(...ctlRows.map(w => w.ctl)) : null;
+  const raceActs = (acts || []).filter(a => actDate(a) === raceDate && isRun(a))
+    .sort((a, b) => (b.distance || 0) - (a.distance || 0));
+  const race = raceActs[0] || null;
+  const longRuns = runs.filter(a => (a.distance || 0) >= 18000)
+    .sort((a, b) => (b.distance || 0) - (a.distance || 0)).slice(0, 6)
+    .map(a => ({ date: actDate(a), name: a.name || "Tirada larga",
+      km: Math.round((a.distance || 0) / 100) / 10,
+      pace: a.average_speed > 0 ? fmtSecs(1000 / a.average_speed) : null,
+      hr: a.average_heartrate ? Math.round(a.average_heartrate) : null }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const quality = runs.filter(isQualityRun);
+  return {
+    race_date: raceDate, weeks,
+    from: startMon, to: addDays(raceDate, -1),
+    race: race ? { name: race.name || "Carrera", date: raceDate,
+      km: Math.round((race.distance || 0) / 100) / 10,
+      time_secs: race.moving_time || null,
+      time: race.moving_time ? fmtDuration(race.moving_time) : null,
+      pace: race.average_speed > 0 ? fmtSecs(1000 / race.average_speed) : null,
+      hr: race.average_heartrate ? Math.round(race.average_heartrate) : null,
+      load: Math.round(loadOf(race)) } : null,
+    totals: { km: Math.round(runs.reduce((s2, a) => s2 + (a.distance || 0), 0) / 100) / 10,
+      runs: runs.length, sessions: prep.length,
+      load: Math.round(prep.reduce((s2, a) => s2 + loadOf(a), 0)),
+      quality_sessions: quality.length,
+      strength_sessions: prep.filter(a => isStrengthType(a.type, a.name)).length,
+      avg_km_week: Math.round(weekly.reduce((s2, w) => s2 + w.km, 0) / Math.max(1, weeks) * 10) / 10 },
+    peak_week: peak ? { week: peak.week, weeks_to_race: peak.weeks_to_race,
+      km: peak.km, load: peak.load, longest_km: peak.longest_km } : null,
+    taper: { last_3_weeks_km: lastFull.map(w => w.km),
+      vs_peak_pct: peak?.km > 0
+        ? Math.round(mean(lastFull.map(w => w.km)) / peak.km * 100) : null },
+    ctl: { start: ctlStart != null ? Math.round(ctlStart) : null,
+      end: ctlEnd != null ? Math.round(ctlEnd) : null,
+      max: ctlMax != null ? Math.round(ctlMax) : null },
+    long_runs: longRuns,
+    weekly,
+  };
+}
+// Carreras pasadas candidatas: actividades largas de running y eventos de
+// carrera ya pasados. Por defecto manda el maratón más reciente.
+function racePrepCandidates(acts, events, ref) {
+  const byDate = new Map();
+  for (const a of acts || []) {
+    const d = actDate(a);
+    if (!isRun(a) || d >= ref || (a.distance || 0) < 18000) continue;
+    const prev = byDate.get(d);
+    if (!prev || (a.distance || 0) > prev.km * 1000)
+      byDate.set(d, { date: d, name: a.name || "Carrera",
+        km: Math.round((a.distance || 0) / 100) / 10, source: "actividad" });
+  }
+  for (const e of events || []) {
+    const d = (e.start_date_local || e.date || "").slice(0, 10);
+    if (!d || d >= ref || !/^RACE/.test(e.category || "")) continue;
+    if (!byDate.has(d))
+      byDate.set(d, { date: d, name: e.name || "Carrera",
+        km: e.distance ? Math.round(e.distance / 100) / 10 : null, source: "calendario" });
+  }
+  return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
+}
+let racePrepCache = null; // {key, at, value} — resumen para el chat, 10 min
+async function racePrepData(raceDate = null, weeks = 18) {
+  const ref = today();
+  const lookback = addDays(ref, -730);
+  const [acts, events] = await Promise.all([
+    listActivities(lookback, ref),
+    callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: lookback, newest: ref })}`).catch(() => []),
+  ]);
+  const candidates = racePrepCandidates(acts, toArray(events, "events"), ref);
+  const chosen = raceDate
+    || candidates.find(c => (c.km || 0) >= 35)?.date
+    || candidates[0]?.date || null;
+  if (!chosen) return { candidates, summary: null, notes: {} };
+  const from = addDays(mondayOf(chosen), -7 * weeks);
+  const wl = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: from, newest: chosen })}`).catch(() => []), "wellness");
+  const notes = await readRacePrepNotes();
+  const summary = racePrepSummary(acts, wl, chosen, weeks);
+  const cand = candidates.find(c => c.date === chosen);
+  if (summary.race && cand?.name) summary.race.name = cand.name;
+  return { candidates, summary, notes, note: notes[chosen] || "" };
+}
+function racePrepText(summary, note = "") {
+  if (!summary) return "Sin carrera pasada registrada para construir el histórico.";
+  const r = summary.race, t = summary.totals;
+  const L = [`Histórico de preparación — ${r ? r.name : "Carrera"} (${summary.race_date})`,
+    r ? `Resultado: ${r.km} km en ${r.time || "—"} (${r.pace || "—"}/km${r.hr ? `, FC media ${r.hr}` : ""}, carga ${r.load})` : "Resultado: sin actividad de carrera ese día",
+    `Preparación: ${summary.weeks} semanas (${summary.from} a ${summary.to}) · ${t.km} km en ${t.runs} rodajes · media ${t.avg_km_week} km/semana · carga total ${t.load}`,
+    `Sesiones de calidad: ${t.quality_sessions} · fuerza: ${t.strength_sessions} · sesiones totales: ${t.sessions}`,
+    summary.peak_week ? `Semana pico: ${summary.peak_week.week} (${summary.peak_week.weeks_to_race} sem. antes) con ${summary.peak_week.km} km y tirada de ${summary.peak_week.longest_km} km` : "",
+    `Taper (3 semanas previas): ${summary.taper.last_3_weeks_km.join(" / ")} km${summary.taper.vs_peak_pct != null ? ` (${summary.taper.vs_peak_pct}% de la semana pico de media)` : ""}`,
+    `Forma (CTL): inicio ${summary.ctl.start ?? "—"} → fin ${summary.ctl.end ?? "—"} (máx ${summary.ctl.max ?? "—"})`,
+    summary.long_runs.length ? `Tiradas largas: ${summary.long_runs.map(x => `${x.date} ${x.km} km${x.pace ? ` a ${x.pace}/km` : ""}`).join(" · ")}` : "Tiradas largas ≥18 km: ninguna registrada",
+    `Km por semana (de la más lejana a la previa): ${summary.weekly.map(w => w.km).join(" / ")}`,
+  ].filter(Boolean);
+  if (note) L.push(`Notas/lecciones del atleta: ${note}`);
+  return L.join("\n");
+}
+// Resumen compacto para el contexto del chat (con caché): el entrenador lo
+// tiene en cuenta al planificar, sobre todo en preparación de maratón.
+async function racePrepContext() {
+  const key = today();
+  if (racePrepCache && racePrepCache.key === key &&
+      Date.now() - racePrepCache.at < 10 * 60 * 1000) return racePrepCache.value;
+  const { summary, note } = await racePrepData();
+  const value = summary ? racePrepText(summary, note) : null;
+  racePrepCache = { key, at: Date.now(), value };
+  return value;
+}
+
 // Panel de carga y riesgo: misma lectura que get_injury_risk, en datos para
 // la app. Sin diagnosticar: factores genéricos y motivos en lenguaje claro.
 function riskPanel(acts, wl, ref) {
@@ -4731,57 +4920,24 @@ app.delete("/api/events/:id", requireApp, requireAuth, async (req, res) => {
 });
 
 
-// Calculadora de nutrición de carrera (app): misma recomendación genérica
-// que get_fueling_plan, con ajuste por tolerancia registrada y conversión
-// a geles/pastillas según los gramos que elija el atleta.
-app.post("/api/fueling-calc", requireApp, requireAuth, async (req, res) => {
+// Histórico de preparación de carrera para la app: candidatas, resumen de
+// la elegida (por defecto el maratón más reciente) y notas editables.
+app.get("/api/race-prep", requireApp, requireAuth, async (req, res) => {
   try {
-    const b = req.body || {};
-    const distanceKm = Number(b.distance_km);
-    const paceSecs = paceToSecs(String(b.pace || ""));
-    const durationMins = Number(b.duration_mins) > 0 ? Number(b.duration_mins)
-      : distanceKm > 0 && paceSecs ? distanceKm * paceSecs / 60 : null;
-    if (!durationMins || durationMins > 1440)
-      return res.status(400).json({ error: "Elige distancia y ritmo objetivo, o la duración." });
-    const temp = b.temperature_c == null || b.temperature_c === "" ? null : Number(b.temperature_c);
-    if (temp != null && (!Number.isFinite(temp) || temp < -20 || temp > 50))
-      return res.status(400).json({ error: "Temperatura no válida." });
-    const weight = b.weight_kg == null || b.weight_kg === "" ? null : Number(b.weight_kg);
-    if (weight != null && (!Number.isFinite(weight) || weight < 30 || weight > 300))
-      return res.status(400).json({ error: "Peso no válido." });
-    const gelCarbs = Number(b.gel_carbs_g) > 0 ? Number(b.gel_carbs_g) : 25;
-    const sodiumPerTablet = Number(b.sodium_per_tablet_mg) > 0 ? Number(b.sodium_per_tablet_mg) : 350;
-    const intensity = ["low", "moderate", "high"].includes(b.intensity) ? b.intensity : "high";
-    let records = [];
-    try {
-      const wl = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: daysAgo(60), newest: today() })}`), "wellness");
-      records = parseFuelRecords(wl);
-    } catch (_) {}
-    const rec = fuelingRecommendation({ durationMins, temperatureC: temp, weightKg: weight, intensity });
-    let [carbsLo, carbsHi] = rec.carbsPerHour;
-    const notes = [];
-    const withGi = records.filter(r => r.gi_issues != null);
-    if (withGi.length) {
-      const giMean = mean(withGi.map(r => r.gi_issues));
-      const tolerated = records.filter(r => r.gi_issues != null && r.gi_issues <= 3);
-      notes.push(`Histórico: ${records.length} registro(s), molestias GI medias ${fmt1(giMean)}/10` +
-        `${tolerated.length ? `; mayor ingesta tolerada: ${Math.max(...tolerated.map(r => r.carbs_g))} g totales` : ""}.`);
-      if (giMean >= 5) { carbsHi = Math.max(carbsLo, carbsHi - 15); notes.push("Molestias GI frecuentes: techo de hidratos recortado; progresa la ingesta en entrenos."); }
-      else if (giMean <= 2 && records.length >= 3) notes.push("Buena tolerancia registrada: puedes trabajar en la parte alta del rango si lo has entrenado.");
-    } else notes.push("Sin registros de tolerancia: recomendación genérica.");
-    const hours = durationMins / 60;
-    const totalLo = Math.round(carbsLo * hours), totalHi = Math.round(carbsHi * hours);
-    res.json({ duration_mins: Math.round(durationMins), distance_km: distanceKm || null,
-      carbs_g_per_hour: [carbsLo, carbsHi], carbs_total_g: [totalLo, totalHi],
-      gel_carbs_g: gelCarbs,
-      gels: [Math.ceil(totalLo / gelCarbs), Math.ceil(totalHi / gelCarbs)],
-      fluids_ml_per_hour: rec.fluidsPerHourMl, fluids_total_ml: rec.fluidsTotalMl,
-      sodium_mg_per_hour: rec.sodiumPerHourMg, sodium_total_mg: rec.sodiumTotalMg,
-      sodium_per_tablet_mg: sodiumPerTablet,
-      salt_tablets: [Math.floor(rec.sodiumTotalMg[0] / sodiumPerTablet),
-        Math.ceil(rec.sodiumTotalMg[1] / sodiumPerTablet)],
-      heat_pct: Math.round(heatSlowdownPct(temp, null) * 10) / 10, notes });
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || "") ? req.query.date : null;
+    const weeks = Math.min(30, Math.max(6, Number(req.query.weeks) || 18));
+    res.json(await racePrepData(date, weeks));
   } catch (err) { res.status(502).json({ error: err.message }); }
+});
+app.post("/api/race-prep/notes", requireApp, requireAuth, async (req, res) => {
+  const date = String(req.body?.date || "");
+  const text = String(req.body?.notes ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+    return res.status(400).json({ error: "Fecha de carrera no válida." });
+  if (text.length > 4000)
+    return res.status(400).json({ error: "Las notas superan los 4000 caracteres; resúmelas." });
+  try { res.json({ ok: true, notes: await writeRacePrepNote(date, text) }); }
+  catch (err) { res.status(502).json({ error: err.message }); }
 });
 
 app.get("/api/profile", requireApp, requireAuth, async (req, res) => {
@@ -4924,7 +5080,7 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
 });
 
 // ── Chat de entrenador en la app (v7.33.0, fotos y subpestaña v7.34.0) ──────
-// Chat vía API de Anthropic con las MISMAS 33 herramientas del MCP (registro
+// Chat vía API de Anthropic con las MISMAS 34 herramientas del MCP (registro
 // TOOL_REGISTRY), búsqueda web, archivos de contexto del atleta, historial,
 // resumen vivo, caché de prompts y tope mensual de gasto con contador.
 // La clave vive solo en ANTHROPIC_API_KEY (Railway); sin clave, la pestaña
@@ -5170,7 +5326,7 @@ async function callAnthropic(body) {
   return data;
 }
 
-function chatSystemBlocks(state, profile = {}, garmin = null) {
+function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null) {
   const context = (state.context_files || []).map(f =>
     `## Archivo de contexto: ${f.name}\n\n${f.content}`).join("\n\n---\n\n");
   const base = [
@@ -5181,6 +5337,7 @@ function chatSystemBlocks(state, profile = {}, garmin = null) {
     "Si el perfil está vacío o le faltan datos que necesitas, dilo y sugiere rellenarlo en la pestaña Perfil de la app; no inventes esos datos.",
     "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra salvo que contradigan el perfil de la app.",
     "Si el atleta adjunta fotos (comida, material, una molestia, una captura), analízalas y responde sobre lo que se ve en ellas.",
+    "Tienes el histórico de preparación de su carrera pasada principal (volumen semanal, tiradas largas, semana pico, taper, resultado y sus notas) en el contexto y la herramienta get_race_prep_history para el detalle. Tenlo en cuenta al planificar el running, especialmente en preparación de maratón: compara la progresión actual con aquella antes de proponer cargas.",
     "Antes de escribir cambios importantes en el calendario, confirma con el atleta salvo que te lo haya pedido expresamente en el mensaje.",
     context ? `\n# Contexto del atleta (archivos que ha subido)\n\n${context}` : "",
   ].join("\n");
@@ -5193,6 +5350,7 @@ function chatSystemBlocks(state, profile = {}, garmin = null) {
     ? `\n# Perfil del atleta (app, fuente de verdad)\n${lines.join("\n")}`
     : "\n# Perfil del atleta (app, fuente de verdad)\nVacío todavía: no inventes peso, umbrales, objetivos ni lesiones; sugiere rellenarlo en la pestaña Perfil.";
   const dynamic = [`Fecha de hoy: ${today()} (zona horaria ${TZ}).`, profileText,
+    racePrep ? `\n# Histórico de preparación de carrera pasada\n${racePrep}` : "",
     state.summary ? `\n# Resumen vivo de conversaciones anteriores\n${state.summary}` : ""].join("\n");
   blocks.push({ type: "text", text: dynamic });
   return blocks;
@@ -5403,6 +5561,7 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
     const tools = chatToolsForApi();
     const athleteProfile = await readAppProfile().catch(() => ({}));
     const athleteGarmin = await garminProfile().catch(() => null);
+    const athleteRacePrep = await racePrepContext().catch(() => null);
     const messages = windowMessages(conv, images);
     const toolsUsed = [];
     let reply = "";
@@ -5410,7 +5569,7 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
       if (spendView(state).paused) { reply = reply || "He alcanzado el tope mensual de gasto a mitad de respuesta. Seguimos el mes que viene o sube el tope en Railway."; break; }
       const data = await callAnthropic({
         model, max_tokens: Math.max(256, Math.min(16384, Number(process.env.CHAT_MAX_TOKENS) || 4096)),
-        system: chatSystemBlocks(state, athleteProfile, athleteGarmin), tools, messages,
+        system: chatSystemBlocks(state, athleteProfile, athleteGarmin, athleteRacePrep), tools, messages,
       });
       addSpend(state, model, data.usage);
       const blocks = data.content || [];

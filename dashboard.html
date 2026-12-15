@@ -589,9 +589,6 @@ body.detail-on{overflow:hidden}
 
 /* Utilidades v7.44.0 */
 .goal-list{display:grid;gap:8px}.goal-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:11px;align-items:center;padding:9px 11px;border:1px solid var(--line);border-radius:15px;background:#ffffff05}
-.goal-days{text-align:center;min-width:52px}.goal-days b{display:block;font-size:21px;line-height:1;font-variant-numeric:tabular-nums}.goal-days span{font-size:9.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mut2)}
-.goal-main{min-width:0}.goal-main b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.goal-main span{display:block;color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.goal-phase{font-size:11px;font-weight:800;color:#bae6fd;background:#38bdf814;border:1px solid #38bdf83d;border-radius:999px;padding:5px 9px;white-space:nowrap}
 .risk-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:9px}
 .risk-level{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border-radius:999px;font-size:12.5px;font-weight:850}
 .risk-level::before{content:"";width:8px;height:8px;border-radius:99px;background:currentColor}
@@ -614,7 +611,7 @@ body.detail-on{overflow:hidden}
 .race-check input{width:18px;height:18px;flex:0 0 auto;accent-color:#f59e0b}
 .pill.race{background:#f59e0b1c;border-color:#f59e0b45;color:#fde68a}
 @media(max-width:640px){.util-form{grid-template-columns:repeat(2,minmax(0,1fr))}
- .goal-row{grid-template-columns:auto minmax(0,1fr)}.goal-phase{display:none}}
+}
 
 /* v7.45.0: riesgo interpretado, frescura visual y botones compactos */
 .new-event-btn{min-height:38px;padding:7px 12px;border-radius:11px;font-size:13px;white-space:nowrap}
@@ -659,6 +656,16 @@ body.detail-on{overflow:hidden}
 .pain-intensity button.on.mid{color:#fbbf24;border-color:#f59e0b66;background:#f59e0b1f}
 .pain-intensity button.on.high{color:#fb7185;border-color:#f43f5e66;background:#f43f5e1f}
 .pain-intensity-label{margin:7px 0 0;color:var(--mut);font-size:12.5px;font-weight:700}
+/* v7.50.0: engranaje siempre en Hoy/Gráficas, cuenta atrás compacta,
+   predicciones en Hoy e histórico de preparación */
+.goal-row{display:flex;align-items:center;gap:10px;padding:7px 0}
+.goal-row+.goal-row{border-top:1px solid var(--line)}
+.goal-name{flex:1;min-width:0;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.goal-left{flex:0 0 auto;color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
+.goal-left b{color:var(--txt)}
+.prep-notes{width:100%;resize:vertical;min-height:64px}
+.prep-select{max-width:100%}
+</style><style>
 /* v7.49.0: perfil deduplicado, Garmin en el perfil y engranaje en Hoy */
 body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!important}
 .cfg-sub{padding-left:28px}
@@ -670,13 +677,13 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 .profile-form-section:first-child{margin-top:2px}
 .profile-form textarea{resize:none;overflow:hidden;min-height:42px}
 .profile-form-section>h3{margin:0 0 4px;font-size:11px;font-weight:850;letter-spacing:.1em;text-transform:uppercase;color:var(--acc)}
-</style></head><body>
+</style></head><body data-view="hoy">
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
 <div class="row"><input id="tok" type="password" placeholder="Token" style="flex:1"><button id="go">Entrar</button></div>
 <p id="lerr" class="err"></p></div>
 <div id="app" hidden>
-<header><div><div class="eyebrow">Entrenamiento</div><h1>Tu panel</h1><div class="updated-at" id="updatedAt" hidden></div></div><button id="cfgBtn" title="Configurar tarjetas" aria-label="Configurar tarjetas" hidden>⚙️</button></header>
+<header><div><div class="eyebrow">Entrenamiento</div><h1>Tu panel</h1><div class="updated-at" id="updatedAt" hidden></div></div><button id="cfgBtn" title="Configurar tarjetas de inicio" aria-label="Configurar tarjetas de inicio">⚙️</button></header>
 <nav><div class="inner">
 <button data-view="hoy" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Hoy</span></button><button data-view="graficas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Gráficas</span></button>
 <button data-view="entrenos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17c3-1 4-7 8-7 3 0 3 4 8 3"/><path d="M4 21h16"/></svg><span>Entrenos</span></button><button data-view="calendario"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Calendario</span></button><button data-view="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg><span>Chat</span></button><button data-view="perfil"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg><span>Perfil</span></button>
@@ -687,6 +694,7 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 <section class="card" id="homeCfgCard" hidden><h2>Configurar tarjetas de inicio</h2>
 <p class="sub" style="margin:0 0 8px">Marca cuáles se ven y usa las flechas para cambiar su orden. El panel de arriba siempre se ve.</p><div id="homeCfgPanel"></div></section>
 <section class="card has-help" id="goalsCard" data-home-id="objetivos" data-help="objetivos"><h2>Cuenta atrás · objetivos</h2><div id="goals"><p class="sub">Cargando…</p></div></section>
+<section class="card has-help" id="predsCard" data-home-id="predicciones" data-help="predicciones"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
 <section class="grid" id="cards" data-home-id="metricas"></section>
 <section class="card" id="review" data-home-id="formulario" hidden style="border-color:var(--acc)"></section>
 </div>
@@ -704,6 +712,7 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 <section class="card" data-chart-id="vo2" data-help="vo2"><h2>VO2máx</h2><div id="vo2"></div></section>
 <section class="card" data-chart-id="sueno" data-help="sueno"><h2>Sueño · 7 días</h2><div id="sleepCh"></div></section>
 <section class="card" data-chart-id="deuda-sueno" data-help="deuda-sueno"><h2>Deuda de sueño · 7 días</h2><div id="sleepDebt"><p class="sub">Calculando…</p></div></section>
+<section class="card" data-chart-id="historico" data-help="historico"><h2>Histórico de preparación</h2><div id="racePrep"><p class="sub">Cargando…</p></div></section>
 <section class="card" data-chart-id="marcas" data-help="marcas"><h2>Mejores marcas recientes</h2><div id="best"></div></section>
 </div>
 <div class="view" id="view-entrenos">
@@ -771,18 +780,6 @@ body:not([data-view="graficas"]):not([data-view="hoy"]) #cfgBtn{display:none!imp
 </section>
 </div>
 <div class="view" id="view-perfil">
-<section class="card" data-help="predicciones"><h2>Predicciones con tu forma actual</h2><div id="preds"><p class="sub">Calculando…</p></div></section>
-<section class="card has-help" data-help="calculadora"><h2>Calculadora de nutrición de carrera</h2>
-<div class="util-form">
-<div class="ev-field"><label>Distancia (km)</label><input id="fcDist" type="number" min="1" step="any" value="21.1"></div>
-<div class="ev-field"><label>Ritmo objetivo /km</label><input id="fcPace" value="5:00" placeholder="5:00" inputmode="numeric"></div>
-<div class="ev-field"><label>Temperatura (°C)</label><input id="fcTemp" type="number" min="-20" max="50" placeholder="18"></div>
-<div class="ev-field"><label>Peso (kg, opcional)</label><input id="fcWeight" type="number" min="30" max="300" step="any" placeholder="—"></div>
-<div class="ev-field"><label>Hidratos por gel (g)</label><input id="fcGel" type="number" min="5" max="100" value="25"></div>
-<div class="ev-field"><label>Sodio por pastilla (mg)</label><input id="fcSaltMg" type="number" min="50" max="2000" value="350"></div>
-</div>
-<div class="util-actions"><button id="fcCalc">Calcular</button><span class="sub" id="fcMsg"></span></div>
-<div class="util-result" id="fcResult"></div></section>
 <section class="card"><h2>App</h2><p class="sub">Añádela a la pantalla de inicio para usarla como app.</p><button onclick="enableNotifs()">Activar notificaciones</button></section>
 <section class="card"><h2>Perfil del atleta</h2>
 <p class="sub" style="margin:0 0 6px">Todos tus datos como inputs de la app, clasificados por secciones y editables en todo momento. Tu entrenador los lee de aquí en cada conversación.</p>
@@ -852,10 +849,10 @@ const HELP={
  'altitud':['Altitud','<p>Perfil de altura del recorrido. Explica cambios de ritmo y frecuencia cardiaca en subidas y bajadas.</p><ul><li><b>Subida:</b> normal ir más lento con FC más alta.</li><li><b>Bajada:</b> ritmo más rápido, con más impacto muscular.</li><li><b>Desnivel +:</b> metros acumulados subiendo en toda la sesión.</li><li><b>Desnivel −:</b> metros acumulados bajando.</li><li><b>Qué mirar:</b> el desnivel total y dónde se concentran las cuestas.</li></ul>'],
  'zonas-detalle':['Tiempo en zonas de FC','<p>Minutos y porcentaje de esta sesión en cada zona de frecuencia cardiaca.</p><ul><li><b>Z1–Z2:</b> trabajo suave y aeróbico.</li><li><b>Z3:</b> intensidad media sostenida.</li><li><b>Z4–Z5:</b> esfuerzo alto o muy alto.</li><li><b>Qué mirar:</b> si el reparto coincide con el objetivo de la sesión.</li></ul>'],
  'deriva':['Deriva cardiaca','<p>También llamada desacoplamiento aeróbico. Compara tu eficiencia ritmo/frecuencia cardiaca de la primera mitad de la tirada con la segunda: si en la segunda necesitas más pulsaciones para el mismo ritmo (ajustado por pendiente), hay deriva.</p><ul><li><b>Menos del 5 %:</b> buena señal, base aeróbica sólida a ese ritmo.</li><li><b>5–8 %:</b> deriva moderada, habitual con calor o fatiga acumulada.</li><li><b>Más del 8 %:</b> deriva alta; puede influir calor, deshidratación, fatiga o un ritmo por encima de tu nivel aeróbico.</li><li><b>Qué mirar:</b> la tendencia entre tiradas parecidas, no una sesión aislada.</li></ul>'],
- 'objetivos':['Cuenta atrás de objetivos','<p>Días que faltan para tus objetivos del perfil y las carreras del calendario, con la fase genérica de preparación y el próximo hito.</p><ul><li><b>Base:</b> volumen y consistencia.</li><li><b>Específico:</b> sesiones clave a ritmo objetivo.</li><li><b>Taper:</b> bajar volumen y llegar fresco.</li><li><b>Qué mirar:</b> si el objetivo no aparece, añade su fecha en tu perfil.</li></ul>'],
+ 'historico':['Histórico de preparación','<p>Cómo preparaste una carrera pasada: volumen semanal, tiradas largas, sesiones de calidad, semana pico, taper y resultado, calculado desde tus entrenamientos.</p><ul><li><b>Qué mirar:</b> la progresión de km por semana y la semana pico frente a tu preparación actual.</li><li><b>Notas:</b> apunta qué funcionó; tu entrenador las lee y las tiene en cuenta al planificar, sobre todo en bloque de maratón.</li></ul>'],
+ 'objetivos':['Cuenta atrás de objetivos','<p>Solo el nombre de cada carrera u objetivo y cuánto falta, desde tu perfil y las carreras del calendario.</p><ul><li><b>Qué mirar:</b> si un objetivo no aparece, añade su fecha en tu perfil o crea la carrera en el calendario.</li></ul>'],
  'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza carga, descanso y molestias registradas. No diagnostica: sirve para decidir si conviene vigilar o suavizar.</p><ul><li><b>Puntos de factores:</b> suma de señales; 0 sin factores, menos de 1,5 factores leves, de 1,5 a menos de 3 ámbar y 3 o más rojo.</li><li><b>Monotonía:</b> variedad de la carga diaria. Hasta 1,5 bien; 1,5–2 atención; más de 2 alto, faltan días fáciles reales.</li><li><b>Tensión:</b> carga de 7 días × monotonía. No tiene un límite universal: se interpreta frente a tu semana anterior; subir más del 30 % suma riesgo.</li><li><b>Carga 7 días:</b> suma de carga de la semana. Tampoco hay un máximo universal; importa el salto frente a la semana anterior.</li><li><b>Sin descanso:</b> días seguidos con actividad. Hasta 6 bien; 7–9 atención; 10 o más alto.</li><li><b>Tirada larga:</b> su peso en el volumen semanal. Hasta el 30 % bien; 30–40 % atención; más del 40 % alto.</li><li><b>Molestias:</b> máximo registrado en 28 días. 0–2 bien; 3–4 leve; 5–6 atención; 7–10 alto.</li></ul>'],
  'deuda-sueno':['Deuda de sueño','<p>Diferencia acumulada entre lo dormido y tu objetivo en los últimos 7 días con registro. Dormir de más un día compensa solo en parte.</p><ul><li><b>Deuda pequeña:</b> semana razonable.</li><li><b>Deuda creciente:</b> adelanta la hora de acostarte unos días.</li><li><b>Qué mirar:</b> la media y la regularidad, no una noche.</li></ul>'],
- 'calculadora':['Calculadora de nutrición','<p>Rangos genéricos de hidratos, líquidos y sodio según distancia, ritmo, temperatura y peso, ajustados por tu tolerancia registrada.</p><ul><li><b>Geles:</b> total de hidratos dividido entre los gramos de cada gel.</li><li><b>Sal:</b> sodio total dividido entre el sodio de cada pastilla.</li><li><b>Qué mirar:</b> entrena la ingesta en tiradas largas antes de competir.</li></ul>'],
  'modo-carrera':['Modo carrera','<p>Guarda el evento como carrera en Intervals y genera parciales por tramo, puntos de gel y checklist del día D.</p><ul><li><b>Salida controlada:</b> primer tramo algo más lento que el objetivo.</li><li><b>Geles:</b> repartidos según hidratos por hora.</li><li><b>Qué mirar:</b> el objetivo manda sobre el parcial si las sensaciones dicen otra cosa.</li></ul>'],
  'ruta':['Mapa del recorrido','<p>Trazado GPS de la actividad. Sirve para ubicar dónde ocurrieron cambios de ritmo, FC o altitud.</p><ul><li><b>Saltos o cortes:</b> pueden deberse a pérdida de señal GPS.</li></ul>'],
 };
@@ -1186,7 +1183,7 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
  document.querySelectorAll('[data-act]').forEach(el=>el.onclick=()=>detail(el.dataset.act));
  if(appProfile)renderProfileView();
  renderGoals(d.goals);
- showReview(d);applyHomeCfg();loadCal();loadProfile();loadInsights();
+ showReview(d);applyHomeCfg();loadCal();loadProfile();loadInsights();loadRacePrep();
 }
 
 function showReview(d){
@@ -1356,18 +1353,17 @@ const numEs=(v,dec=0)=>v==null||isNaN(v)?'—':Number(v).toFixed(dec).replace('.
 function renderGoals(goals){
  const box=$('goals');if(!box)return;
  if(!goals||!goals.length){
-  box.innerHTML='<p class="sub" style="margin:0">Sin objetivos con fecha. Añade la fecha en tu perfil '
-   +'(objetivo principal, próxima carrera u objetivos de la temporada) o crea una carrera en modo carrera.</p>'
+  box.innerHTML='<p class="sub" style="margin:0">Sin objetivos con fecha. Añade la fecha en tu perfil o crea una carrera en el calendario.</p>'
    +'<div class="util-actions"><button class="ghost" id="goalsProfile">Ir a mi perfil</button></div>';
   const b=$('goalsProfile');if(b)b.onclick=()=>showView('perfil');
   return;
  }
- box.innerHTML='<div class="goal-list">'+goals.slice(0,3).map(g=>{
-  const when=cap(new Date(g.date+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'}));
-  const mile=g.next_milestone?(' · Próximo hito: '+g.next_milestone.name+' '+g.next_milestone.date.slice(5)):'';
-  return '<div class="goal-row"><div class="goal-days"><b>'+g.days+'</b><span>'+(g.days===1?'día':'días')+'</span></div>'
-   +'<div class="goal-main"><b>'+esc(cap(g.name))+'</b><span>'+esc(when)+' · '+numEs(g.weeks,1)+' semanas'+esc(mile)+'</span></div>'
-   +'<span class="goal-phase">'+esc(cap(g.phase))+'</span></div>'}).join('')+'</div>';
+ box.innerHTML=goals.slice(0,4).map(g=>{
+  const left=g.days===0?'<b>Hoy</b>'
+   :'<b>'+g.days+'</b> '+(g.days===1?'día':'días')
+    +(g.days>=14?' · '+numEs(g.weeks,0)+' semanas':'');
+  return '<div class="goal-row"><span class="goal-name">'+esc(cap(g.name))+'</span>'
+   +'<span class="goal-left">'+left+'</span></div>'}).join('');
 }
 function riskMetric(name,value,state,stateLabel,meaning,cls=''){
  return '<div class="risk-metric '+cls+'"><div class="risk-metric-head"><span class="risk-metric-name">'+esc(name)+'</span>'
@@ -1520,7 +1516,7 @@ async function savePain(){
   const d=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(d.error||'No se pudo guardar la molestia.');
   showPainSheet(false);
-  await loadInsights();
+  await loadInsights();loadRacePrep();
   const msg=$('painMsg');
   if(msg){msg.hidden=false;
    msg.textContent=d.duplicate?'Ese registro ya existía hoy.':'Molestia registrada.';}
@@ -1560,37 +1556,50 @@ function renderSleepDebt(sd){
   +'<div class="util-result" id="sleepDebtResult"></div>';
  $('sleepTarget').oninput=draw;$('sleepWake').oninput=draw;draw();
 }
-async function runFuelingCalc(){
- const btn=$('fcCalc'),msg=$('fcMsg'),box=$('fcResult');
- btn.disabled=true;msg.textContent='Calculando…';
- try{
-  const body={distance_km:Number($('fcDist').value)||null,pace:$('fcPace').value.trim(),
-   temperature_c:$('fcTemp').value===''?null:Number($('fcTemp').value),
-   weight_kg:$('fcWeight').value===''?null:Number($('fcWeight').value),
-   gel_carbs_g:Number($('fcGel').value)||25,
-   sodium_per_tablet_mg:Number($('fcSaltMg').value)||350,intensity:'high'};
-  const r=await fetch('/api/fueling-calc',{method:'POST',
-   headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},
-   body:JSON.stringify(body)});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(d.error||'No se pudo calcular.');
-  const range=(a,u)=>a[0]+'–'+a[1]+' '+u;
-  box.innerHTML='<div class="lr-fuels">'
-   +'<span class="lr-fuel">Duración <b>'+esc(durFmt(d.duration_mins*60)||'')+'</b></span>'
-   +'<span class="lr-fuel">Hidratos <b>'+range(d.carbs_g_per_hour,'g/h')+'</b></span>'
-   +'<span class="lr-fuel">Total <b>'+range(d.carbs_total_g,'g HC')+'</b></span>'
-   +'<span class="lr-fuel">Geles <b>'+d.gels[0]+'–'+d.gels[1]+' × '+d.gel_carbs_g+' g</b></span>'
-   +'<span class="lr-fuel">Líquidos <b>'+range(d.fluids_ml_per_hour,'ml/h')+'</b></span>'
-   +'<span class="lr-fuel">Sodio <b>'+range(d.sodium_mg_per_hour,'mg/h')+'</b></span>'
-   +'<span class="lr-fuel">Pastillas de sal <b>'+d.salt_tablets[0]+'–'+d.salt_tablets[1]+'</b></span></div>'
-   +(d.notes&&d.notes.length?'<ul class="reason-list" style="margin-top:10px">'
-     +d.notes.map(n=>'<li>'+esc(cap(n))+'</li>').join('')+'</ul>':'');
-  msg.textContent='';
- }catch(err){msg.textContent=cap(err.message)}
- btn.disabled=false;
-}
-
 const hms=s=>{if(s==null)return'—';const t=Math.round(s);return t>=3600?Math.floor(t/3600)+':'+String(Math.floor(t%3600/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'):Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+async function loadRacePrep(date){
+ const box=$('racePrep');if(!box)return;
+ try{
+  const d=await api('/api/race-prep'+(date?'?date='+encodeURIComponent(date):''));
+  const s=d.summary;
+  if(!s){box.innerHTML='<p class="sub">Sin carrera pasada registrada todavía. Cuando corras una carrera larga, aquí verás cómo la preparaste.</p>';return}
+  const opts=(d.candidates||[]).map(c=>'<option value="'+esc(c.date)+'"'+(c.date===s.race_date?' selected':'')+'>'
+   +esc(cap(c.name))+' · '+esc(c.date)+(c.km?' · '+numEs(c.km,1)+' km':'')+'</option>').join('');
+  const r=s.race,t=s.totals;
+  box.innerHTML='<div class="row" style="margin-bottom:8px"><select id="prepSelect" class="prep-select" aria-label="Carrera del histórico">'+opts+'</select></div>'
+   +(r?'<p class="sub" style="margin:0 0 8px"><b>'+esc(cap(r.name))+'</b> · '+numEs(r.km,1)+' km en '+esc(r.time||'—')
+     +(r.pace?' · '+esc(r.pace)+'/km':'')+(r.hr?' · FC media '+r.hr:'')+'</p>':'')
+   +'<div id="prepChart"></div>'
+   +'<div class="lr-fuels" style="margin-top:8px">'
+   +'<span class="lr-fuel">Total <b>'+numEs(t.km,0)+' km</b></span>'
+   +'<span class="lr-fuel">Media <b>'+numEs(t.avg_km_week,1)+' km/sem</b></span>'
+   +(s.peak_week?'<span class="lr-fuel">Semana pico <b>'+numEs(s.peak_week.km,1)+' km</b></span>':'')
+   +'<span class="lr-fuel">Calidad <b>'+t.quality_sessions+'</b></span>'
+   +'<span class="lr-fuel">Fuerza <b>'+t.strength_sessions+'</b></span>'
+   +(s.ctl.end!=null?'<span class="lr-fuel">CTL <b>'+(s.ctl.start??'—')+' → '+s.ctl.end+'</b></span>':'')
+   +'<span class="lr-fuel">Taper <b>'+s.taper.last_3_weeks_km.map(v=>numEs(v,0)).join(' / ')+' km</b></span></div>'
+   +(s.long_runs.length?'<p class="sub" style="margin:8px 0 0">Tiradas largas: '
+     +s.long_runs.map(x=>esc(x.date.slice(5))+' · '+numEs(x.km,1)+' km').join(' · ')+'</p>':'')
+   +'<label class="sub" style="display:block;margin:12px 0 4px" for="prepNotes">Notas y lecciones de esta preparación (tu entrenador las lee)</label>'
+   +'<textarea id="prepNotes" class="prep-notes" maxlength="4000" placeholder="Qué funcionó, qué no, qué repetirías…">'+esc(d.note||'')+'</textarea>'
+   +'<div class="util-actions"><button id="prepSave">Guardar notas</button><span class="sub" id="prepMsg"></span></div>';
+  barChart($('prepChart'),{labels:s.weekly.map(w=>w.week.slice(5)),
+   values:s.weekly.map(w=>w.km),ylabel:'Km de running por semana',unit:'km',
+   note:'<span>Preparación de <b>'+s.weeks+' semanas</b></span>'
+    +(s.peak_week?'<span>Semana pico <b>'+numEs(s.peak_week.km,1)+' km</b></span>':'')});
+  $('prepSelect').onchange=e=>loadRacePrep(e.target.value);
+  $('prepSave').onclick=async()=>{
+   $('prepMsg').textContent='Guardando…';
+   try{
+    const rr=await fetch('/api/race-prep/notes',{method:'POST',
+     headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},
+     body:JSON.stringify({date:s.race_date,notes:$('prepNotes').value})});
+    const dd=await rr.json().catch(()=>({}));
+    $('prepMsg').textContent=rr.ok?'✅ Guardado. Tu entrenador lo tendrá en cuenta.':cap(dd.error||'Error al guardar.');
+   }catch(_){$('prepMsg').textContent='Error al guardar.'}
+  };
+ }catch(_){box.innerHTML='<p class="sub">No se pudo cargar el histórico.</p>'}
+}
 async function loadInsights(){
  try{
   const d=await api('/api/insights');
@@ -2531,8 +2540,8 @@ load();
 // los bloques de abajo (objetivos, métricas, formulario) y cada tarjeta de
 // métrica. El hero de Body Battery/semáforo siempre se ve. Preferencia en
 // el dispositivo, como en Gráficas.
-const HOME_BLOCKS=[['objetivos','Cuenta atrás · objetivos'],['metricas','Tarjetas de métricas'],
- ['formulario','Formulario post-entreno']];
+const HOME_BLOCKS=[['objetivos','Cuenta atrás · objetivos'],['predicciones','Predicciones'],
+ ['metricas','Tarjetas de métricas'],['formulario','Formulario post-entreno']];
 const HOME_METRICS=[['semaforo','Semáforo de hoy'],['hrv','HRV hoy'],['sueno-hoy','Sueño anoche'],
  ['forma-hoy','Forma · Fatiga · Frescura'],['km-semana','Km esta semana']];
 function applyHomeCfg(){
@@ -2631,7 +2640,6 @@ $('cfgBtn').onclick=()=>{const v=document.body.dataset.view||'hoy';
  if(v==='hoy'){$('homeCfgCard').hidden=!$('homeCfgCard').hidden;applyHomeCfg()}
  else{$('cfgCard').hidden=!$('cfgCard').hidden;applyChartCfg()}};
 setTimeout(()=>{applyChartCfg();applyHomeCfg()},1500);
-$('fcCalc').onclick=runFuelingCalc;
 $('editProfile').onclick=()=>setProfileEditing(true);
 $('cancelProfile').onclick=()=>setProfileEditing(false);
 let ptrY=null;

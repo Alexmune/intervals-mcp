@@ -1,4 +1,4 @@
-// Auditoría automática de solapes (v7.49.0).
+// Auditoría automática de solapes (v7.50.0).
 //
 // Qué hace: comprobaciones estáticas sobre dashboard.html que fallan si
 // desaparece alguna de las defensas anti-solape (hueco reservado para el
@@ -142,7 +142,7 @@ check(html.includes("kind==='custom'?custom:fmt(statVal[kind])"),
 for (const id of ["riesgo", "deuda-sueno"])
   check(html.includes(`data-chart-id="${id}"`),
     `La tarjeta ${id} debe entrar en el orden/visibilidad de ⚙ (data-chart-id)`);
-for (const key of ["objetivos", "riesgo", "deuda-sueno", "calculadora", "modo-carrera"])
+for (const key of ["objetivos", "riesgo", "deuda-sueno", "historico", "modo-carrera"])
   check(html.includes(`'${key}':[`) || html.includes(`data-help="${key}"`),
     `Falta la ayuda «?» de ${key}`);
 check(!html.includes('data-chart-id="eficiencia"') && !html.includes("<h2>Eficiencia aeróbica histórica</h2>")
@@ -155,15 +155,15 @@ check(html.includes("delete cfg['eficiencia']"),
   "La configuración guardada debe podar la gráfica de eficiencia retirada");
 check(html.includes('id="goalsCard"') && html.includes("function renderGoals"),
   "Falta la cuenta atrás de objetivos en Hoy");
-check(html.includes('id="fcCalc"') && html.includes("function runFuelingCalc")
-  && html.includes(".util-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))"),
-  "Falta la calculadora de nutrición con formulario acotado");
+check(!html.includes('id="fcCalc"') && !html.includes("function runFuelingCalc")
+  && !html.includes("Calculadora de nutrición de carrera"),
+  "La calculadora de nutrición debe estar retirada (v7.50); calcula el entrenador");
 check(html.includes('id="evRaceMode"') || html.includes("evRaceMode"),
   "Falta el interruptor de modo carrera en el editor");
 check(html.includes("function evRaceStrategyHtml") && html.includes("RACE_CHECKLIST"),
   "Falta la estrategia/checklist del modo carrera");
-check(html.includes(".goal-main b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"),
-  "Los nombres de objetivo largos deben truncarse, no desbordar");
+check(html.includes(".goal-name{flex:1;min-width:0;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"),
+  "El nombre de la carrera en la cuenta atrás debe truncarse, no desbordar");
 // Riesgo interpretado: cada métrica con estado de color y frase.
 check(html.includes("function riskMetric") && html.includes(".risk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))")
   && html.includes(".risk-state.good") && html.includes(".risk-state.mid") && html.includes(".risk-state.high"),
@@ -245,7 +245,7 @@ check(html.includes("'/api/pain'") && html.includes("Otra zona (escribir)"),
 check(html.includes('id="homeCfgCard"') && html.includes('id="homeCfgPanel"')
   && html.includes("function applyHomeCfg"),
   "Falta la configuración de tarjetas de Hoy (homeCfgCard/applyHomeCfg)");
-for (const id of ["objetivos", "metricas", "formulario"])
+for (const id of ["objetivos", "predicciones", "metricas", "formulario"])
   check(html.includes(`data-home-id="${id}"`),
     `El bloque ${id} de Hoy debe entrar en la configuración (data-home-id)`);
 check(html.includes('data-home-metric="') && html.includes("home_metric_order")
@@ -277,6 +277,24 @@ check(/\.profile-form textarea\{resize:none;overflow:hidden/.test(html),
   "Los textareas del perfil no deben llevar scroll interno");
 check(html.includes("garminProfileRows") && html.includes("Sin datos de Garmin"),
   "VO2máx y HRV basal del perfil vienen de Garmin, con fuente y fecha");
+
+// v7.50: engranaje visible al abrir (causa raíz del intermitente: nadie
+// marcaba data-view ni quitaba el hidden hasta tocar una pestaña),
+// cuenta atrás solo nombre + cuánto falta, predicciones en Hoy e
+// histórico de preparación en Gráficas.
+check(html.includes('<body data-view="hoy">'),
+  "El body debe nacer en data-view=hoy para que el ⚙ se vea al abrir");
+check(!/<button id="cfgBtn"[^>]*hidden/.test(html),
+  "El ⚙ no debe nacer hidden: en Hoy se ve desde el primer pintado");
+check(html.includes('class="goal-name"') && html.includes('class="goal-left"')
+  && !html.includes("goal-phase") && !html.includes("Próximo hito"),
+  "La cuenta atrás es solo nombre de carrera y cuánto falta");
+check(html.indexOf('id="view-hoy"') < html.indexOf('id="preds"')
+  && html.indexOf('id="preds"') < html.indexOf('id="view-graficas"'),
+  "Las predicciones viven en Hoy, no en Perfil");
+check(html.includes('data-chart-id="historico"') && html.includes("function loadRacePrep")
+  && html.includes('id="prepNotes"') && html.includes("'/api/race-prep/notes'"),
+  "Falta la tarjeta de histórico con notas editables en Gráficas");
 
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),

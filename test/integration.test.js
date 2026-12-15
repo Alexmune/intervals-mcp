@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.49.0");
+  assert.equal(h.version, "7.50.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -94,10 +94,10 @@ test("health y autenticación", async () => {
   await probe.text();
 });
 
-test("tools/list expone 33 herramientas y el conteo anunciado coincide", async () => {
+test("tools/list expone 34 herramientas y el conteo anunciado coincide", async () => {
   const { body } = await rpc("tools/list");
   const names = body.result.tools.map(t => t.name);
-  assert.equal(names.length, 33);
+  assert.equal(names.length, 34);
   // El log de arranque y /health anuncian el conteo dinámico: debe coincidir
   // con tools/list para que no vuelva a desincronizarse al añadir herramientas.
   for (let i = 0; i < 20 && !/herramientas/.test(startupLog); i++)
@@ -637,10 +637,11 @@ test("Garmin: Body Battery al despertar distinto del actual y sueño 7h59m -> 8h
   } finally { child2.kill(); garminMock.close(); }
 });
 
-test("v7.32: predicciones en Perfil, sin molestias, natación en min/100m y formulario por deporte", async () => {
+test("v7.32/v7.50: predicciones en Hoy, sin molestias, natación en min/100m y formulario por deporte", async () => {
   const page = await (await fetch(`${base}/app`)).text();
-  assert.ok(page.indexOf('id="view-perfil"') < page.indexOf('id="preds"'), "predicciones dentro de Perfil");
-  assert.ok(page.indexOf('id="preds"') > page.indexOf('id="view-hoy"'), "predicciones ya no en Hoy");
+  assert.ok(page.indexOf('id="view-hoy"') < page.indexOf('id="preds"')
+    && page.indexOf('id="preds"') < page.indexOf('id="view-graficas"'), "predicciones dentro de Hoy (v7.50)");
+  assert.ok(page.includes('data-home-id="predicciones"'), "predicciones configurables con el ⚙ de Hoy");
   assert.ok(!page.includes("Molestias registradas"), "sección de molestias retirada de la vista");
   assert.ok(page.includes("Mona Sans"), "tipografía Mona Sans");
   const d = await (await fetch(`${base}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
@@ -845,9 +846,9 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
     // = 2 x (0.002 + 0.002 + 0.0005) = 0.009 USD
     assert.ok(Math.abs(d1.spend.usd - 0.009) < 0.0005, `gasto inesperado: ${d1.spend.usd}`);
     assert.equal(d1.spend.paused, false);
-    // La petición llevaba las 33 herramientas + web_search, contexto y caché
+    // La petición llevaba las 34 herramientas + web_search, contexto y caché
     const first = anthropicRequests[0];
-    assert.equal(first.tools.length, 34);
+    assert.equal(first.tools.length, 35);
     assert.ok(first.tools.some(t => t.name === "web_search" && t.type.startsWith("web_search_")));
     assert.ok(first.tools.some(t => t.name === "create_events" && t.input_schema.properties.events));
     assert.match(JSON.stringify(first.system), /Regla genérica/);
@@ -1170,7 +1171,7 @@ test("app: ida y vuelta formato intervals — series 5→4 y cambio de ritmo", a
   assert.equal(again.event.blocks[1].work.pace, "4:00");
 });
 
-test("v7.44/v7.45: riesgo interpretado, deuda de sueño, objetivos, calculadora y modo carrera", async () => {
+test("v7.44/v7.45/v7.50: riesgo interpretado, deuda de sueño, objetivos compactos y modo carrera", async () => {
   const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
   // Insights: panel de riesgo interpretado y noches para deuda.
   const ins = await (await fetch(`${base}/api/insights`, { headers: auth })).json();
@@ -1188,7 +1189,7 @@ test("v7.44/v7.45: riesgo interpretado, deuda de sueño, objetivos, calculadora 
       peso_kg: "70" } }) });
   assert.equal(prof.status, 200);
   const dash = await (await fetch(`${base}/api/dashboard`, { headers: auth })).json();
-  assert.ok(dash.goals.some(g => g.source === "perfil" && g.days === 35 && g.phase));
+  assert.ok(dash.goals.some(g => g.source === "perfil" && g.days === 35 && !("phase" in g) && !("next_milestone" in g)), "cuenta atrás solo nombre y cuánto falta");
   assert.ok(dash.goals.some(g => g.source === "calendario" && g.days === 21));
   assert.equal(dash.compare_activities, undefined, "comparador retirado en v7.45");
   assert.equal(dash.updated.garmin_status, "sin_clave", "sin clave de Garmin se dice, no se inventa");
@@ -1196,17 +1197,10 @@ test("v7.44/v7.45: riesgo interpretado, deuda de sueño, objetivos, calculadora 
   assert.ok(Math.abs(Date.now() - Date.parse(dash.updated.intervals_at)) < 60000,
     "intervals_at reciente tras cargar el dashboard");
 
-  // Calculadora de nutrición: 21,1 km a 5:00/km, geles de 25 g.
-  const calc = await (await fetch(`${base}/api/fueling-calc`, { method: "POST", headers: auth,
-    body: JSON.stringify({ distance_km: 21.1, pace: "5:00", temperature_c: 20,
-      weight_kg: 70, gel_carbs_g: 25, sodium_per_tablet_mg: 350 }) })).json();
-  assert.equal(calc.duration_mins, 106);
-  assert.deepEqual(calc.carbs_g_per_hour, [50, 85]);
-  assert.ok(calc.gels[0] >= 3 && calc.gels[1] > calc.gels[0]);
-  assert.ok(calc.salt_tablets[1] >= calc.salt_tablets[0]);
-  const badCalc = await fetch(`${base}/api/fueling-calc`, { method: "POST", headers: auth,
-    body: JSON.stringify({ distance_km: 10 }) });
-  assert.equal(badCalc.status, 400);
+  // Calculadora retirada en v7.50: el entrenador calcula con get_fueling_plan.
+  const calc = await fetch(`${base}/api/fueling-calc`, { method: "POST", headers: auth,
+    body: JSON.stringify({ distance_km: 21.1, pace: "5:00" }) });
+  assert.equal(calc.status, 404, "endpoint de calculadora retirado");
 
   // Modo carrera: se guarda como RACE_A con estrategia tras los bloques.
   const blocks = [
@@ -1257,13 +1251,14 @@ test("v7.44/v7.45: riesgo interpretado, deuda de sueño, objetivos, calculadora 
   // La página lleva todas las utilidades.
   const page = await (await fetch(`${base}/app`)).text();
   for (const needle of ['data-chart-id="riesgo"', 'data-chart-id="deuda-sueno"',
-    'id="goalsCard"', 'id="fcCalc"', "evRaceMode", "Modo carrera",
+    'id="goalsCard"', "evRaceMode", "Modo carrera",
     "function freshnessState", "function riskMetric", "Frescura <b>",
     "Carga variada, con días fáciles", "new-event-btn", 'id="updatedAt"',
     "function renderUpdated", "Garmin actualizado", "Garmin no respondió",
     "Intervals actualizado", "'CTL · ATL · TSB'"])
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
-  for (const gone of ['data-chart-id="eficiencia"', 'id="compareBox"',
+  for (const gone of ['data-chart-id="eficiencia"', 'id="compareBox"', 'id="fcCalc"',
+    "Calculadora de nutrición de carrera", "function runFuelingCalc",
     "<h2>Eficiencia aeróbica histórica</h2>", "<h2>Comparador de entrenos</h2>",
     "riskMetric('Frescura'", "'CTL · ATL · Estado de frescura'",
     "'<span class=\"chip\">TSB <b>'"])
@@ -1430,4 +1425,64 @@ test("v7.49: perfil deduplicado con migración, Garmin y fechas en español", as
   for (const needle of ["profile-auto", "function autoSizeProfileField",
     "function autoSizeProfileForm", "garminProfileRows", "Sin datos de Garmin"])
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
+});
+
+test("v7.50: engranaje al abrir, cuenta atrás corta e histórico de preparación", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const page = await (await fetch(`${base}/app`)).text();
+  // Causa raíz del engranaje intermitente: el estado inicial ya es Hoy y el
+  // botón nace visible, sin esperar a tocar una pestaña (showView).
+  assert.ok(page.includes('<body data-view="hoy">'), "body nace en la vista Hoy");
+  assert.ok(!/<button id="cfgBtn"[^>]*hidden/.test(page), "el ⚙ nace visible en Hoy");
+  assert.ok(page.includes('data-chart-id="historico"') && page.includes("function loadRacePrep"),
+    "tarjeta de histórico en Gráficas");
+  assert.ok(!page.includes("goal-phase") || !page.includes("g.phase"),
+    "la cuenta atrás no muestra fase ni hitos");
+
+  // Nombre corto: la parrafada del perfil se queda en nombre de carrera.
+  await fetch(`${base}/api/profile`, { method: "POST", headers: auth,
+    body: JSON.stringify({ profile: {
+      objetivos_temporada: `Carrera larga de ejemplo con su pareja, ${day(40)} (extra, no principal; bloque específico antes)` } }) });
+  const dash = await (await fetch(`${base}/api/dashboard`, { headers: auth })).json();
+  const goal = dash.goals.find(g => g.days === 40);
+  assert.ok(goal, `objetivo a 40 días: ${JSON.stringify(dash.goals)}`);
+  assert.equal(goal.name, "Carrera larga de ejemplo con su pareja");
+  assert.ok(!("phase" in goal) && !("next_milestone" in goal));
+
+  // Histórico: maratón de ejemplo hace 30 días con preparación previa.
+  const mk = (id, off, name, km, secs, load, rpe = 5) => ({
+    id, name, type: "Run", start_date_local: `${day(off)}T09:00:00`,
+    distance: km * 1000, moving_time: secs, elapsed_time: secs,
+    average_speed: km * 1000 / secs, average_heartrate: 150, max_heartrate: 175,
+    icu_training_load: load, icu_rpe: rpe, description: "" });
+  mock.state.activities.push(
+    mk("prep-long-1", -80, "Tirada larga de ejemplo", 28, 8400, 160, 7),
+    mk("prep-quality-1", -75, "Series de ejemplo", 12, 3300, 90, 8),
+    mk("prep-long-2", -52, "Tirada larga de ejemplo", 32, 9600, 185, 7),
+    mk("prep-race", -30, "Maratón de ejemplo", 42.2, 10800, 240, 10));
+  const prep = await (await fetch(`${base}/api/race-prep`, { headers: auth })).json();
+  assert.equal(prep.summary.race_date, day(-30), "por defecto el maratón más reciente");
+  assert.equal(prep.summary.race.km, 42.2);
+  assert.equal(prep.summary.weekly.length, 18);
+  assert.ok(prep.summary.totals.km >= 72, `km de preparación: ${prep.summary.totals.km}`);
+  assert.ok(prep.summary.long_runs.some(x => x.km === 32), "tiradas largas del histórico");
+  assert.ok(prep.summary.peak_week.km > 0 && prep.summary.taper.last_3_weeks_km.length === 3);
+  assert.ok(prep.candidates.some(c => c.date === day(-30)));
+
+  // Notas editables: se guardan fuera del repo y las lee la herramienta.
+  const save = await fetch(`${base}/api/race-prep/notes`, { method: "POST", headers: auth,
+    body: JSON.stringify({ date: day(-30), notes: "Lección de ejemplo: repetir la progresión." }) });
+  assert.equal(save.status, 200);
+  const prep2 = await (await fetch(`${base}/api/race-prep`, { headers: auth })).json();
+  assert.match(prep2.note, /Lección de ejemplo/);
+  const badNote = await fetch(`${base}/api/race-prep/notes`, { method: "POST", headers: auth,
+    body: JSON.stringify({ date: "no-es-fecha", notes: "x" }) });
+  assert.equal(badNote.status, 400);
+
+  const tool = await callTool("get_race_prep_history", {});
+  assert.match(tool.text, /Histórico de preparación/);
+  assert.match(tool.text, /Maratón de ejemplo/);
+  assert.match(tool.text, /Semana pico/);
+  assert.match(tool.text, /Lección de ejemplo/);
+  assert.match(tool.text, /Tenlo en cuenta al planificar/);
 });
