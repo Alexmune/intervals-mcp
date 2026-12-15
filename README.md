@@ -63,6 +63,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.41.0
+
+- El engranaje ⚙ de configuración de Gráficas sube a la cabecera, alineado con el título, y solo se ve en esa pestaña: se recupera la fila que ocupaba sobre la primera gráfica.
+- Detalle de tirada larga de running (≥90 min o ≥15 km) con tarjeta propia: deriva cardiaca calculada de los streams (eficiencia ritmo/FC de la primera mitad frente a la segunda, con ritmo ajustado por pendiente) en porcentaje, con interpretación breve y botón «?» que explica qué es y qué supone alta o baja. Si no se puede calcular con fiabilidad (sin FC, cinta o pausas largas) se dice en vez de inventar un número.
+- En esa misma tarjeta, la nutrición registrada de la sesión: número de geles y gramos de HC por gel y en total, pastillas de sal y, si constan, líquidos, sodio y molestias GI, leídos del registro `[fuel]` del día (el de esa actividad si consta; si no, el del día sin actividad asociada, p. ej. de `log_fueling`). Sin registro se muestra «Sin registrar», con acceso al formulario post-entreno cuando está pendiente.
+
 ## Novedades v7.40.0
 
 - El botón «?» de cada gráfica ya no se solapa con los valores de la derecha (ritmo, FC, cadencia…): la cabecera de cada gráfica reserva hueco real para el botón y nada puede quedar debajo.

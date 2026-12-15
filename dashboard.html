@@ -151,7 +151,7 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 .cal-plan{border:1px dashed #38bdf866;background:#38bdf812;color:#bae6fd}
 .zone-row{margin:12px 0}.zone-track{height:11px;background:#ffffff0d;border-radius:99px;overflow:hidden}
 .zone-fill{height:100%;border-radius:99px;transition:width .8s var(--ease)}
-#cfgBtn{width:48px;height:48px;padding:0;border-radius:16px;font-size:20px;background:#ffffff0a;color:var(--txt);
+#cfgBtn{flex:0 0 auto;align-self:center;width:48px;height:48px;padding:0;border-radius:16px;font-size:20px;background:#ffffff0a;color:var(--txt);
  border:1px solid var(--line2);box-shadow:none}
 .chart-note{display:flex;gap:8px 18px;flex-wrap:wrap;margin:0 0 10px;font-size:12.5px;color:var(--mut)}
 .chart-note b{color:var(--txt);font-variant-numeric:tabular-nums}
@@ -554,7 +554,7 @@ body.detail-on{overflow:hidden}
 <div class="row"><input id="tok" type="password" placeholder="Token" style="flex:1"><button id="go">Entrar</button></div>
 <p id="lerr" class="err"></p></div>
 <div id="app" hidden>
-<header><div><div class="eyebrow">Entrenamiento</div><h1>Tu panel</h1></div></header>
+<header><div><div class="eyebrow">Entrenamiento</div><h1>Tu panel</h1></div><button id="cfgBtn" title="Configurar gráficas" aria-label="Configurar gráficas" hidden>⚙️</button></header>
 <nav><div class="inner">
 <button data-view="hoy" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Hoy</span></button><button data-view="graficas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Gráficas</span></button>
 <button data-view="entrenos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17c3-1 4-7 8-7 3 0 3 4 8 3"/><path d="M4 21h16"/></svg><span>Entrenos</span></button><button data-view="calendario"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Calendario</span></button><button data-view="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg><span>Chat</span></button><button data-view="perfil"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg><span>Perfil</span></button>
@@ -566,7 +566,6 @@ body.detail-on{overflow:hidden}
 <section class="card" id="review" hidden style="border-color:var(--acc)"></section>
 </div>
 <div class="view" id="view-graficas">
-<div style="text-align:right"><button id="cfgBtn" title="Configurar gráficas" style="padding:6px 12px;font-size:20px;background:#1a2432;border:1px solid var(--line);border-radius:12px">⚙️</button></div>
 <section class="card" id="cfgCard" hidden><h2>Configurar gráficas</h2>
 <p class="sub" style="margin:0 0 8px">Marca cuáles se ven y usa las flechas para cambiar su orden.</p><div id="cfgPanel"></div></section>
 <section class="card" data-chart-id="hrv-sueno" data-help="hrv-sueno"><h2>HRV y sueño · 7 días</h2><div id="ch1"></div></section>
@@ -712,6 +711,7 @@ const HELP={
  'cadencia':['Cadencia','<p>Pasos por minuto al correr. No hay un número ideal para todo el mundo; depende de ritmo, zancada y contexto.</p><ul><li><b>Más alta:</b> pasos más cortos y frecuentes.</li><li><b>Más baja:</b> zancada más larga.</li><li><b>Qué mirar:</b> cambios a igual ritmo y si se mantiene al fatigarte.</li></ul>'],
  'altitud':['Altitud','<p>Perfil de altura del recorrido. Explica cambios de ritmo y frecuencia cardiaca en subidas y bajadas.</p><ul><li><b>Subida:</b> normal ir más lento con FC más alta.</li><li><b>Bajada:</b> ritmo más rápido, con más impacto muscular.</li><li><b>Qué mirar:</b> desnivel total y dónde se concentran las cuestas.</li></ul>'],
  'zonas-detalle':['Tiempo en zonas de FC','<p>Minutos y porcentaje de esta sesión en cada zona de frecuencia cardiaca.</p><ul><li><b>Z1–Z2:</b> trabajo suave y aeróbico.</li><li><b>Z3:</b> intensidad media sostenida.</li><li><b>Z4–Z5:</b> esfuerzo alto o muy alto.</li><li><b>Qué mirar:</b> si el reparto coincide con el objetivo de la sesión.</li></ul>'],
+ 'deriva':['Deriva cardiaca','<p>También llamada desacoplamiento aeróbico. Compara tu eficiencia ritmo/frecuencia cardiaca de la primera mitad de la tirada con la segunda: si en la segunda necesitas más pulsaciones para el mismo ritmo (ajustado por pendiente), hay deriva.</p><ul><li><b>Menos del 5 %:</b> buena señal, base aeróbica sólida a ese ritmo.</li><li><b>5–8 %:</b> deriva moderada, habitual con calor o fatiga acumulada.</li><li><b>Más del 8 %:</b> deriva alta; puede influir calor, deshidratación, fatiga o un ritmo por encima de tu nivel aeróbico.</li><li><b>Qué mirar:</b> la tendencia entre tiradas parecidas, no una sesión aislada.</li></ul>'],
  'ruta':['Mapa del recorrido','<p>Trazado GPS de la actividad. Sirve para ubicar dónde ocurrieron cambios de ritmo, FC o altitud.</p><ul><li><b>Saltos o cortes:</b> pueden deberse a pérdida de señal GPS.</li></ul>'],
 };
 function helpBtn(key){return HELP[key]?'<button type="button" class="help-btn" data-help="'+key+'" aria-label="Explicación: '+esc(HELP[key][0])+'" title="Qué significa">?</button>':''}
@@ -1230,6 +1230,32 @@ $('detailBack').onclick=closeDetail;
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&!$('detailOverlay').hidden&&!$('helpSheet').classList.contains('on'))closeDetail();
 });
+function longRunHtml(lr){
+ if(!lr)return '';
+ const dec=lr.decoupling,f=lr.fueling;
+ const decTxt=dec
+  ?'<div class="chart-stats" style="justify-content:flex-start"><div><b>'+String(dec.pct).replace('.',',')+' <small>%</small></b><span>Deriva cardiaca</span></div></div>'
+   +'<p class="sub" style="margin:4px 0 0">'+(dec.pct<5?'Buena señal: eficiencia estable en la segunda mitad.':dec.pct<8?'Deriva moderada en la segunda mitad.':'Deriva alta en la segunda mitad.')
+   +' Primera mitad '+esc(dec.first_pace)+' @ '+dec.first_hr+' ppm · Segunda '+esc(dec.second_pace)+' @ '+dec.second_hr+' ppm.</p>'
+  :'<p class="sub" style="margin:0"><b>Deriva cardiaca:</b> '+esc(lr.decoupling_reason||'No se pudo calcular.')+'</p>';
+ let fuelTxt;
+ if(f){
+  const bits=[];
+  if(f.gels!=null)bits.push('Geles: <b>'+f.gels+(f.gel_carbs_g!=null?' × '+f.gel_carbs_g+' g HC':'')+'</b>'+(f.carbs_g?' ('+f.carbs_g+' g HC total)':''));
+  else if(f.carbs_g)bits.push('Hidratos: <b>'+f.carbs_g+' g HC</b>');
+  if(f.salt_tablets!=null)bits.push('Pastillas de sal: <b>'+f.salt_tablets+'</b>');
+  if(f.fluids_ml!=null)bits.push('Líquidos: <b>'+f.fluids_ml+' ml</b>');
+  if(f.sodium_mg!=null)bits.push('Sodio: <b>'+f.sodium_mg+' mg</b>');
+  if(f.gi_issues!=null)bits.push('Molestias GI: <b>'+f.gi_issues+'/10</b>');
+  fuelTxt='<p class="sub" style="margin:8px 0 0">Nutrición: '+(bits.length?bits.join(' · '):'registrada sin detalle')
+   +(f.note?' · '+esc(cap(f.note)):'')+'</p>';
+ }else{
+  fuelTxt='<p class="sub" style="margin:8px 0 0">Nutrición: <b>Sin registrar</b> (geles y pastillas de sal).</p>'
+   +(!$('review').hidden?'<button type="button" class="ghost" id="gotoReview" style="margin-top:8px">Ir al formulario post-entreno</button>':'');
+ }
+ return '<div class="chart-block has-help long-run">'+helpBtn('deriva')
+  +'<div class="chart-head"><h3>Tirada larga</h3></div>'+decTxt+fuelTxt+'</div>';
+}
 async function detail(id){
  openDetailOverlay();
  $('dtitle').textContent='Entrenamiento';
@@ -1252,6 +1278,7 @@ async function detail(id){
  let h='<div class="detail-head"><div><div class="eyebrow">'+esc(typeEs(f.type))+(date?' · '+esc(date):'')+'</div>'
   +'<div class="detail-title">'+esc(f.name||id)+'</div></div></div>'
   +'<div class="metric-grid">'+metrics.slice(0,6).map((m,i)=>'<div class="metric" style="border-top-color:'+['#34d399','#38bdf8','#38bdf8','#fb7185','#fb7185','#fbbf24','#c084fc','#34d399'][i%8]+'"><span>'+m[0]+'</span><b>'+m[1]+' '+m[2]+'</b></div>').join('')+'</div>'
+  +longRunHtml(d.long_run)
   +'<div id="dmap"></div><div id="dcharts"></div>';
  if(d.zones?.some(z=>z.secs>0)){const zt=d.zones.reduce((a,z)=>a+z.secs,0);
   h+='<div class="chart-block has-help">'+helpBtn('zonas-detalle')+'<div class="chart-head"><h3>Tiempo en zonas de FC</h3></div>'
@@ -1260,6 +1287,7 @@ async function detail(id){
   d.intervals.map(x=>[esc(cap(x.type||'—')),x.distance?(swim?Math.round(x.distance)+' m':(x.distance/1000).toFixed(2)+' km'):'—',x.moving_time?durFmt(x.moving_time):'—',
    x.average_speed?paceFmt((swim?100:1000)/x.average_speed,swim):'—',x.average_heartrate?Math.round(x.average_heartrate):'—']))+'</div>';
  $('dbody').innerHTML=h;$('detailOverlay').scrollTop=0;
+ const gr=$('gotoReview');if(gr)gr.onclick=()=>{closeDetail();showView('hoy');$('review').scrollIntoView({behavior:'smooth'})};
  if(!d.streams)return;
  const pts=d.streams.points,xl=pts.map(p=>p.km!=null?p.km.toFixed(1)+' km':Math.round(p.t/60)+' min');
  const gps=strength?[]:pts.filter(p=>p.lat!=null&&p.lng!=null);
@@ -1369,7 +1397,7 @@ $('cnext').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMon
 $('ctoday').onclick=()=>{calState.cursor=new Date();loadCal()};
 $('go').onclick=()=>{localStorage.setItem('panel_token',$('tok').value.trim());load()};
 $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
-function showView(v){document.body.classList.toggle('chat-on',v==='chat');
+function showView(v){document.body.classList.toggle('chat-on',v==='chat');$('cfgBtn').hidden=v!=='graficas';
  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}

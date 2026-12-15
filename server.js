@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.40.0";
+const VERSION    = "7.41.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3765,6 +3765,39 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
       streams = { points: pts, types: st.types, gps_points: st.latlng?.length || 0 };
     }
     const ivList = toArray(iv, "icu_intervals").length ? toArray(iv, "icu_intervals") : toArray(iv, "intervals");
+    // Tirada larga de running (≥90 min o ≥15 km, mismo criterio que el
+    // formulario post-entreno): deriva cardiaca calculada de los streams y
+    // nutrición registrada ([fuel] del día, la de esta actividad si consta).
+    let longRun = null;
+    if (isRun(a) && ((a.moving_time || 0) >= 5400 || (a.distance || 0) >= 15000)) {
+      let decoupling = null, reason = null;
+      if (a.trainer || a.type === "VirtualRun") reason = "Sesión en cinta: la deriva no es comparable con la de exterior.";
+      else if (!st || !st.hr?.some(v => v > 60)) reason = "Sin datos de frecuencia cardiaca para calcularla.";
+      else if (a.elapsed_time && a.moving_time && a.elapsed_time > a.moving_time * 1.15)
+        reason = "Pausas largas durante la sesión: el cálculo no sería fiable.";
+      else {
+        const dec = computeDecoupling({ ...st, vel: gapVelocity(st.vel, st.dist, st.alt) });
+        if (dec) decoupling = {
+          pct: Math.round(dec.decoupling * 10) / 10,
+          first_pace: dec.first.pace, first_hr: dec.first.hr,
+          second_pace: dec.second.pace, second_hr: dec.second.hr,
+        };
+        else reason = "Datos insuficientes para calcularla con fiabilidad.";
+      }
+      const date = actDate(a);
+      let fueling = null;
+      if (date) {
+        const wl = toArray(await callIntervals(
+          `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: date, newest: date })}`)
+          .catch(() => []), "wellness");
+        const records = parseFuelRecords(wl);
+        // Manda el registro de esta actividad; si no hay, el del día sin
+        // actividad asociada (p. ej. log_fueling sin activity_id).
+        fueling = records.filter(r => r.activity_id === id).at(-1)
+          || records.filter(r => !r.activity_id).at(-1) || null;
+      }
+      longRun = { decoupling, decoupling_reason: reason, fueling };
+    }
     const upper = await getHrZoneUpper().catch(() => null);
     let zones = null;
     if (st && st.hr.length && upper) {
@@ -3776,7 +3809,7 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
       }
       zones = secs.map((v, i) => ({ zone: i + 1, secs: Math.round(v), upper: upper[i] }));
     }
-    res.json({ id, fields, streams, zones,
+    res.json({ id, fields, streams, zones, long_run: longRun,
       intervals: ivList.map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (v == null || typeof v !== "object") o[k] = v; return o; }) });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
