@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.46.0");
+  assert.equal(h.version, "7.47.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1266,4 +1266,52 @@ test("v7.44/v7.45: riesgo interpretado, deuda de sueño, objetivos, calculadora 
     "riskMetric('Frescura'", "'CTL · ATL · Estado de frescura'",
     "'<span class=\"chip\">TSB <b>'"])
     assert.ok(!page.includes(gone), `debe desaparecer ${gone} en v7.45`);
+});
+
+test("v7.47: registrar molestia desde la app en la persistencia [pain]", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const body = { date: day(0), zone: "Zona de ejemplo", intensity: 3,
+    moment: "al_levantarse", note: "Registro desde la app" };
+
+  const noAuth = await fetch(`${base}/api/pain`, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  assert.equal(noAuth.status, 401);
+
+  for (const bad of [{ ...body, zone: "x" }, { ...body, intensity: 11 },
+    { ...body, intensity: "" }, { ...body, moment: "inventado" },
+    { ...body, date: "2026-02-31" }]) {
+    const r = await fetch(`${base}/api/pain`, { method: "POST", headers: auth,
+      body: JSON.stringify(bad) });
+    assert.equal(r.status, 400, `debe rechazar ${JSON.stringify(bad)}`);
+    assert.ok((await r.json()).error);
+  }
+
+  const savedRes = await fetch(`${base}/api/pain`, { method: "POST", headers: auth,
+    body: JSON.stringify(body) });
+  assert.equal(savedRes.status, 200);
+  const saved = await savedRes.json();
+  assert.equal(saved.ok, true);
+  assert.equal(saved.zone, "zona_de_ejemplo");
+  assert.equal(saved.duplicate, false);
+  const wellness = mock.state.wellness.find(w => w.id === day(0));
+  assert.match(wellness.comments,
+    /\[pain\] zone=zona_de_ejemplo intensity=3 moment=al_levantarse note="Registro desde la app"/);
+
+  const dupRes = await fetch(`${base}/api/pain`, { method: "POST", headers: auth,
+    body: JSON.stringify(body) });
+  assert.equal(dupRes.status, 200);
+  assert.equal((await dupRes.json()).duplicate, true);
+  assert.equal(wellness.comments.split("zone=zona_de_ejemplo").length - 1, 1,
+    "sin duplicados exactos");
+
+  const ins = await (await fetch(`${base}/api/insights`, { headers: auth })).json();
+  const zone = ins.risk_panel.pain_zones.find(z => z.zone === "zona_de_ejemplo");
+  assert.ok(zone, "la molestia registrada aparece en el panel de riesgo");
+  assert.equal(zone.max, 3);
+
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ["＋ Registrar molestia", 'class="risk-pain-list"',
+    "function openPainSheet", "data-pain-intensity", "'/api/pain'",
+    "Otra zona (escribir)"])
+    assert.ok(page.includes(needle), `falta ${needle} en la app`);
 });
