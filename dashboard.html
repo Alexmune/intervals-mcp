@@ -180,6 +180,18 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 .zone-detail .ztrack i{display:block;height:100%;border-radius:99px}
 .zone-detail .zval{font-variant-numeric:tabular-nums;color:var(--mut);white-space:nowrap}
 .zone-detail .zval b{color:var(--txt)}
+.adh-bars{display:flex;align-items:flex-end;gap:5px;height:120px;border-bottom:1px solid var(--line2);margin-top:8px}
+.adh-bar{flex:1;height:100%;min-height:44px;padding:0;gap:0;align-items:stretch;border-radius:8px 8px 0 0;background:transparent;border:1px solid transparent;box-shadow:none;display:flex;flex-direction:column-reverse;justify-content:flex-start;overflow:hidden}
+.adh-bar:hover{filter:none;background:#ffffff08}
+.adh-bar.on{border-color:var(--acc);background:#38bdf814}
+.adh-bar i{display:block;width:100%;flex:0 0 auto}
+.adh-x{display:flex;gap:5px;margin-top:6px}
+.adh-x span{flex:1;text-align:center;font-size:10.5px;color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.adh-detail{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:16px;background:#ffffff05}
+.adh-detail h4{margin:0 0 8px;font-size:14px}
+.adh-sess{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:13px;min-width:0}
+.adh-sess span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adh-sess b{white-space:nowrap;font-variant-numeric:tabular-nums}
 .metric{border-top:3px solid var(--line2)}
 @media(max-width:640px){
  header{padding:24px 18px 10px}h1{font-size:27px}.eyebrow{margin-bottom:4px}
@@ -755,6 +767,7 @@ body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]
 <section class="card" data-chart-id="hrv-sueno" data-help="hrv-sueno"><h2>HRV y sueño · 7 días</h2><div id="ch1"></div></section>
 <section class="card" data-chart-id="forma" data-help="forma"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
 <section class="card" data-chart-id="riesgo" data-help="riesgo"><h2>Carga y riesgo</h2><div id="riskPanel"><p class="sub">Calculando…</p></div></section>
+<section class="card" data-chart-id="adherencia" data-help="adherencia"><h2>Adherencia al plan · 8 semanas</h2><div id="adherence"><p class="sub">Calculando…</p></div></section>
 <section class="card" data-chart-id="volumen" data-help="volumen"><h2>Volumen semanal</h2><div id="ch3"></div></section>
 <section class="card" data-chart-id="zonas" data-help="zonas"><h2>Zonas de FC por semana</h2><div id="zoneWeeks"></div></section>
 <section class="card" data-chart-id="fc-reposo" data-help="fc-reposo"><h2>FC en reposo · 7 días</h2><div id="resting"></div></section>
@@ -901,6 +914,7 @@ const HELP={
  'historico':['Histórico de preparación','<p>Cómo preparaste una carrera pasada: volumen semanal, tiradas largas, sesiones de calidad, semana pico, taper y resultado, calculado desde tus entrenamientos.</p><ul><li><b>Qué mirar:</b> la progresión de km por semana y la semana pico frente a tu preparación actual.</li><li><b>Notas:</b> apunta qué funcionó; tu entrenador las lee y las tiene en cuenta al planificar, sobre todo en bloque de maratón.</li></ul>'],
  'objetivos':['Cuenta atrás de objetivos','<p>Solo el nombre de cada carrera u objetivo y cuánto falta, desde tu perfil y las carreras del calendario.</p><ul><li><b>Qué mirar:</b> si un objetivo no aparece, añade su fecha en tu perfil o crea la carrera en el calendario.</li></ul>'],
  'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza carga, descanso y molestias registradas. No diagnostica: sirve para decidir si conviene vigilar o suavizar.</p><ul><li><b>Puntos de factores:</b> suma de señales; 0 sin factores, menos de 1,5 factores leves, de 1,5 a menos de 3 ámbar y 3 o más rojo.</li><li><b>Monotonía:</b> variedad de la carga diaria. Hasta 1,5 bien; 1,5–2 atención; más de 2 alto, faltan días fáciles reales.</li><li><b>Tensión:</b> carga de 7 días × monotonía. No tiene un límite universal: se interpreta frente a tu semana anterior; subir más del 30 % suma riesgo.</li><li><b>Carga 7 días:</b> suma de carga de la semana. Tampoco hay un máximo universal; importa el salto frente a la semana anterior.</li><li><b>Sin descanso:</b> días seguidos con actividad. Hasta 6 bien; 7–9 atención; 10 o más alto.</li><li><b>Tirada larga:</b> su peso en el volumen semanal. Hasta el 30 % bien; 30–40 % atención; más del 40 % alto.</li><li><b>Molestias:</b> máximo registrado en 28 días. 0–2 bien; 3–4 leve; 5–6 atención; 7–10 alto.</li></ul>'],
+ 'adherencia':['Adherencia al plan','<p>Cuánto del plan se cumple, semana a semana. Solo cuentan las sesiones ya vencidas.</p><ul><li><b>Cumplida:</b> hecha y parecida a lo planificado.</li><li><b>Modificada:</b> hecha, pero con más de un 25 % de desvío en distancia o duración, o sustituida por otra sesión ese día.</li><li><b>Saltada:</b> vencida sin actividad que la cubra.</li><li><b>Hoy y futuras:</b> pendientes, no penalizan. Los días de descanso tampoco.</li><li><b>Porcentaje:</b> sesiones hechas (cumplidas y modificadas) entre planificadas vencidas. La carga real incluye también lo no planificado.</li></ul>'],
  'deuda-sueno':['Deuda de sueño','<p>Diferencia acumulada entre lo dormido y tu objetivo en los últimos 7 días con registro. Dormir de más un día compensa solo en parte.</p><ul><li><b>Deuda pequeña:</b> semana razonable.</li><li><b>Deuda creciente:</b> adelanta la hora de acostarte unos días.</li><li><b>Qué mirar:</b> la media y la regularidad, no una noche.</li></ul>'],
  'modo-carrera':['Modo carrera','<p>Guarda el evento como carrera en Intervals y genera parciales por tramo, puntos de gel y checklist del día D.</p><ul><li><b>Salida controlada:</b> primer tramo algo más lento que el objetivo.</li><li><b>Geles:</b> repartidos según hidratos por hora.</li><li><b>Qué mirar:</b> el objetivo manda sobre el parcial si las sensaciones dicen otra cosa.</li></ul>'],
  'ruta':['Mapa del recorrido','<p>Trazado GPS de la actividad. Sirve para ubicar dónde ocurrieron cambios de ritmo, FC o altitud.</p><ul><li><b>Saltos o cortes:</b> pueden deberse a pérdida de señal GPS.</li></ul>'],
@@ -1696,6 +1710,53 @@ $('painBackdrop').onclick=()=>showPainSheet(false);
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&$('painSheet').classList.contains('on'))showPainSheet(false);
 });
+function renderAdherence(ad){
+ const box=$('adherence');if(!box)return;
+ if(!ad||!ad.weeks){box.innerHTML='<p class="sub">Sin datos de plan todavía.</p>';return}
+ const weeks=ad.weeks,sum=ad.summary||{};
+ if(!sum.planned){box.innerHTML='<p class="sub">Sin sesiones planificadas vencidas en 8 semanas. Cuando el plan tenga sesiones pasadas, aquí verás cuánto se cumple.</p>';return}
+ const colors={done:'#41c77d',modified:'#e0a83c',missed:'#f26d6d'};
+ const weekName=w=>cap(new Date(w+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short'}));
+ box.innerHTML='<div class="chart-note"><span>8 semanas <b>'+sum.adherence_pct+'%</b></span>'
+  +'<span>Cumplidas <b>'+sum.done+'</b></span><span>Modificadas <b>'+sum.modified+'</b></span>'
+  +'<span>Saltadas <b>'+sum.missed+'</b></span>'
+  +'<span>Carga <b>'+sum.actual_load+' / '+sum.planned_load+'</b></span></div>'
+  +'<div class="axis-label">Sesiones por semana</div>'
+  +'<div class="adh-bars">'
+  +weeks.map((w,i)=>{
+    const tot=Math.max(w.planned,1);
+    const seg=(n,c)=>n>0?'<i style="height:'+(n/tot*100)+'%;background:'+c+'"></i>':'';
+    return '<button type="button" class="adh-bar'+(i===weeks.length-1?' on':'')+'" data-adh-week="'+i+'" '
+     +'aria-label="Semana del '+esc(weekName(w.week))+(w.adherence_pct!=null?', '+w.adherence_pct+'% de adherencia':', sin plan')+'">'
+     +(w.planned?seg(w.done,colors.done)+seg(w.modified,colors.modified)+seg(w.missed,colors.missed)
+       :'<i style="height:4%;background:#ffffff22"></i>')
+     +'</button>'}).join('')
+  +'</div><div class="adh-x">'+weeks.map(w=>'<span>'+esc(w.week.slice(5))+'</span>').join('')+'</div>'
+  +'<p class="sub" style="margin:8px 0 0">Semana (lunes) · Toca una barra para el detalle · '
+  +'<span style="color:'+colors.done+'">Cumplida</span> '
+  +'<span style="color:'+colors.modified+'">Modificada</span> '
+  +'<span style="color:'+colors.missed+'">Saltada</span></p>'
+  +'<div class="adh-detail" id="adhDetail"></div>';
+ const statusTxt={cumplida:'✓ Cumplida',modificada:'◐ Modificada',saltada:'✕ Saltada',pendiente:'Pendiente'};
+ const showWeek=i=>{
+  const w=weeks[i];
+  document.querySelectorAll('[data-adh-week]').forEach((el,j)=>el.classList.toggle('on',j===i));
+  $('adhDetail').innerHTML='<h4>Semana del '+esc(weekName(w.week))
+   +(w.adherence_pct!=null?' · '+w.adherence_pct+'%':' · Sin plan')+'</h4>'
+   +'<div class="lr-fuels"><span class="lr-fuel">Planificadas <b>'+w.planned+'</b></span>'
+   +'<span class="lr-fuel">Cumplidas <b>'+w.done+'</b></span>'
+   +'<span class="lr-fuel">Modificadas <b>'+w.modified+'</b></span>'
+   +'<span class="lr-fuel">Saltadas <b>'+w.missed+'</b></span>'
+   +(w.upcoming?'<span class="lr-fuel">Pendientes <b>'+w.upcoming+'</b></span>':'')
+   +'<span class="lr-fuel">Carga <b>'+w.actual_load+' / '+w.planned_load+'</b></span></div>'
+   +(w.sessions&&w.sessions.length?w.sessions.map(x=>'<div class="adh-sess"><span>'
+      +esc(x.date.slice(5))+' · '+esc(cap(x.name))+'</span><b>'+esc(statusTxt[x.status]||x.status)+'</b></div>').join('')
+     :'<p class="sub" style="margin:8px 0 0">Sin sesiones planificadas esta semana.</p>');
+ };
+ document.querySelectorAll('[data-adh-week]').forEach(el=>
+  el.onclick=()=>showWeek(Number(el.dataset.adhWeek)));
+ showWeek(weeks.length-1);
+}
 function renderSleepDebt(sd){
  const box=$('sleepDebt');if(!box)return;
  const nights=(sd&&sd.nights)||[];
@@ -1851,7 +1912,7 @@ function renderInsights(d){
   if(ch.cal_weeks?.length){const c8=ch.cal_weeks.slice(-8);
    barChart($('calWeeks'),{labels:c8.map(m=>m.week.slice(5)),values:c8.map(m=>m.calories),ylabel:'kcal / semana',unit:'kcal',
     note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff',window:4})+trendPeriod(c8.map(m=>m.calories),{window:4,unit:'semanas'})})}
-  renderRisk(d.risk_panel);renderSleepDebt(d.sleep_debt);
+  renderRisk(d.risk_panel);renderAdherence(d.adherence);renderSleepDebt(d.sleep_debt);
 }
 let insightsLoading=false;
 async function loadInsights(){
@@ -1870,7 +1931,7 @@ async function loadInsights(){
    tabLoaded.hoy=false;tabLoaded.graficas=false;tabLoaded.perfil=false;
    const err=isRateErr(e)?waitHtml()
     :'<p class="sub">No se pudo cargar. <button type="button" class="ghost" onclick="loadInsights()">Reintentar</button></p>';
-   $('preds').innerHTML=err;$('riskPanel').innerHTML=err;$('sleepDebt').innerHTML=err;
+   $('preds').innerHTML=err;$('riskPanel').innerHTML=err;$('sleepDebt').innerHTML=err;if($('adherence'))$('adherence').innerHTML=err;
    if($('best'))$('best').innerHTML=err;
    for(const id of ['predHist','vo2','zoneWeeks','resting','calWeeks'])
     if($(id)&&!$(id).innerHTML.trim())$(id).innerHTML=err;
@@ -1970,8 +2031,8 @@ async function detail(id){
  const gr=$('gotoReview');if(gr)gr.onclick=()=>{closeDetail();showView('hoy');$('review').scrollIntoView({behavior:'smooth'})};
  if(!d.streams)return;
  const pts=d.streams.points,xl=pts.map(p=>p.km!=null?p.km.toFixed(1)+' km':Math.round(p.t/60)+' min');
- const gps=strength?[]:pts.filter(p=>p.lat!=null&&p.lng!=null);
- if(gps.length>10)drawMap($('dmap'),gps);
+ const gps=strength?[]:pts.filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lng)&&(p.lat!==0||p.lng!==0));
+ if(gps.length>1)drawMap($('dmap'),gps);
  const hasData=vals=>vals.filter(v=>v!=null&&v!==0).length>8;
  // Resumen de cada gráfica: solo los extremos que aportan (sin FC mínima ni
  // ritmo más lento) y la unidad una sola vez, junto al valor.

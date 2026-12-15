@@ -18,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.63.0";
+const VERSION    = "7.64.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -1095,6 +1095,18 @@ async function fetchStreams(activity_id, types) {
     const streams = Array.isArray(raw) ? raw : (raw ? [raw] : []);
     const byType = {};
     streams.forEach(s => { if (s.type) byType[s.type] = s.data || []; });
+    // GPS de Intervals: latlng NO viene como pares [lat,lng] (eso es
+    // Strava). Las latitudes van en data y las longitudes en data2, con
+    // null donde no hay señal. Sin cruzar data2 no hay mapa posible:
+    // era la causa de que el mapa nunca apareciera con datos reales.
+    const latStream = streams.find(x => x.type === "latlng");
+    const latlng = latStream
+      ? (latStream.data || []).map((lat, i) => {
+          const lng = Array.isArray(latStream.data2) ? latStream.data2[i] : null;
+          if (Array.isArray(lat)) return lat; // formato pares, por si acaso
+          return lat != null && lng != null ? [lat, lng] : null;
+        })
+      : [];
     return {
       time: byType.time || [],
       hr:   byType.heartrate || byType.heart_rate || [],
@@ -1104,7 +1116,7 @@ async function fetchStreams(activity_id, types) {
       alt:  byType.altitude || [],
       pwr:  byType.watts || byType.power || [],
       temp: byType.temp || byType.temperature || [],
-      latlng: byType.latlng || [],
+      latlng,
       grade: byType.grade_smooth || [],
       types: Object.keys(byType),
     };
@@ -1316,6 +1328,85 @@ function pairedEvent(a, events) {
   if (same.length <= 1) return same[0] || null;
   const km = (a.distance || 0) / 1000;
   return same.sort((x, y) => Math.abs((plannedKm(x) || 0) - km) - Math.abs((plannedKm(y) || 0) - km))[0];
+}
+
+// Adherencia al plan (v7.64.0): planificado frente a hecho por semana,
+// reutilizando el emparejado de Entrenos/Calendario (pairedEvent) y la
+// misma definición de modificada que get_consistency_report (>25 % de
+// desvío en distancia o duración). Sin lecturas nuevas: se calcula de las
+// actividades y eventos que insights ya ha leído. Definiciones honestas:
+// cumplida = emparejada y parecida a lo planificado; modificada =
+// emparejada pero con desvío >25 % o sustituida por otra sesión del mismo
+// tipo ese día; saltada = vencida (antes de hoy) sin actividad que la
+// cubra. La sesión de hoy aún sin hacer y las futuras no penalizan: van
+// como pendientes. Los días de descanso (sin sesión planificada o evento
+// de descanso) no cuentan ni penalizan. El % es sesiones hechas
+// (cumplidas + modificadas) sobre planificadas ya vencidas.
+function planAdherence(events, acts, refDate, nWeeks = 8) {
+  const evDay = (e) => (e.start_date_local || "").split("T")[0];
+  const isRestEvent = (e) => /^\s*(descanso|rest( day)?|día libre|dia libre)\s*$/i.test(e.name || "");
+  const planned = (events || [])
+    .filter(e => (!e.category || e.category === "WORKOUT" || String(e.category).startsWith("RACE"))
+      && evDay(e) && !isRestEvent(e))
+    .sort((a, b) => String(a.start_date_local).localeCompare(String(b.start_date_local)));
+  const evLoad = (e) => firstDefined(e.icu_training_load, e.load)
+    ?? (e.moving_time ? Math.round(e.moving_time / 3600 * 60) : 0);
+  const usedActs = new Set();
+  const outcomes = planned.map(e => {
+    const day = evDay(e);
+    const match = (acts || []).find(a => !usedActs.has(String(a.id)) && actDate(a) === day
+        && pairedEvent(a, [e]) === e)
+      || (acts || []).find(a => !usedActs.has(String(a.id)) && actDate(a) === day
+        && (isRun(a) === /run/i.test(e.type || "Run")));
+    if (match) usedActs.add(String(match.id));
+    let status;
+    if (match) {
+      status = "cumplida";
+      const pKm = plannedKm(e), aKm = (match.distance || 0) / 1000;
+      const pMin = e.moving_time ? e.moving_time / 60 : null, aMin = (match.moving_time || 0) / 60;
+      if ((pKm > 0 && aKm > 0 && Math.abs(aKm - pKm) / pKm > 0.25)
+        || (pMin > 0 && aMin > 0 && Math.abs(aMin - pMin) / pMin > 0.25)) status = "modificada";
+    } else status = day < refDate ? "saltada" : "pendiente";
+    return { date: day, name: e.name || e.type || "Sesión", type: e.type || null,
+      status, planned_load: Math.round(evLoad(e) || 0),
+      actual_load: match ? Math.round(loadOf(match)) : null };
+  });
+  const weeks = [];
+  for (let k = nWeeks - 1; k >= 0; k--) {
+    const mon = addDays(mondayOf(refDate), -7 * k), sun = addDays(mon, 6);
+    const ws = outcomes.filter(o => o.date >= mon && o.date <= sun);
+    const due = ws.filter(o => o.status !== "pendiente");
+    const done = due.filter(o => o.status === "cumplida").length;
+    const modified = due.filter(o => o.status === "modificada").length;
+    const missed = due.filter(o => o.status === "saltada").length;
+    const wa = (acts || []).filter(a => { const d = actDate(a); return d >= mon && d <= sun && d <= refDate; });
+    weeks.push({ week: mon, planned: due.length, done, modified, missed,
+      upcoming: ws.length - due.length,
+      adherence_pct: due.length ? Math.round((done + modified) / due.length * 100) : null,
+      planned_load: due.reduce((sum, o) => sum + o.planned_load, 0),
+      actual_load: Math.round(wa.reduce((sum, a) => sum + loadOf(a), 0)),
+      sessions: ws });
+  }
+  const due = outcomes.filter(o => o.status !== "pendiente"
+    && o.date >= weeks[0].week && o.date <= addDays(weeks[weeks.length - 1].week, 6));
+  const done = due.filter(o => o.status === "cumplida").length;
+  const modified = due.filter(o => o.status === "modificada").length;
+  const missed = due.filter(o => o.status === "saltada").length;
+  return { weeks, summary: { planned: due.length, done, modified, missed,
+    adherence_pct: due.length ? Math.round((done + modified) / due.length * 100) : null,
+    planned_load: weeks.reduce((sum, w) => sum + w.planned_load, 0),
+    actual_load: weeks.reduce((sum, w) => sum + w.actual_load, 0) } };
+}
+// Resumen compacto para el chat: solo de la copia de insights ya calculada,
+// sin lecturas extra a Intervals. Sin copia o sin plan, no se inyecta nada.
+function adherenceContext() {
+  const a = insightsCache?.data?.adherence;
+  if (!a?.summary?.planned) return null;
+  const s = a.summary;
+  return `Adherencia al plan, últimas 8 semanas: ${s.adherence_pct} % `
+    + `(${s.done} cumplidas, ${s.modified} modificadas, ${s.missed} saltadas de ${s.planned} planificadas vencidas; `
+    + `carga real ${s.actual_load} frente a ${s.planned_load} planificada). `
+    + "Tenla en cuenta al planificar: si se salta o modifica mucho, ajusta el plan a su disponibilidad real en vez de acumular sesiones.";
 }
 
 // ─── Tramos a ritmo objetivo (compartido por get_mp_trend, informe post-entreno y revisión) ──
@@ -5236,7 +5327,7 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
         pwr: st.pwr[i] ?? null, temp: st.temp?.[i] ?? null, grade: st.grade?.[i] ?? null,
         lat: Array.isArray(st.latlng?.[i]) ? st.latlng[i][0] : null, lng: Array.isArray(st.latlng?.[i]) ? st.latlng[i][1] : null,
       });
-      streams = { points: pts, types: st.types, gps_points: st.latlng?.length || 0 };
+      streams = { points: pts, types: st.types, gps_points: pts.filter(p => p.lat != null && p.lng != null).length };
     }
     const ivList = toArray(iv, "icu_intervals").length ? toArray(iv, "icu_intervals") : toArray(iv, "intervals");
     // Tirada larga de running (≥90 min o ≥15 km, mismo criterio que el
@@ -5824,10 +5915,11 @@ let insightsCache = { at: 0, data: null, promise: null };
 async function computeInsights() {
     const d = today();
     const acts = await listActivities(addDays(d, -252), d, { priority: "low" });
+    let eventsOk = true;
     const [be, cfg, eData, wData] = await Promise.all([
       computeBestEfforts(180, 60, acts), getRunConfig().catch(() => null),
       callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`,
-        "GET", null, { priority: "low" }).catch(() => []),
+        "GET", null, { priority: "low" }).catch(() => { eventsOk = false; return []; }),
       callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -180), newest: d })}`,
         "GET", null, { priority: "low" }).catch(() => []),
     ]);
@@ -5890,6 +5982,8 @@ async function computeInsights() {
       risk: { monotony: foster?.monotony ?? null, strain: foster?.strain ?? null,
         pain_recent: pain.filter(p => p.date > addDays(d, -14)).slice(-5) },
       risk_panel: riskPanel(acts, wl, d),
+      // Adherencia de las mismas actividades/eventos ya leídos: 0 peticiones extra.
+      adherence: eventsOk ? planAdherence(toArray(eData, "events"), acts, d) : null,
       sleep_debt: { nights: wl.filter(w => w.sleepSecs > 0 && w.id > addDays(d, -7) && w.id <= d)
           .map(w => ({ date: w.id, h: Math.round(w.sleepSecs / 360) / 10 })) },
       charts: (() => {
@@ -6287,7 +6381,7 @@ async function callAnthropic(body) {
   return data;
 }
 
-function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null) {
+function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, adherence = null) {
   const context = (state.context_files || []).map(f =>
     `## Archivo de contexto: ${f.name}\n\n${f.content}`).join("\n\n---\n\n");
   const base = [
@@ -6312,6 +6406,7 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null) {
     : "\n# Perfil del atleta (app, fuente de verdad)\nVacío todavía: no inventes peso, umbrales, objetivos ni lesiones; sugiere rellenarlo en la pestaña Perfil.";
   const dynamic = [`Fecha de hoy: ${today()} (zona horaria ${TZ}).`, profileText,
     racePrep ? `\n# Histórico de preparación de carrera pasada\n${racePrep}` : "",
+    adherence ? `\n# Adherencia al plan\n${adherence}` : "",
     state.summary ? `\n# Resumen vivo de conversaciones anteriores\n${state.summary}` : ""].join("\n");
   blocks.push({ type: "text", text: dynamic });
   return blocks;
@@ -6532,7 +6627,7 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
       if (spendView(state).paused) { reply = reply || "He alcanzado el tope mensual de gasto a mitad de respuesta. Seguimos el mes que viene o sube el tope en Railway."; break; }
       const data = await callAnthropic({
         model, max_tokens: Math.max(256, Math.min(16384, Number(process.env.CHAT_MAX_TOKENS) || 4096)),
-        system: chatSystemBlocks(state, athleteProfile, athleteGarmin, athleteRacePrep), tools, messages,
+        system: chatSystemBlocks(state, athleteProfile, athleteGarmin, athleteRacePrep, adherenceContext()), tools, messages,
       });
       addSpend(state, model, data.usage);
       const blocks = data.content || [];

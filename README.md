@@ -77,6 +77,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.64.0
+
+- **Adherencia al plan** en Gráficas: tarjeta configurable con ⚙ y ayuda «?» que muestra, por semana de las últimas 8, sesiones planificadas vencidas, cumplidas, modificadas y saltadas, porcentaje de adherencia y carga planificada frente a real, con detalle al tocar cada barra. Cumplida es la emparejada y parecida a lo planificado; modificada, la hecha con más de un 25 % de desvío en distancia o duración o sustituida por otra sesión ese día; saltada, la vencida sin actividad que la cubra. La sesión de hoy aún sin hacer, las futuras y los días de descanso no penalizan. Se calcula de las actividades y eventos que insights ya lee: cero peticiones extra a Intervals, y un resumen compacto entra en el contexto del chat solo desde esa copia ya calculada.
+- **Mapa de ruta arreglado**: Intervals devuelve el stream `latlng` con las latitudes en `data` y las longitudes en `data2`, no como pares `[lat, lng]` estilo Strava. El servidor esperaba pares, así que ninguna sesión real tenía coordenadas y el mapa nunca aparecía. Ahora se cruzan `data` y `data2` (null donde no hay señal), el detalle cuenta solo puntos GPS válidos y la app dibuja el mapa solo si hay coordenadas, sin hueco vacío en sesiones sin GPS.
+
 ## Novedades v7.63.0
 
 - **Auditoría completa y optimización**: cuenta atrás única en toda la app con el `Retry-After` real decreciendo cada segundo (cabecera y tarjetas ya no discrepan) y reintentos que respetan la espera completa; durante un enfriamiento largo no se sondea la persistencia cada pocos segundos. Histórico de carrera con caché de resultado de 1 h, consistencia sin streams cuando Intervals ya trae las zonas, mejores esfuerzos solo en candidatas y streams cacheados 7 días.
