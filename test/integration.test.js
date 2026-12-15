@@ -75,7 +75,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.52.0");
+  assert.equal(h.version, "7.53.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1461,7 +1461,8 @@ test("v7.50: engranaje al abrir, cuenta atrás corta e histórico de preparació
     mk("prep-long-1", -80, "Tirada larga de ejemplo", 28, 8400, 160, 7),
     mk("prep-quality-1", -75, "Series de ejemplo", 12, 3300, 90, 8),
     mk("prep-long-2", -52, "Tirada larga de ejemplo", 32, 9600, 185, 7),
-    mk("prep-race", -30, "Maratón de ejemplo", 42.2, 10800, 240, 10));
+    Object.assign(mk("prep-race", -30, "Maratón de ejemplo", 42.2, 10800, 240, 10),
+      { category: "RACE_A" }));
   const prep = await (await fetch(`${base}/api/race-prep`, { headers: auth })).json();
   assert.equal(prep.summary.race_date, day(-30), "por defecto el maratón más reciente");
   assert.equal(prep.summary.race.km, 42.2);
@@ -1570,4 +1571,38 @@ test("v7.52: histórico solo carreras, semanas numeradas, hero íntegro y VO2má
   assert.ok(prof.garmin.vo2max_date, "con su fecha");
   assert.ok(page.includes("g.vo2max_source||'Garmin'"),
     "la fila del perfil muestra la fuente real");
+});
+
+test("v7.53: histórico sin detección por nombre, solo modo carrera y notas", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const mk = (id, off, name, km, secs) => ({
+    id, name, type: "Run", start_date_local: `${day(off)}T09:00:00`,
+    distance: km * 1000, moving_time: secs, elapsed_time: secs,
+    average_speed: km * 1000 / secs, average_heartrate: 150, max_heartrate: 175,
+    icu_training_load: 150, icu_rpe: 6, description: "" });
+  // Rodajes con «Carrera» en el nombre: ya no cuelan como carreras.
+  mock.state.activities.push(
+    mk("prep-named-1", -8, "Ciudad Carrera", 35, 10500),
+    mk("prep-named-2", -9, "Carrera de mañana", 30, 9000),
+    mk("prep-named-3", -10, "Carrera de tarde", 10, 3000),
+    mk("prep-named-4", -11, "Media maratón de ejemplo sin marcar", 21.1, 5400));
+  let prep = await (await fetch(`${base}/api/race-prep`, { headers: auth })).json();
+  for (const off of [-8, -9, -10, -11])
+    assert.ok(!prep.candidates.some(c => c.date === day(off)),
+      `actividad con «Carrera» en el nombre excluida (${day(off)})`);
+  assert.ok(prep.candidates.some(c => c.date === day(-60) && c.source === "modo carrera"),
+    "la carrera pasada en modo carrera sigue entrando");
+  assert.equal(prep.summary.race_date, day(-30),
+    "por defecto sigue el maratón más reciente");
+
+  // Una fecha con notas guardadas se conserva como candidata aunque no
+  // esté marcada en modo carrera, para no dejar notas huérfanas.
+  const save = await fetch(`${base}/api/race-prep/notes`, { method: "POST", headers: auth,
+    body: JSON.stringify({ date: day(-10), notes: "Lección guardada de ejemplo." }) });
+  assert.equal(save.status, 200);
+  prep = await (await fetch(`${base}/api/race-prep`, { headers: auth })).json();
+  assert.ok(prep.candidates.some(c => c.date === day(-10) && c.source === "notas guardadas"),
+    "la carrera con notas guardadas se conserva en el desplegable");
+  assert.equal(prep.summary.race_date, day(-30),
+    "el maratón sigue por defecto tras conservar las notas");
 });
