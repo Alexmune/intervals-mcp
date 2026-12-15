@@ -63,6 +63,15 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.50.0
+
+- **Engranaje ⚙ siempre visible en Hoy**: la causa del fallo intermitente era que al abrir la app nadie marcaba la pestaña activa ni mostraba el botón; solo aparecía tras tocar una pestaña. Ahora la vista inicial ya es Hoy en el HTML y el botón nace visible; sigue solo en Hoy y Gráficas.
+- **Cuenta atrás compacta**: solo el nombre corto de cada carrera u objetivo y cuánto falta (días y semanas). Fuera la fase, el próximo hito y la parrafada del perfil.
+- **Predicciones en Hoy**: la tarjeta de predicciones 5K/10K/media/maratón pasa de Perfil a la pestaña de inicio, configurable con el ⚙ de Hoy (mostrar/ocultar/reordenar).
+- **Fuera la calculadora de nutrición de carrera** de la app (interfaz y endpoint): la nutrición la calcula el entrenador en el chat con `get_fueling_plan`, que se queda.
+- **Histórico de preparación de carrera**: tarjeta nueva en Gráficas (ordenable/ocultable) que, para una carrera pasada elegida —por defecto el maratón más reciente—, resume las 18 semanas previas desde Intervals: gráfica de km por semana, volumen y carga totales, tiradas largas, sesiones de calidad y fuerza, semana pico, taper, progresión de forma (CTL) y resultado. Notas/lecciones editables por carrera, guardadas fuera del repo.
+- **Nueva herramienta MCP `get_race_prep_history` (34 en total)**: el mismo histórico para Claude, y un resumen compacto entra automáticamente en el contexto del chat de la app, para que el entrenador lo tenga en cuenta al planificar el running, especialmente en preparación de maratón, comparando progresión, semana pico, tiradas largas y taper con la preparación actual.
+
 ## Novedades v7.49.0
 
 - **Perfil deduplicado**: de 62 a 28 campos; cada dato vive en un solo sitio. Los campos repetitivos se fusionaron (objetivo principal, próxima carrera y prioridades dentro de «Objetivos y carreras»; geles, sal, cafeína e hidratación dentro de «Nutrición en carrera y tiradas»; disponibilidad, días y horarios dentro de «Disponibilidad y semana tipo»; historial y molestias dentro de «Lesiones…»; notas e instrucciones en un solo campo, etc.) y el contenido ya guardado migra automáticamente al campo que queda, sin perder texto ni duplicar líneas. La importación en bloque sigue aceptando las claves antiguas y las fusiona igual.
@@ -173,7 +182,7 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ## Novedades v7.33.0
 
-- Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet por defecto, Opus seleccionable), las mismas 33 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto mensual visible y tope mensual duro configurable (`CHAT_MONTHLY_CAP_USD`, default 10 USD) que pausa el chat al alcanzarlo.
+- Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet por defecto, Opus seleccionable), las mismas 34 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto mensual visible y tope mensual duro configurable (`CHAT_MONTHLY_CAP_USD`, default 10 USD) que pausa el chat al alcanzarlo.
 - El estado del chat (contexto, conversaciones, resumen y gasto) se guarda fuera del repo, comprimido y troceado en comentarios wellness de fechas fijas, igual que el perfil de la app. Sin `ANTHROPIC_API_KEY` la pestaña muestra cómo activarlo sin romper nada.
 
 ## Novedades v7.32.0
@@ -513,7 +522,7 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 | Controles y umbrales | `get_best_efforts` · `update_sport_settings` · `analyze_threshold_test` |
 | Planificación del ciclo | `get_macrocycle` · `get_adaptation_proposal` |
 | Salud y consistencia | `log_pain` · `get_injury_risk` · `get_long_run_analysis` · `get_consistency_report` |
-| Predicción y carrera | `get_race_prediction` · `get_taper_check` · `get_race_day_plan` |
+| Predicción y carrera | `get_race_prediction` · `get_taper_check` · `get_race_day_plan` · `get_race_prep_history` |
 | Fuerza, nutrición y material | `get_strength_review` · `get_fueling_plan` · `log_fueling` · `get_garmin_health` |
 
 ## Formato de workout estructurado
