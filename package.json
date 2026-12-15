@@ -1,6 +1,6 @@
 {
   "name": "intervals-mcp-server",
-  "version": "7.35.0",
+  "version": "7.36.0",
   "description": "MCP Server for intervals.icu",
   "type": "module",
   "main": "server.js",

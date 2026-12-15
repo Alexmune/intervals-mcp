@@ -159,15 +159,16 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 .chart-note .flat{color:var(--mut);font-weight:750}
 .chart-note .trend{display:inline-flex;align-items:center;gap:6px}
 .chart-note .trend i{width:9px;height:9px;border-radius:99px;flex:0 0 auto}
+.chart-note .trend-period{color:var(--mut2);font-size:11.5px}
 .axis-label{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mut2);margin:2px 0 4px}
 .zone-plot{display:grid;grid-template-columns:40px 1fr;gap:8px;align-items:stretch}
 .zone-y{position:relative;height:158px}
 .zone-y span{position:absolute;right:0;transform:translateY(-50%);font-size:11px;color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap}
 .zone-bars{display:flex;align-items:flex-end;gap:5px;height:158px;border-bottom:1px solid var(--line2)}
-.zone-bar{flex:1;height:100%;min-height:44px;padding:0;border-radius:8px 8px 0 0;background:transparent;border:1px solid transparent;box-shadow:none;display:flex;flex-direction:column-reverse;justify-content:flex-start;overflow:hidden}
+.zone-bar{flex:1;height:100%;min-height:44px;padding:0;gap:0;align-items:stretch;border-radius:8px 8px 0 0;background:transparent;border:1px solid transparent;box-shadow:none;display:flex;flex-direction:column-reverse;justify-content:flex-start;overflow:hidden}
 .zone-bar:hover{filter:none;background:#ffffff08}
 .zone-bar.on{border-color:var(--acc);background:#38bdf814}
-.zone-bar i{display:block;width:100%}
+.zone-bar i{display:block;width:100%;flex:0 0 auto}
 .zone-x{display:grid;grid-template-columns:40px 1fr;gap:8px;margin-top:6px}
 .zone-x .labs{display:flex;gap:5px}
 .zone-x .labs span{flex:1;text-align:center;font-size:10.5px;color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -623,17 +624,32 @@ function barChart(el,{labels,values,ylabel,unit,fmt=null,note=''}){
 }
 const avgOf=a=>{const v=a.filter(x=>x!=null&&!isNaN(x));return v.length?v.reduce((x,y)=>x+y,0)/v.length:null};
 // Tendencia siempre con el nombre de su serie (y su color): en gráficas compuestas
-// una sola flecha sin nombre no dice a qué se refiere.
-const trendNote=(vals,{label='',color=null,goodUp=true}={})=>{
- const v=vals.filter(x=>x!=null&&!isNaN(x));if(v.length<4)return'';
- const half=Math.floor(v.length/2),a=avgOf(v.slice(0,half)),b=avgOf(v.slice(half));
- if(a==null||b==null||a===0)return'';
- const pct=(b-a)/Math.abs(a)*100;
+// una sola flecha sin nombre no dice a qué se refiere. Compara la media de la
+// ventana reciente con la de la ventana anterior de igual tamaño. El porcentaje
+// solo se usa donde es interpretable; en series que cruzan cero o valen poco
+// (frescura/TSB, forma, fatiga) se muestra la variación en puntos, porque bajar
+// de 16 a 12 no es "−26%" en ningún sentido útil: son 4 puntos.
+const trendK=(vals,window)=>{const n=vals.filter(x=>x!=null&&!isNaN(x)).length;
+ return window?Math.min(window,Math.floor(n/2)):Math.floor(n/2)};
+const trendPeriod=(vals,{window=null,unit='días'}={})=>{const k=trendK(vals,window);
+ const art=unit==='semanas'?'las últimas':'los últimos';
+ return k>=2?'<span class="trend-period">Tendencia: media de '+art+' '+k+' '+unit+' vs '+k+' anteriores</span>':''};
+const trendNote=(vals,{label='',color=null,goodUp=true,mode='pct',unit='',decimals=1,window=null,fmt=null,flatBelow=null}={})=>{
+ const v=vals.filter(x=>x!=null&&!isNaN(x));const k=trendK(vals,window);if(k<2)return'';
+ const a=avgOf(v.slice(-2*k,-k)),b=avgOf(v.slice(-k));
+ if(a==null||b==null)return'';
+ const diff=b-a;
  const dot=color?'<i style="background:'+color+'"></i>':'';
  const name=label?esc(label)+' ':'Tendencia ';
- if(Math.abs(pct)<1)return '<span class="trend">'+dot+name+'<span class="flat">estable</span></span>';
- const up=pct>0,cls=goodUp==null?'flat':(up===goodUp?'up':'down');
- return '<span class="trend">'+dot+name+'<span class="'+cls+'">'+(up?'▲':'▼')+' '+Math.abs(pct).toFixed(0)+'%</span></span>'};
+ const flat=flatBelow!=null?Math.abs(diff)<flatBelow
+  :mode==='pct'?(a===0||Math.abs(diff/Math.abs(a)*100)<1)
+  :Math.abs(diff)<0.5*Math.pow(10,-decimals);
+ if(flat)return '<span class="trend">'+dot+name+'<span class="flat">estable</span></span>';
+ const up=diff>0,cls=goodUp==null?'flat':(up===goodUp?'up':'down');
+ const num=fmt?fmt(Math.abs(diff))
+  :mode==='pct'?Math.abs(diff/Math.abs(a)*100).toFixed(0)+'%'
+  :Math.abs(diff).toFixed(decimals).replace('.',',')+(unit?' '+unit:'');
+ return '<span class="trend">'+dot+name+'<span class="'+cls+'">'+(up?'▲':'▼')+' '+num+'</span></span>'};
 const table=(h,rows)=>'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+(c??'—')+'</td>').join('')+'</tr>').join('')+'</table>';
 async function api(path){const r=await fetch(path,{headers:{Authorization:'Bearer '+localStorage.getItem('panel_token')}});return r.json()}
 
@@ -684,19 +700,19 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras')],
   ['Peso',w.weight?w.weight+' <small>kg</small>':'—',''],
  ].map((c,i)=>'<div class="card" style="--i:'+i+'"><h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
- const dates=d.wellness.map(x=>x.date.slice(5));const w7=d.wellness.slice(-7);
+ const dates=d.wellness.map(x=>x.date.slice(5));const w7=d.wellness.slice(-7),w14=d.wellness.slice(-14);
  const hrv7=w7.map(x=>x.hrv),sleep7=w7.map(x=>x.sleepSecs?x.sleepSecs/3600:null);
  chart($('ch1'),{xlabels:w7.map(x=>x.date.slice(5)),ylabel:'HRV (ms)',series:[{name:'HRV',color:'#4da3ff',data:hrv7}],
   bars:{name:'Sueño (h)',color:'#41c77d66',data:sleep7},barFormat:v=>fmtSleep(v*3600),
-  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span><span>Media 7 días <b>'+(avgOf(hrv7)!=null?Math.round(avgOf(hrv7))+' ms':'—')+'</b></span><span>Sueño medio <b>'+(avgOf(sleep7)!=null?fmtSleep(avgOf(sleep7)*3600):'—')+'</b></span>'+trendNote(hrv7,{label:'HRV',color:'#4da3ff'})+trendNote(sleep7,{label:'Sueño',color:'#41c77d'})});
+  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span><span>Media 7 días <b>'+(avgOf(hrv7)!=null?Math.round(avgOf(hrv7))+' ms':'—')+'</b></span><span>Sueño medio <b>'+(avgOf(sleep7)!=null?fmtSleep(avgOf(sleep7)*3600):'—')+'</b></span>'+trendNote(w14.map(x=>x.hrv),{label:'HRV',color:'#4da3ff',window:7})+trendNote(w14.map(x=>x.sleepSecs?x.sleepSecs/3600:null),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(w14.map(x=>x.hrv),{window:7})});
  chart($('ch2'),{xlabels:dates,ylabel:'Carga',
-  note:'<span>Forma <b>'+(f.ctl!=null?Math.round(f.ctl):'—')+'</b></span><span>Fatiga <b>'+(f.atl!=null?Math.round(f.atl):'—')+'</b></span><span>Frescura <b>'+(f.tsb!=null?Math.round(f.tsb):'—')+'</b></span>'+trendNote(d.wellness.map(x=>x.ctl),{label:'Forma',color:'#4da3ff'})+trendNote(d.wellness.map(x=>x.atl),{label:'Fatiga',color:'#f26d6d',goodUp:null})+trendNote(d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null),{label:'Frescura',color:'#41c77d'}),
+  note:'<span>Forma <b>'+(f.ctl!=null?Math.round(f.ctl):'—')+'</b></span><span>Fatiga <b>'+(f.atl!=null?Math.round(f.atl):'—')+'</b></span><span>Frescura <b>'+(f.tsb!=null?Math.round(f.tsb):'—')+'</b></span>'+trendNote(d.wellness.map(x=>x.ctl),{label:'Forma',color:'#4da3ff',mode:'abs',unit:'pts',window:7})+trendNote(d.wellness.map(x=>x.atl),{label:'Fatiga',color:'#f26d6d',goodUp:null,mode:'abs',unit:'pts',window:7})+trendNote(d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null),{label:'Frescura',color:'#41c77d',mode:'abs',unit:'pts',window:7})+trendPeriod(d.wellness.map(x=>x.ctl),{window:7}),
   series:[
   {name:'CTL (forma)',color:'#4da3ff',data:d.wellness.map(x=>x.ctl)},
   {name:'ATL (fatiga)',color:'#f26d6d',data:d.wellness.map(x=>x.atl)},
   {name:'TSB (frescura)',color:'#41c77d',data:d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null)}]});
  barChart($('ch3'),{labels:d.weekly.map(x=>x.mon.slice(5)),values:d.weekly.map(x=>x.km),ylabel:'km / semana',unit:'km',
-  note:'<span>Esta semana <b>'+(d.week_km?.toFixed(1)??'—')+' km</b></span><span>Media <b>'+(avgOf(d.weekly.map(x=>x.km))?.toFixed(1)??'—')+' km</b></span>'+trendNote(d.weekly.map(x=>x.km),{label:'Volumen',color:'#4da3ff'})});
+  note:'<span>Esta semana <b>'+(d.week_km?.toFixed(1)??'—')+' km</b></span><span>Media <b>'+(avgOf(d.weekly.map(x=>x.km))?.toFixed(1)??'—')+' km</b></span>'+trendNote(d.weekly.map(x=>x.km),{label:'Volumen',color:'#4da3ff',window:4})+trendPeriod(d.weekly.map(x=>x.km),{window:4,unit:'semanas'})});
  $('week').innerHTML=d.events.length?d.events.map(e=>planCard(e)).join(''):'<p class="sub">Nada planificado esta semana.</p>';
  $('acts').innerHTML=d.activities.filter(a=>a.date>=new Date(Date.now()-7*864e5).toISOString().slice(0,10)).map(a=>{
   const strength=/weight|strength|gym/i.test(a.type||''),swim=isSwim(a.type);
@@ -823,12 +839,12 @@ async function loadInsights(){
    :'<p class="sub">Sin marcas en la ventana.</p>';
   const hist=d.history||[];
   if(hist.length)chart($('predHist'),{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'Tiempo (min)',format:v=>Math.round(v/60),
-   note:'<span>Última predicción 10K <b>'+hms(hist[hist.length-1].p10)+'</b></span>'+trendNote(hist.map(h=>h.p5),{label:'5K',color:'#41c77d',goodUp:false})+trendNote(hist.map(h=>h.p10),{label:'10K',color:'#4da3ff',goodUp:false})+trendNote(hist.map(h=>h.phm),{label:'Media',color:'#e0a83c',goodUp:false})+trendNote(hist.map(h=>h.pm),{label:'Maratón',color:'#f26d6d',goodUp:false}),
+   note:'<span>Última predicción 10K <b>'+hms(hist[hist.length-1].p10)+'</b></span>'+trendNote(hist.map(h=>h.p5),{label:'5K',color:'#41c77d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.p10),{label:'10K',color:'#4da3ff',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.phm),{label:'Media',color:'#e0a83c',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.pm),{label:'Maratón',color:'#f26d6d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendPeriod(hist.map(h=>h.p10),{window:7,unit:'registros'}),
    series:[{name:'5K',color:'#41c77d',data:hist.map(h=>h.p5),format:hms},{name:'10K',color:'#4da3ff',data:hist.map(h=>h.p10),format:hms},
    {name:'Media',color:'#e0a83c',data:hist.map(h=>h.phm),format:hms},{name:'Maratón',color:'#f26d6d',data:hist.map(h=>h.pm),format:hms}]});
   const vh=(d.vo2_history&&d.vo2_history.length)?d.vo2_history:hist;
   if(vh.length)chart($('vo2'),{xlabels:vh.map(h=>h.date.slice(5)),ylabel:'ml/kg/min',
-   note:'<span>Actual <b>'+(d.vo2max??'—')+' ml/kg/min</b></span>'+trendNote(vh.map(h=>h.vo2),{label:'VO2máx',color:'#c94df2'}),
+   note:'<span>Actual <b>'+(d.vo2max??'—')+' ml/kg/min</b></span>'+trendNote(vh.map(h=>h.vo2),{label:'VO2máx',color:'#c94df2',mode:'abs',decimals:1,window:14,flatBelow:0.1})+trendPeriod(vh.map(h=>h.vo2),{window:14,unit:'registros'}),
    series:[{name:'VO2máx '+(d.vo2_source||''),color:'#c94df2',data:vh.map(h=>h.vo2)}]});
   const ch=d.charts||{};
   if(ch.zone_weeks?.length){
@@ -870,16 +886,16 @@ async function loadInsights(){
     el.onclick=()=>showZoneWeek(Number(el.dataset.zoneWeek)));
    showZoneWeek(zLast.length-1);
   }
-  if(ch.resting?.length){const r7=ch.resting.slice(-7);
+  if(ch.resting?.length){const r7=ch.resting.slice(-7),r14=ch.resting.slice(-14);
    chart($('resting'),{xlabels:r7.map(m=>m.date.slice(5)),ylabel:'ppm',
-    note:'<span>Hoy <b>'+r7[r7.length-1].hr+' ppm</b></span><span>Media 7 días <b>'+Math.round(avgOf(r7.map(m=>m.hr)))+' ppm</b></span>'+trendNote(r7.map(m=>m.hr),{label:'FC en reposo',color:'#41c77d',goodUp:false}),
+    note:'<span>Hoy <b>'+r7[r7.length-1].hr+' ppm</b></span><span>Media 7 días <b>'+Math.round(avgOf(r7.map(m=>m.hr)))+' ppm</b></span>'+trendNote(r14.map(m=>m.hr),{label:'FC en reposo',color:'#41c77d',goodUp:false,mode:'abs',unit:'ppm',decimals:0,window:7,flatBelow:0.5})+trendPeriod(r14.map(m=>m.hr),{window:7}),
     series:[{name:'FC en reposo',color:'#41c77d',data:r7.map(m=>m.hr)}]})}
   if(ch.cal_weeks?.length){const c8=ch.cal_weeks.slice(-8);
    barChart($('calWeeks'),{labels:c8.map(m=>m.week.slice(5)),values:c8.map(m=>m.calories),ylabel:'kcal / semana',unit:'kcal',
-    note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff'})})}
-  if(ch.sleep?.length){const s7=ch.sleep.slice(-7);
+    note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff',window:4})+trendPeriod(c8.map(m=>m.calories),{window:4,unit:'semanas'})})}
+  if(ch.sleep?.length){const s7=ch.sleep.slice(-7),s14=ch.sleep.slice(-14);
    barChart($('sleepCh'),{labels:s7.map(m=>m.date.slice(5)),values:s7.map(m=>m.h),ylabel:'Horas de sueño',unit:'h',fmt:v=>fmtSleep(v*3600).replace('min',''),
-    note:'<span>Media 7 días <b>'+fmtSleep(avgOf(s7.map(m=>m.h))*3600)+'</b></span><span>Noches ≥ 7h 30min <b>'+s7.filter(m=>m.h>=7.5).length+'/'+s7.length+'</b></span>'+trendNote(s7.map(m=>m.h),{label:'Sueño',color:'#41c77d'})})}
+    note:'<span>Media 7 días <b>'+fmtSleep(avgOf(s7.map(m=>m.h))*3600)+'</b></span><span>Noches ≥ 7h 30min <b>'+s7.filter(m=>m.h>=7.5).length+'/'+s7.length+'</b></span>'+trendNote(s14.map(m=>m.h),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(s14.map(m=>m.h),{window:7})})}
  }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
 }
 
