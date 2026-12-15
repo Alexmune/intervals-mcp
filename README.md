@@ -66,6 +66,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.57.0
+
+- **Fuera la gráfica «Sueño · 7 días» de Gráficas**: estaba repetida, porque las barras de horas de sueño ya se ven en «HRV y sueño · 7 días» (y la deuda de sueño sigue en su tarjeta). Se retiran también su ayuda, su entrada en la configuración de tarjetas y el dato de servidor que solo alimentaba esa gráfica; una configuración guardada que la mencione se poda sin romper el orden del resto.
+
 ## Novedades v7.56.0
 
 - **Configuración de paneles en Perfil**: el engranaje ⚙ también aparece en Perfil, como en Hoy y Gráficas, para mostrar/ocultar y reordenar sus paneles (mejores marcas, notificaciones push y perfil del atleta) y cada sección del perfil por separado, con la preferencia guardada en el dispositivo. El panel del perfil siempre se ve, para que el lápiz de edición quede accesible aunque se oculten todas sus secciones; el editor sigue mostrando todas las secciones para poder rellenarlas.

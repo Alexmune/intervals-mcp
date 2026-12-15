@@ -349,6 +349,13 @@ check(html.includes("pushManager.subscribe") && html.includes("applicationServer
 check(!html.includes("enableNotifs"),
   "Fuera el antiguo botón de notificaciones locales");
 
+// v7.57: fuera la gráfica Sueño · 7 días, repetida con HRV y sueño.
+check(!html.includes('data-chart-id="sueno"') && !html.includes('id="sleepCh"')
+  && html.includes('data-chart-id="hrv-sueno"')
+  && html.includes('data-chart-id="deuda-sueno"')
+  && html.includes("delete cfg['sueno']"),
+  "Sueño 7 días retirado y configuración podada; HRV/sueño y deuda se quedan");
+
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
   "Falta auditOverlaps() en la app para la comprobación en navegador real");

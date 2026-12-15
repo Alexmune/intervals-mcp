@@ -761,7 +761,6 @@ body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]
 <section class="card" data-chart-id="calorias" data-help="calorias"><h2>Calorías por semana</h2><div id="calWeeks"></div></section>
 <section class="card" data-chart-id="predicciones" data-help="predicciones"><h2>Evolución de predicciones</h2><div id="predHist"></div></section>
 <section class="card" data-chart-id="vo2" data-help="vo2"><h2>VO2máx</h2><div id="vo2"></div></section>
-<section class="card" data-chart-id="sueno" data-help="sueno"><h2>Sueño · 7 días</h2><div id="sleepCh"></div></section>
 <section class="card" data-chart-id="deuda-sueno" data-help="deuda-sueno"><h2>Deuda de sueño · 7 días</h2><div id="sleepDebt"><p class="sub">Calculando…</p></div></section>
 <section class="card" data-chart-id="historico" data-help="historico"><h2>Histórico de preparación</h2><div id="racePrep"><p class="sub">Cargando…</p></div></section>
 </div>
@@ -892,7 +891,6 @@ const HELP={
  'calorias':['Calorías por semana','<p>Energía estimada gastada en los entrenamientos de cada semana. Es una aproximación, no una medición exacta.</p><ul><li><b>Subiendo:</b> más volumen, duración o intensidad.</li><li><b>Bajando:</b> semana más ligera o de descarga.</li><li><b>Qué mirar:</b> la tendencia junto al volumen y la carga.</li></ul>'],
  'predicciones':['Predicciones','<p>Tiempos estimados con tu forma actual a partir de mejores esfuerzos, velocidad crítica y carga reciente. No son objetivos ni garantías.</p><ul><li><b>Tiempo bajando:</b> la estimación mejora.</li><li><b>Tiempo subiendo:</b> puede reflejar fatiga, menos datos recientes o pérdida de forma.</li><li><b>Qué mirar:</b> el rango y la evolución de semanas, no un día.</li></ul>'],
  'vo2':['VO2máx','<p>Estimación del consumo máximo de oxígeno, en ml/kg/min. Resume capacidad aeróbica máxima.</p><ul><li><b>Subiendo:</b> mejora aeróbica probable.</li><li><b>Bajando:</b> puede deberse a fatiga, calor, enfermedad o estimación imprecisa.</li><li><b>Qué mirar:</b> cambios lentos durante meses y junto a tus marcas.</li></ul>'],
- 'sueno':['Sueño · 7 días','<p>Horas dormidas cada noche. La regularidad suele importar tanto como una noche larga aislada.</p><ul><li><b>Media suficiente y estable:</b> mejor base para recuperar.</li><li><b>Varias noches cortas:</b> puede resentirse la disposición para entrenar.</li><li><b>Qué mirar:</b> media semanal y noches por debajo de tu objetivo.</li></ul>'],
  'marcas':['Mejores marcas recientes','<p>Mejores tiempos recientes por distancia dentro de tus actividades. Pueden venir de entrenamientos o carreras y no siempre son esfuerzos máximos comparables.</p><ul><li><b>Marca mejorando:</b> señal de progreso en esa distancia.</li><li><b>Marca antigua:</b> puede faltar un esfuerzo reciente, no necesariamente forma.</li></ul>'],
  'ritmo':['Ritmo','<p>Velocidad de la sesión a lo largo del recorrido o del tiempo. En carrera se lee en min/km y en natación en min/100m.</p><ul><li><b>Línea estable:</b> ritmo controlado.</li><li><b>Picos lentos:</b> pausas, cuestas, giros o fatiga.</li><li><b>Qué mirar:</b> media, regularidad y cómo termina la sesión.</li></ul>'],
  'fc':['Frecuencia cardiaca','<p>Pulsaciones durante la sesión. Sube con intensidad, calor, deshidratación y fatiga.</p><ul><li><b>Estable a igual ritmo:</b> buena eficiencia.</li><li><b>Subiendo sin acelerar:</b> deriva cardiaca, habitual en sesiones largas o con calor.</li><li><b>Qué mirar:</b> media, máxima y relación con el ritmo.</li></ul>'],
@@ -1736,9 +1734,6 @@ async function loadInsights(){
   if(ch.cal_weeks?.length){const c8=ch.cal_weeks.slice(-8);
    barChart($('calWeeks'),{labels:c8.map(m=>m.week.slice(5)),values:c8.map(m=>m.calories),ylabel:'kcal / semana',unit:'kcal',
     note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff',window:4})+trendPeriod(c8.map(m=>m.calories),{window:4,unit:'semanas'})})}
-  if(ch.sleep?.length){const s7=ch.sleep.slice(-7),s14=ch.sleep.slice(-14);
-   barChart($('sleepCh'),{labels:s7.map(m=>m.date.slice(5)),values:s7.map(m=>m.h),ylabel:'Horas de sueño',unit:'h',fmt:v=>fmtSleep(v*3600).replace('min',''),
-    note:'<span>Media 7 días <b>'+fmtSleep(avgOf(s7.map(m=>m.h))*3600)+'</b></span><span>Noches ≥ 7h 30min <b>'+s7.filter(m=>m.h>=7.5).length+'/'+s7.length+'</b></span>'+trendNote(s14.map(m=>m.h),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(s14.map(m=>m.h),{window:7})})}
   renderRisk(d.risk_panel);renderSleepDebt(d.sleep_debt);
  }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
 }
@@ -2665,6 +2660,7 @@ function applyChartCfg(){
  let cfg={};try{cfg=JSON.parse(localStorage.getItem('chart_cfg')||'{}')}catch(_){}
  delete cfg['eficiencia'];delete cfg['Eficiencia aeróbica histórica'];
  delete cfg['marcas']; // v7.51.0: mejores marcas viven en Perfil
+ delete cfg['sueno'];delete cfg['Sueño · 7 días']; // v7.57.0: gráfica repetida con HRV y sueño
  for(const sec of sections){
   const id=sec.dataset.chartId,title=sec.querySelector('h2')?.textContent||id;
   if(cfg[id]===undefined&&cfg[title]!==undefined)cfg[id]=cfg[title];
