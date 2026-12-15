@@ -517,6 +517,37 @@ body.chat-on main{padding-top:72px;padding-bottom:16px}
  .help-btn{top:10px;right:10px}.chart-block .help-btn{top:7px;right:1px}
  .help-sheet{padding:14px 15px calc(15px + env(safe-area-inset-bottom))}
 }
+
+/* v7.40: sin solapes — hueco real para el «?», títulos truncados,
+   detalle a pantalla completa. Auditoría: test/layout-audit.js */
+.has-help .chart-head{padding-right:38px;min-width:0}
+.card.has-help>h2{padding-right:38px}
+.chart-head h3{min-width:0;overflow-wrap:anywhere}
+.chart-stats{min-width:0;margin-left:auto;justify-content:flex-end}
+.chart-stats>div{min-width:0}
+.hero.has-help .meta{padding-right:30px;min-width:0}
+.act-top,.plan-top{min-width:0}
+.act-name,.plan-name{min-width:0;display:-webkit-box;-webkit-line-clamp:2;
+ -webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.act-date,.plan-date{max-width:46%}
+.done-line{margin-top:8px;color:var(--grn);font-size:12.5px;font-weight:750}
+.cal-day-head{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:baseline}
+.cal-day-head .sub{white-space:nowrap}
+.cal-act-line{cursor:pointer;margin:7px 0;min-width:0;white-space:nowrap;
+ overflow:hidden;text-overflow:ellipsis}
+.cal-act-box{cursor:pointer;border:1px solid #1d2a3a;border-radius:10px;
+ padding:10px 12px;margin:8px 0;min-width:0}
+.cal-act-box b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.detail-on{overflow:hidden}
+#detailOverlay{position:fixed;inset:0;z-index:65;overflow-y:auto;
+ -webkit-overflow-scrolling:touch;background:linear-gradient(180deg,var(--bg2),var(--bg) 340px);
+ padding:calc(10px + env(safe-area-inset-top)) 10px calc(26px + env(safe-area-inset-bottom))}
+.detail-sheet{max-width:860px;margin:0 auto}
+.detail-back{position:sticky;top:0;z-index:5;min-height:44px;margin-bottom:10px;
+ background:#101b2bf2;border:1px solid var(--line2);color:var(--txt);box-shadow:none}
+.detail-title{overflow-wrap:anywhere;min-width:0}
+@media(max-width:640px){.has-help .chart-head{padding-right:34px}
+ .chart-stats{gap:8px 14px}.act-date,.plan-date{max-width:42%}}
 </style></head><body>
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
@@ -552,7 +583,6 @@ body.chat-on main{padding-top:72px;padding-bottom:16px}
 <div class="view" id="view-entrenos">
 <section class="card"><div class="cal-head"><h2>Esta semana · planificado</h2><button class="ghost" data-new-event="">＋ Nuevo evento</button></div><div id="week"></div></section>
 <section class="card"><h2>Entrenamientos de la última semana</h2><div id="acts"></div></section>
-<section class="card" id="detail" hidden><h2 id="dtitle">Detalle</h2><div id="dbody"></div></section>
 </div>
 
 <div class="view" id="view-chat">
@@ -637,6 +667,7 @@ body.chat-on main{padding-top:72px;padding-bottom:16px}
 <div id="cal" style="margin-top:12px"></div></section>
 </div>
 </main></div>
+<div id="detailOverlay" hidden role="dialog" aria-modal="true" aria-label="Detalle del entrenamiento"><div class="detail-sheet"><button type="button" class="ghost detail-back" id="detailBack">← Volver</button><section class="card" id="detail"><h2 id="dtitle">Detalle</h2><div id="dbody"></div></section></div></div>
 <div class="help-backdrop" id="helpBackdrop"></div>
 <div class="help-sheet" id="helpSheet" role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="ev-grab"></div><div class="help-head"><h2 id="helpTitle"></h2><button class="ghost mini-btn" id="helpClose">Cerrar</button></div><div class="help-body" id="helpBody"></div></div>
 <div class="ev-backdrop" id="evBackdrop"></div>
@@ -732,15 +763,36 @@ function planBlocks(desc){
  }
  return blocks;
 }
-function planCard(e,compact=false){
- const blocks=planBlocks(e.description);
- const date=e.date?cap(new Date(e.date+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})):'';
- return '<article class="plancard"'+(e.id?' data-event="'+esc(e.id)+'" role="button" tabindex="0" title="Toca para editar"':'')+'><div class="plan-top"><div class="plan-name">'+esc(cap(e.name))+'</div><div class="plan-date">'+esc(date)+(e.time?' · '+esc(e.time):'')+(e.id?'<span class="plan-edit"> ✏️ Editar</span>':'')+'</div></div>'
+// ¿La actividad hecha es la misma sesión que el evento planificado?
+// Compara nombres normalizados (uno puede venir truncado) sin acentos ni signos.
+const normName=v=>String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+ .replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+function sameSession(a,e){
+ const x=normName(a&&a.name),y=normName(e&&e.name);
+ if(!x||!y)return false;
+ if(x===y)return true;
+ const short=x.length<y.length?x:y,long=x.length<y.length?y:x;
+ if(short.length>=12&&long.startsWith(short))return true;
+ const wx=x.split(' '),wy=y.split(' ');
+ return wx.length>=3&&wy.length>=3&&wx.slice(0,3).join(' ')===wy.slice(0,3).join(' ');
+}
+const matchDone=(e,acts)=>(acts||[]).find(a=>a.date===e.date&&sameSession(a,e));
+function planCard(e,opts={}){
+ const done=opts.done||null;
+ const blocks=done?[]:planBlocks(e.description);
+ const date=!opts.hideDate&&e.date?cap(new Date(e.date+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})):'';
+ const when=[date,e.time].filter(Boolean).join(' · ');
+ const doneBits=done?['✓ Hecho',done.km?done.km+' km':null,
+  done.load?'Carga '+Math.round(done.load):null,done.rpe?'RPE '+done.rpe+'/10':null].filter(Boolean).join(' · '):'';
+ return '<article class="plancard"'+(e.id?' data-event="'+esc(e.id)+'" role="button" tabindex="0"':'')
+  +' title="'+esc(cap(e.name))+'"><div class="plan-top"><div class="plan-name">'+esc(cap(e.name))+'</div>'
+  +'<div class="plan-date">'+esc(when)+(e.id?'<span class="plan-edit"> ✏️ Editar</span>':'')+'</div></div>'
+  +(doneBits?'<div class="done-line">'+esc(doneBits)+'</div>':'')
   +'<div class="plan-meta"><span class="pill">'+esc(typeEs(e.type))+'</span>'
   +metricPill('⏱','Tiempo',durFmt(e.moving_time),'m-time')
   +metricPill('📏','Distancia',e.distance?distFmt(e.distance/1000,e.type):null,'m-dist')
   +metricPill('🔥','Carga',e.load?Math.round(e.load):null,'m-load')+'</div>'
-  +(blocks.length?'<div class="plan-desc">'+blocks.map(b=>'<div class="plan-block"><b>'+esc(b.title)+'</b><ul>'+b.items.map(x=>'<li>'+esc(cap(x))+'</li>').join('')+'</ul></div>').join('')+'</div>'
+  +(done?'':blocks.length?'<div class="plan-desc">'+blocks.map(b=>'<div class="plan-block"><b>'+esc(b.title)+'</b><ul>'+b.items.map(x=>'<li>'+esc(cap(x))+'</li>').join('')+'</ul></div>').join('')+'</div>'
     :'<div class="plan-empty">Sin descripción en el plan.</div>')
   +'</article>';
 }
@@ -941,11 +993,11 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   {name:'TSB (frescura)',color:'#41c77d',data:d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null)}]});
  barChart($('ch3'),{labels:d.weekly.map(x=>x.mon.slice(5)),values:d.weekly.map(x=>x.km),ylabel:'km / semana',unit:'km',
   note:'<span>Esta semana <b>'+(d.week_km?.toFixed(1)??'—')+' km</b></span><span>Media <b>'+(avgOf(d.weekly.map(x=>x.km))?.toFixed(1)??'—')+' km</b></span>'+trendNote(d.weekly.map(x=>x.km),{label:'Volumen',color:'#4da3ff',window:4})+trendPeriod(d.weekly.map(x=>x.km),{window:4,unit:'semanas'})});
- $('week').innerHTML=d.events.length?d.events.map(e=>planCard(e)).join(''):'<p class="sub">Nada planificado esta semana.</p>';
+ $('week').innerHTML=d.events.length?d.events.map(e=>{const dn=matchDone(e,d.activities);return planCard(e,{done:dn,hideDate:!!dn})}).join(''):'<p class="sub">Nada planificado esta semana.</p>';
  $('acts').innerHTML=d.activities.filter(a=>a.date>=new Date(Date.now()-7*864e5).toISOString().slice(0,10)).map(a=>{
   const strength=/weight|strength|gym/i.test(a.type||''),swim=isSwim(a.type);
   const date=a.date?cap(new Date(a.date+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})):'';
-  return '<article class="actcard" data-act="'+esc(a.id)+'" role="button" tabindex="0"><div class="act-top"><div class="act-name">'+esc(cap(a.name))+'</div><div class="act-date">'+esc(date)+'</div></div>'
+  return '<article class="actcard" data-act="'+esc(a.id)+'" role="button" tabindex="0" title="'+esc(cap(a.name))+'"><div class="act-top"><div class="act-name">'+esc(cap(a.name))+'</div><div class="act-date">'+esc(date)+'</div></div>'
    +'<div class="act-meta"><span class="pill'+(strength?' strength':'')+'">'+esc(typeEs(a.type))+'</span>'
    +metricPill('📏','Distancia',distFmt(a.km,a.type),'m-dist')
    +metricPill('⏱','Tiempo',durFmt(a.moving_time),'m-time')
@@ -1102,7 +1154,7 @@ async function loadInsights(){
   document.querySelectorAll('[data-best-act]').forEach(el=>el.onclick=()=>detail(el.dataset.bestAct));
   const hist=d.history||[];
   if(hist.length)chart($('predHist'),{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'Tiempo (min)',format:v=>Math.round(v/60),
-   note:'<span>Última predicción 10K <b>'+hms(hist[hist.length-1].p10)+'</b></span>'+trendNote(hist.map(h=>h.p5),{label:'5K',color:'#41c77d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.p10),{label:'10K',color:'#4da3ff',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.phm),{label:'Media',color:'#e0a83c',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.pm),{label:'Maratón',color:'#f26d6d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendPeriod(hist.map(h=>h.p10),{window:7,unit:'registros'}),
+   note:trendNote(hist.map(h=>h.p5),{label:'5K',color:'#41c77d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.p10),{label:'10K',color:'#4da3ff',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.phm),{label:'Media',color:'#e0a83c',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.pm),{label:'Maratón',color:'#f26d6d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendPeriod(hist.map(h=>h.p10),{window:7,unit:'registros'}),
    series:[{name:'5K',color:'#41c77d',data:hist.map(h=>h.p5),format:hms},{name:'10K',color:'#4da3ff',data:hist.map(h=>h.p10),format:hms},
    {name:'Media',color:'#e0a83c',data:hist.map(h=>h.phm),format:hms},{name:'Maratón',color:'#f26d6d',data:hist.map(h=>h.pm),format:hms}]});
   const vh=(d.vo2_history&&d.vo2_history.length)?d.vo2_history:hist;
@@ -1162,9 +1214,29 @@ async function loadInsights(){
  }catch(e){$('preds').innerHTML='<p class="sub">No se pudieron calcular las predicciones.</p>'}
 }
 
+let detailReturn=null;
+function openDetailOverlay(){
+ if(!$('detailOverlay').hidden)return;
+ detailReturn={y:scrollY};
+ $('detailOverlay').hidden=false;document.body.classList.add('detail-on');
+ $('detailOverlay').scrollTop=0;
+}
+function closeDetail(){
+ $('detailOverlay').hidden=true;document.body.classList.remove('detail-on');
+ if(detailReturn)scrollTo(0,detailReturn.y);
+ detailReturn=null;
+}
+$('detailBack').onclick=closeDetail;
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!$('detailOverlay').hidden&&!$('helpSheet').classList.contains('on'))closeDetail();
+});
 async function detail(id){
- const d=await api('/api/activity/'+encodeURIComponent(id));
- showView('entrenos');$('detail').hidden=false;
+ openDetailOverlay();
+ $('dtitle').textContent='Entrenamiento';
+ $('dbody').innerHTML='<p class="sub">Cargando…</p>';
+ let d;
+ try{d=await api('/api/activity/'+encodeURIComponent(id))}
+ catch(err){$('dbody').innerHTML='<p class="sub">No se pudo cargar el entrenamiento.</p>';return}
  const f=d.fields||{},strength=/weight|strength|gym/i.test(f.type||''),swim=isSwim(f.type);
  const date=(f.start_date_local||'').slice(0,10);
  $('dtitle').textContent='Entrenamiento';
@@ -1187,7 +1259,7 @@ async function detail(id){
  if(!strength&&d.intervals?.length>1)h+='<div class="chart-block"><div class="chart-head"><h3>Intervalos</h3></div>'+table(['Tipo','Distancia','Tiempo','Ritmo','FC media'],
   d.intervals.map(x=>[esc(cap(x.type||'—')),x.distance?(swim?Math.round(x.distance)+' m':(x.distance/1000).toFixed(2)+' km'):'—',x.moving_time?durFmt(x.moving_time):'—',
    x.average_speed?paceFmt((swim?100:1000)/x.average_speed,swim):'—',x.average_heartrate?Math.round(x.average_heartrate):'—']))+'</div>';
- $('dbody').innerHTML=h;$('detail').scrollIntoView({behavior:REDUCED?'auto':'smooth',block:'start'});
+ $('dbody').innerHTML=h;$('detailOverlay').scrollTop=0;
  if(!d.streams)return;
  const pts=d.streams.points,xl=pts.map(p=>p.km!=null?p.km.toFixed(1)+' km':Math.round(p.t/60)+' min');
  const gps=strength?[]:pts.filter(p=>p.lat!=null&&p.lng!=null);
@@ -1260,25 +1332,36 @@ async function loadCal(){
   const sun=new Date(mon);sun.setDate(sun.getDate()+6);
   $('clabel').textContent=mon.toLocaleDateString('es-ES',{day:'numeric',month:'short'})+' – '+sun.toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'});
   for(let i=0;i<7;i++){const dt=new Date(mon);dt.setDate(dt.getDate()+i);const ds=dsOf(dt);const w=well[ds];
+   const acts=byDay[ds]||[],plans=plan[ds]||[],used=new Set();
+   const planHtml=plans.map(e=>{const a=acts.find(x=>!used.has(x.id)&&sameSession(x,e));
+     if(a)used.add(a.id);return planCard(e,{hideDate:true,done:a})}).join('');
+   const actHtml=acts.filter(a=>!used.has(a.id)).map(a=>'<div class="cal-act-line" data-day="'+esc(a.id)
+     +'" title="'+esc(cap(a.name))+'">🏃 <b>'+esc(cap(a.name))+'</b> <span class="sub">'
+     +[a.km?a.km+' km':null,a.load?'Carga '+Math.round(a.load):null,
+       a.rpe?'RPE '+a.rpe+'/10':null].filter(Boolean).join(' · ')+'</span></div>').join('');
    h+='<div data-date="'+ds+'" style="border:1px solid #1d2a3a;border-radius:10px;padding:10px;margin:6px 0">'
-     +'<b>'+cap(dt.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'}))+'</b>'
-     +(w&&(w.hrv||w.sleepSecs)?' <span class="sub">HRV '+(w.hrv??'—')+' ms · Sueño '+fmtSleep(w.sleepSecs)+'</span>':'')
-     +((byDay[ds]||[]).map(a=>'<div data-day="'+a.id+'" style="cursor:pointer;margin:6px 0">🏃 <b>'+esc(cap(a.name))+'</b> '+(a.km?a.km+' km':'')+(a.load?' · Carga '+Math.round(a.load):'')+(a.rpe?' · RPE '+a.rpe+'/10':'')+'</div>').join('')
-       +(plan[ds]||[]).map(e=>planCard(e)).join('')
-       ||'<div class="sub">Descanso</div>')+'</div>'}
+     +'<div class="cal-day-head"><b>'+cap(dt.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'}))+'</b>'
+     +(w&&(w.hrv||w.sleepSecs)?'<span class="sub">HRV '+(w.hrv??'—')+' ms · Sueño '+fmtSleep(w.sleepSecs)+'</span>':'')
+     +'</div>'+(actHtml+planHtml||'<div class="sub">Descanso</div>')+'</div>'}
  }else{
   const ds=dsOf(cursor),w=well[ds];
   $('clabel').textContent=cap(cursor.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long',year:'numeric'}));
   h='<div class="kv">'
    +'<div><span>HRV</span><b>'+(w?.hrv??'—')+'</b></div><div><span>Sueño</span><b>'+fmtSleep(w?.sleepSecs)+'</b></div><div><span>CTL</span><b>'+(w?.ctl?Math.round(w.ctl):'—')+'</b></div></div>'
-   +((byDay[ds]||[]).map(a=>'<div data-day="'+a.id+'" style="cursor:pointer;border:1px solid #1d2a3a;border-radius:10px;padding:12px;margin:8px 0">🏃 <b>'+esc(cap(a.name))+'</b><br><span class="sub">'+(a.km?a.km+' km · ':'')+(a.load?'Carga '+Math.round(a.load)+' · ':'')+(a.rpe?'RPE '+a.rpe+'/10':'')+' · Toca para ver el detalle</span></div>').join('')
-     +(plan[ds]||[]).map(e=>planCard(e)).join('')
-     ||'<p class="sub">Sin actividad este día.</p>')
+   +(()=>{const acts=byDay[ds]||[],plans=plan[ds]||[],used=new Set();
+     const planHtml=plans.map(e=>{const a=acts.find(x=>!used.has(x.id)&&sameSession(x,e));
+       if(a)used.add(a.id);return planCard(e,{hideDate:true,done:a})}).join('');
+     const actHtml=acts.filter(a=>!used.has(a.id)).map(a=>'<div class="cal-act-box" data-day="'+esc(a.id)
+       +'" title="'+esc(cap(a.name))+'">🏃 <b>'+esc(cap(a.name))+'</b><span class="sub">'
+       +[a.km?a.km+' km':null,a.load?'Carga '+Math.round(a.load):null,
+         a.rpe?'RPE '+a.rpe+'/10':null].filter(Boolean).join(' · ')
+       +' · Toca para ver el detalle</span></div>').join('');
+     return actHtml+planHtml||'<p class="sub">Sin actividad este día.</p>'})()
    +'<div style="margin-top:12px"><button class="ghost" data-new-event="'+ds+'">＋ Nuevo evento este día</button></div>';
  }
  $('cal').innerHTML=h;
  document.querySelectorAll('[data-day]').forEach(el=>el.onclick=e=>{e.stopPropagation();detail(el.dataset.day)});
- document.querySelectorAll('[data-date]').forEach(el=>el.onclick=()=>{calState.cursor=new Date(el.dataset.date+'T12:00:00');calState.mode='day';loadCal()});
+ document.querySelectorAll('[data-date]').forEach(el=>el.onclick=e=>{if(e.target.closest('[data-event],[data-day],button'))return;calState.cursor=new Date(el.dataset.date+'T12:00:00');calState.mode='day';loadCal()});
 }
 document.querySelectorAll('#cmode button').forEach(b=>b.onclick=()=>{calState.mode=b.dataset.m;loadCal()});
 $('cprev').onclick=()=>{const c=calState.cursor;calState.mode==='month'?c.setMonth(c.getMonth()-1):c.setDate(c.getDate()-(calState.mode==='week'?7:1));loadCal()};
@@ -1291,6 +1374,46 @@ function showView(v){document.body.classList.toggle('chat-on',v==='chat');
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{showView(b.dataset.view);if(b.dataset.view==='chat')loadChat()});
+
+// Auditoría de solapes en navegador real: ejecuta auditOverlaps() en la
+// consola (ideal a ~390px de ancho, en cada pestaña y en el detalle).
+// Devuelve la lista de problemas; vacía = sin solapes detectados.
+window.auditOverlaps=function(){
+ const issues=[],vis=el=>{const r=el.getBoundingClientRect(),st=getComputedStyle(el);
+  return r.width>0&&r.height>0&&st.visibility!=='hidden'&&st.display!=='none'};
+ const label=el=>el.tagName.toLowerCase()+(el.className&&typeof el.className==='string'
+  ?'.'+el.className.trim().split(/\s+/).join('.'):'')
+  +' "'+(el.textContent||'').trim().slice(0,40)+'"';
+ const overlap=(a,b)=>a.left<b.right-1&&b.left<a.right-1&&a.top<b.bottom-1&&b.top<a.bottom-1;
+ // a) El botón «?» no puede quedar sobre ningún texto visible ajeno.
+ document.querySelectorAll('.help-btn').forEach(btn=>{
+  if(!vis(btn))return;const br=btn.getBoundingClientRect();
+  const host=btn.closest('.has-help')||document.body;
+  host.querySelectorAll('h2,h3,b,span,div,p,button').forEach(el=>{
+   if(el===btn||el.contains(btn)||btn.contains(el)||!vis(el))return;
+   if(!(el.textContent||'').trim())return;
+   // Solo elementos con texto propio (hojas o texto directo), no contenedores.
+   const own=[...el.childNodes].some(n=>n.nodeType===3&&n.textContent.trim());
+   if(!own&&[...el.children].some(c=>(c.textContent||'').trim()))return;
+   if(overlap(br,el.getBoundingClientRect()))
+    issues.push('«?» solapa '+label(el));
+  });
+ });
+ // b) Texto que se sale de su caja sin truncado declarado.
+ document.querySelectorAll('main *,#detailOverlay *').forEach(el=>{
+  if(!vis(el)||!(el.textContent||'').trim())return;
+  const st=getComputedStyle(el);
+  if(st.overflowX==='visible'&&el.scrollWidth>el.clientWidth+2
+     &&st.whiteSpace==='nowrap')
+   issues.push('Texto desborda: '+label(el));
+ });
+ // c) Desbordamiento horizontal de la página.
+ if(document.documentElement.scrollWidth>innerWidth+1)
+  issues.push('La página desborda a lo ancho: '
+   +document.documentElement.scrollWidth+'px > '+innerWidth+'px');
+ return issues;
+};
+
 // ── Creador/editor de eventos ────────────────────────────────────────────────
 // Escribe en intervals.icu al momento (formato estructurado de intervals).
 // Que llegue a Garmin depende de la sincronización activada en intervals.
