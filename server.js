@@ -18,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.62.0";
+const VERSION    = "7.63.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -121,8 +121,8 @@ function discardQueued() {
 // Persistencia en wellness de fechas fijas (perfil 2000-01-01, notas
 // 2000-01-03, push 2000-01-04, chat 2000-02..05): ligera y prioritaria.
 const isPersistencePath = (path) =>
-  /\/wellness(?:\?|\/)(?:oldest=)?2000-0[1-5]-/.test(path)
-  || /\/wellness\/2000-0[1-5]-/.test(path);
+  /\/wellness(?:\?|\/)(?:oldest=)?2000-(?:0[1-9]|1[0-2])-/.test(path)
+  || /\/wellness\/2000-(?:0[1-9]|1[0-2])-/.test(path);
 function inferPriority(path, method, opts = {}) {
   if (opts.priority && opts.priority in PRIORITY) return opts.priority;
   if (method !== "GET" || isPersistencePath(path)) return "high";
@@ -139,7 +139,7 @@ function inferPriority(path, method, opts = {}) {
 // recuperación; si vuelve el 429, la ventana se reabre con backoff mayor.
 const COOLDOWN_BASE_MS = Number(process.env.INTERVALS_COOLDOWN_MS) || 60000;
 const COOLDOWN_MAX_MS = Number(process.env.INTERVALS_COOLDOWN_MAX_MS) || 15 * 60000;
-let cooldownUntil = 0, cooldownStreak = 0, cooldownProbes = 0;
+let cooldownUntil = 0, cooldownStreak = 0, cooldownProbes = 0, cooldownDurationMs = 0;
 let cooldownOpenedAt = 0, lastEssentialProbeAt = 0;
 const intervalsRateLimited = () => Date.now() < cooldownUntil;
 // Sonda esencial: perfil/chat son imprescindibles. Tras un enfriamiento
@@ -296,7 +296,7 @@ function appError(res, err) {
     error: err?.message || "Error inesperado.",
     rate_limited: limited,
     daily_budget: !!err?.dailyBudget,
-    retry_after_ms: err?.retryAfterMs ?? info.retry_after_ms,
+    retry_after_ms: Math.max(err?.retryAfterMs || 0, info.retry_after_ms || 0),
     retry_at: info.retry_at,
   });
 }
@@ -322,6 +322,7 @@ function openCooldown(retryAfterMs) {
   const duration = retryAfterMs != null && retryAfterMs > 0
     ? retryAfterMs : backoff;
   cooldownStreak++;
+  cooldownDurationMs = duration;
   cooldownProbes = 0;
   softGapMs = SOFT_START_MS; // arranque suave al recuperarse
   if (Date.now() >= cooldownUntil) cooldownOpenedAt = Date.now();
@@ -337,7 +338,10 @@ function cooldownGate(path = "", method = "GET", opts = {}) {
   if (now < cooldownUntil) {
     // El trabajo de fondo (push, refrescos) nunca sondea: ni siquiera la
     // sonda esencial. Solo una petición del atleta en la app puede.
-    const essential = !opts.background && method === "GET" && isPersistencePath(path);
+    // Sonda esencial solo en enfriamientos cortos: con cuota diaria
+    // (Retry-After de horas) sondear cada 25 s golpea un límite agotado.
+    const essential = !opts.background && method === "GET" && isPersistencePath(path)
+      && cooldownDurationMs <= COOLDOWN_MAX_MS;
     if (essential && now - cooldownOpenedAt >= ESSENTIAL_PROBE_MS
         && now - lastEssentialProbeAt >= ESSENTIAL_PROBE_MS) {
       lastEssentialProbeAt = now;
@@ -355,7 +359,7 @@ function cooldownGate(path = "", method = "GET", opts = {}) {
   return false;
 }
 function cooldownSuccess(wasProbe) {
-  if (wasProbe) { cooldownUntil = 0; cooldownStreak = 0; cooldownProbes = 0; }
+  if (wasProbe) { cooldownUntil = 0; cooldownStreak = 0; cooldownProbes = 0; cooldownDurationMs = 0; }
   // Arranque suave: cada respuesta correcta acerca el ritmo al normal.
   if (softGapMs > MIN_GAP_MS)
     softGapMs = Math.max(MIN_GAP_MS, Math.floor(softGapMs / 2));
@@ -591,8 +595,9 @@ const dateStr = z.string().refine(isValidDateStr, "Fecha no válida: usa YYYY-MM
 const daysBetween = (a, b) => Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000);
 
 function safeRange(oldest, newest, maxDays = 60) {
-  const end  = newest || today();
-  const start= oldest || daysAgo(maxDays);
+  let end  = newest || today();
+  let start= oldest || daysAgo(maxDays);
+  if (start > end) [start, end] = [end, start]; // rango invertido: se ordena, no se pide vacío
   const diff = (new Date(end) - new Date(start)) / 86400000;
   return diff > maxDays ? { oldest: addDays(end, -maxDays), newest: end } : { oldest: start, newest: end };
 }
@@ -650,8 +655,9 @@ function fmtSecs(secs) {
 // "5:00" → 3.333 m/s
 function paceStrToMps(str) {
   const m = String(str).trim().match(/^(\d+):(\d{1,2})$/);
-  if (!m) return null;
+  if (!m || Number(m[2]) > 59) return null;
   const secs = parseInt(m[1]) * 60 + parseInt(m[2]);
+  if (secs < 120 || secs > 1200) return null; // ritmo humano plausible
   return secs > 0 ? 1000 / secs : null;
 }
 
@@ -941,15 +947,28 @@ function parseFuelRecords(wellnessEntries) {
 }
 // Append de una línea estructurada al comentario de wellness del día,
 // leyendo antes para no borrar nada y sin duplicar el registro exacto.
-async function appendWellnessLine(date, line) {
-  const existing = toArray(await callIntervals(
-    `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: date, newest: date })}`), "wellness")[0] || {};
-  const current = existing.comments || existing.notes || "";
-  if (current.split("\n").some(l => l.trim() === line)) return { duplicate: true };
-  const comments = current ? `${current.replace(/\s+$/, "")}\n${line}` : line;
-  await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT", { id: date, comments });
-  return { duplicate: false };
+// Escrituras wellness serializadas en proceso: dos appends a la vez
+// (review + snapshot, dolor + fueling) no se pisan entre sí.
+let wellnessWriteChain = Promise.resolve();
+function withWellnessLock(fn) {
+  const run = wellnessWriteChain.then(fn, fn);
+  wellnessWriteChain = run.catch(() => {});
+  return run;
 }
+async function appendWellnessLines(date, lines) {
+  return withWellnessLock(async () => {
+    const existing = toArray(await callIntervals(
+      `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: date, newest: date })}`), "wellness")[0] || {};
+    const current = existing.comments || existing.notes || "";
+    const have = new Set(current.split("\n").map(l => l.trim()));
+    const fresh = lines.filter(l => l && !have.has(l.trim()));
+    if (!fresh.length) return { duplicate: true, added: 0 };
+    const comments = current ? `${current.replace(/\s+$/, "")}\n${fresh.join("\n")}` : fresh.join("\n");
+    await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT", { id: date, comments });
+    return { duplicate: false, added: fresh.length };
+  });
+}
+const appendWellnessLine = (date, line) => appendWellnessLines(date, [line]);
 
 const isStrengthType = (type, name = "") =>
   /weight|strength|gym/i.test(type || "") || /fuerza|strength|gym|gimnasio|pesas/i.test(name || "");
@@ -1048,10 +1067,11 @@ async function cached(store, key, ttl, fn) {
 
 // GET sobre /activity/{id}{suffix}: prueba el ID tal cual y, ante 404, sin la "i"
 async function activityGet(activity_id, suffix = "", opts = {}) {
-  try { return await callIntervals(`/activity/${activity_id}${suffix}`, "GET", null, opts); }
+  const id = encodeURIComponent(String(activity_id));
+  try { return await callIntervals(`/activity/${id}${suffix}`, "GET", null, opts); }
   catch (e) {
     if (String(activity_id) === cleanId(activity_id) || !/ 404/.test(e.message)) throw e;
-    return await callIntervals(`/activity/${cleanId(activity_id)}${suffix}`, "GET", null, opts);
+    return await callIntervals(`/activity/${encodeURIComponent(cleanId(activity_id))}${suffix}`, "GET", null, opts);
   }
 }
 
@@ -1062,8 +1082,15 @@ async function fetchActivity(activity_id) {
 
 // Streams: siempre el conjunto completo, en caché 24 h (el parámetro types se ignora)
 const STREAM_TYPES = "time,heartrate,velocity_smooth,distance,cadence,altitude,watts,temp,latlng,grade_smooth";
-async function fetchStreams(activity_id, _types) {
-  return cached(streamCache, `st:${cleanId(activity_id)}`, 24 * HOUR, async () => {
+async function fetchStreams(activity_id, types) {
+  // Pedir solo tiempo/distancia usa la vía ligera compartida con
+  // mejores esfuerzos, no el conjunto completo.
+  if (types && String(types).split(",").every(t => ["time", "distance"].includes(t.trim()))) {
+    const td = await fetchTimeDistance(activity_id);
+    return { time: td.time, dist: td.dist, hr: [], vel: [], cad: [], alt: [],
+      pwr: [], temp: [], latlng: [], grade: [], types: ["time", "distance"] };
+  }
+  return cached(streamCache, `st:${cleanId(activity_id)}`, 7 * 24 * HOUR, async () => {
     const raw = await activityGet(activity_id, `/streams?${new URLSearchParams({ types: STREAM_TYPES })}`);
     const streams = Array.isArray(raw) ? raw : (raw ? [raw] : []);
     const byType = {};
@@ -1088,7 +1115,7 @@ async function fetchStreams(activity_id, _types) {
 // conjunto completo de 60 actividades con la caché fría tras un despliegue
 // dejaba las predicciones en "Calculando..." durante minutos.
 async function fetchTimeDistance(activity_id) {
-  return cached(streamCache, `bst:${cleanId(activity_id)}`, 24 * HOUR, async () => {
+  return cached(streamCache, `bst:${cleanId(activity_id)}`, 7 * 24 * HOUR, async () => {
     const raw = await activityGet(activity_id, `/streams?${new URLSearchParams({ types: "time,distance" })}`, { priority: "low", retries: 0 });
     const streams = Array.isArray(raw) ? raw : (raw ? [raw] : []);
     const byType = {};
@@ -1120,7 +1147,7 @@ function invalidateActivity(activity_id) {
 }
 
 // ─── Utilidades de ritmo ─────────────────────────────────────────────────────
-const paceToSecs = (s) => { const m = String(s).trim().match(/^(\d{1,2}):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : null; };
+const paceToSecs = (s) => { const m = String(s).trim().match(/^(\d{1,3}):(\d{2})$/); if (!m || +m[2] > 59) return null; const t = +m[1] * 60 + +m[2]; return t >= 60 && t <= 7200 ? t : null; };
 const pS = (mps) => (mps > 0 ? fmtSecs(1000 / mps) : "-");            // m/s → "m:ss"
 const kmBuckets = (m) => { const t = m || 0; const n = Math.ceil(t / 1000); return Math.max(1, t - (n - 1) * 1000 < 100 ? n - 1 : n); };
 const actDate = (a) => (a.start_date_local || a.date || "").split("T")[0];
@@ -1770,7 +1797,12 @@ function createServer() {
     toolNames.add(name);
     toolCount = toolNames.size;
     TOOL_REGISTRY.set(name, { name, description, schema, handler });
-    return registerTool(name, description, schema, handler);
+    // Errores distinguibles por clientes MCP, no solo por el texto ❌.
+    return registerTool(name, description, schema, async (args) => {
+      const r = await handler(args);
+      const text = (r?.content || []).map(c => c.text || "").join("\n");
+      return text.startsWith("❌") ? { ...r, isError: true } : r;
+    });
   };
 
   srv.tool("get_daily_briefing",
@@ -2364,9 +2396,10 @@ function createServer() {
     },
     async ({ start_date, end_date, event_id }) => {
       try {
+        const range = safeRange(start_date || today(), end_date || daysAhead(21), 180);
         const evs = event_id
-          ? [await callIntervals(`/athlete/${ATHLETE_ID}/events/${event_id}`)].flat()
-          : toArray(await callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: start_date || today(), newest: end_date || daysAhead(21) })}`), "events");
+          ? [await callIntervals(`/athlete/${ATHLETE_ID}/events/${encodeURIComponent(event_id)}`)].flat()
+          : toArray(await callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: range.oldest, newest: range.newest })}`), "events");
         if (!evs.length || !evs[0]) return { content: [{ type: "text", text: "No hay eventos planificados." }] };
         const L = evs.map(e => {
           const pk = plannedKm(e);
@@ -2398,7 +2431,24 @@ function createServer() {
     },
     async ({ events }) => {
       try {
-        const bodies = events.map(e => {
+        // Idempotencia: si un reintento repite la llamada tras perder la
+        // respuesta, los eventos ya existentes (fecha+nombre+tipo) se
+        // omiten en vez de duplicar la semana entera.
+        const dates = events.map(e => e.date).sort();
+        const existing = toArray(await callIntervals(
+          `/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: dates[0], newest: dates[dates.length - 1] })}`), "events");
+        const seen = new Set(existing.map(c =>
+          `${String(c.start_date_local || "").slice(0, 10)}|${c.name}|${c.type || ""}`));
+        const fresh = [], skipped = [];
+        for (const e of events) {
+          const k = `${e.date}|${e.name}|${e.type || "Run"}`;
+          if (seen.has(k)) skipped.push(e);
+          else { seen.add(k); fresh.push(e); }
+        }
+        if (!fresh.length)
+          return { content: [{ type: "text", text:
+            `✅ Sin duplicados: los ${skipped.length} eventos ya existían, no se creó ninguno.` }] };
+        const bodies = fresh.map(e => {
           const t = e.time ? `${e.time}:00` : (dayOfWeek(e.date) === 6 ? "09:00:00" : "19:00:00");
           return {
             start_date_local: `${e.date}T${t}`,
@@ -2408,7 +2458,7 @@ function createServer() {
             description: e.description || "",
             ...(e.duration_mins && { moving_time: e.duration_mins * 60 }),
             ...(e.distance_km   && { distance: Math.round(e.distance_km * 1000) }),
-            ...(e.load          && { load: e.load }),
+            ...(e.load != null  && { load: e.load }),
           };
         });
         const res = await callIntervals(`/athlete/${ATHLETE_ID}/events/bulk`, "POST", bodies);
@@ -2416,21 +2466,25 @@ function createServer() {
 
         // intervals devuelve los eventos ordenados por fecha → emparejar por fecha + nombre, nunca por posición
         const pool = [...created];
-        const matched = events.map(e => {
+        const matched = fresh.map(e => {
           const k = pool.findIndex(c => (c.start_date_local || "").startsWith(e.date) && c.name === e.name);
           return k === -1 ? null : pool.splice(k, 1)[0];
         });
 
         // Fijar duración de las sesiones de fuerza
-        await Promise.all(events.map(async (e, i) => {
+        const durFails = [];
+        await Promise.all(fresh.map(async (e, i) => {
           const c = matched[i];
           if (c?.id && e.duration_mins && /weight|strength/i.test(e.type || "")) {
-            try { await callIntervals(`/athlete/${ATHLETE_ID}/events/${c.id}`, "PUT", { moving_time: e.duration_mins * 60 }); } catch (_) {}
+            try { await callIntervals(`/athlete/${ATHLETE_ID}/events/${c.id}`, "PUT", { moving_time: e.duration_mins * 60 }); }
+            catch (_) { durFails.push(e.name); }
           }
         }));
 
-        const L = [`✅ ${created.length || events.length} eventos creados`];
-        events.forEach((e, i) => L.push(`   ${e.date} — ${e.name} (${e.type || "Run"})${matched[i]?.id ? ` [ID:${matched[i].id}]` : ""}`));
+        const L = [`✅ ${created.length} eventos creados` +
+          (skipped.length ? ` · ${skipped.length} ya existían (omitidos)` : "") +
+          (durFails.length ? ` · ⚠️ duración de fuerza no fijada en: ${durFails.join(", ")}` : "")];
+        fresh.forEach((e, i) => L.push(`   ${e.date} — ${e.name} (${e.type || "Run"})${matched[i]?.id ? ` [ID:${matched[i].id}]` : ""}`));
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ create_events: ${err.message}` }] };
@@ -2445,28 +2499,30 @@ function createServer() {
       name:          z.string().optional().describe("New workout name"),
       description:   z.string().optional().describe("New description (use intervals.icu workout format with - steps)"),
       date:          dateStr.optional().describe("New date YYYY-MM-DD"),
-      load:          z.number().optional().describe("New target TSS/load"),
-      duration_mins: z.number().optional().describe("New planned duration in minutes"),
+      load:          z.number().min(0).max(2000).optional().describe("New target TSS/load"),
+      duration_mins: z.number().min(0).max(1440).optional().describe("New planned duration in minutes"),
     },
     async ({ event_id, name, description, date, load, duration_mins }) => {
       try {
         const body = {
           ...(name          && { name }),
           ...(description   != null && { description }),
-          ...(load          && { load }),
-          ...(duration_mins && { moving_time: duration_mins * 60 }),
+          ...(load          != null && { load }),
+          ...(duration_mins != null && { moving_time: duration_mins * 60 }),
         };
+        if (!date && !Object.keys(body).length)
+          return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
         if (date) {
           // Conservar la hora original del evento si se puede leer; si no, hora por defecto
           let startTime = dayOfWeek(date) === 6 ? "09:00:00" : "19:00:00";
           try {
-            const cur = await callIntervals(`/athlete/${ATHLETE_ID}/events/${event_id}`);
+            const cur = await callIntervals(`/athlete/${ATHLETE_ID}/events/${encodeURIComponent(event_id)}`);
             const m = String(cur?.start_date_local || "").match(/T(\d{2}:\d{2}(?::\d{2})?)/);
             if (m) startTime = m[1].length === 5 ? `${m[1]}:00` : m[1];
           } catch (_) {}
           body.start_date_local = `${date}T${startTime}`;
         }
-        await callIntervals(`/athlete/${ATHLETE_ID}/events/${event_id}`, "PUT", body);
+        await callIntervals(`/athlete/${ATHLETE_ID}/events/${encodeURIComponent(event_id)}`, "PUT", body);
         return { content: [{ type: "text", text: `✅ Evento ${event_id} actualizado correctamente.` }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ update_event: ${err.message}` }] };
@@ -2479,8 +2535,13 @@ function createServer() {
     { event_id: z.string().describe("Event ID") },
     async ({ event_id }) => {
       try {
-        await callIntervals(`/athlete/${ATHLETE_ID}/events/${event_id}`, "DELETE");
-        return { content: [{ type: "text", text: `✅ Event ${event_id} deleted.` }] };
+        try {
+          await callIntervals(`/athlete/${ATHLETE_ID}/events/${encodeURIComponent(event_id)}`, "DELETE");
+        } catch (e) {
+          if (!/ 404/.test(e.message)) throw e;
+          return { content: [{ type: "text", text: `✅ Evento ${event_id} ya no existía.` }] };
+        }
+        return { content: [{ type: "text", text: `✅ Evento ${event_id} borrado.` }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ ${err.message}` }] };
       }
@@ -2506,12 +2567,16 @@ function createServer() {
         };
         if (description != null) body.description = description;
         if (append_note) {
-          const current = description != null ? description : ((await fetchActivity(activity_id))?.description || "");
+          const current = description != null ? description
+            : ((await activityGet(activity_id))?.description || ""); // fresco: append no pisa notas recientes
           body.description = `${current ? current + "\n\n" : ""}📝 ${append_note}`;
         }
         if (!Object.keys(body).length) return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
-        try { await callIntervals(`/activity/${activity_id}`, "PUT", body); }
-        catch (_) { await callIntervals(`/activity/${cleanId(activity_id)}`, "PUT", body); }
+        try { await callIntervals(`/activity/${encodeURIComponent(activity_id)}`, "PUT", body); }
+        catch (e) {
+          if (!/ 404/.test(e.message)) throw e;
+          await callIntervals(`/activity/${encodeURIComponent(cleanId(activity_id))}`, "PUT", body);
+        }
         invalidateActivity(activity_id);
         const parts = [rpe != null && `RPE ${rpe}`, feel != null && `feel ${feel}`, name && "nombre", (description != null || append_note) && "descripción"].filter(Boolean);
         return { content: [{ type: "text", text: `✅ Actividad ${activity_id} actualizada: ${parts.join(", ")}` }] };
@@ -2549,8 +2614,10 @@ function createServer() {
           ...(mood        != null && { mood }),
           ...(motivation  != null && { motivation }),
           ...(soreness    != null && { soreness }),
-          ...(notes                && { notes }),
+          ...(notes                != null && { notes }),
         };
+        if (Object.keys(body).length <= 1)
+          return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
         await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT", body);
         return { content: [{ type: "text", text: `✅ Wellness updated for ${date}` }] };
       } catch (err) {
@@ -2600,9 +2667,14 @@ function createServer() {
         }
         if (!Object.keys(body).length) return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
 
+        const effLthr = lthr ?? cfg.lthr, effMax = max_hr ?? cfg.max_hr;
+        if (effLthr != null && effMax != null && effLthr >= effMax)
+          return { content: [{ type: "text", text: "❌ El LTHR debe ser menor que la FC máxima." }] };
         if (!newZones && rescale_hr_zones && Array.isArray(cfg.hr_zones) && cfg.hr_zones.length && (lthr != null || max_hr != null)) {
           const ratio = lthr != null && cfg.lthr ? lthr / cfg.lthr : 1;
           newZones = cfg.hr_zones.map((z, i, arr) => i === arr.length - 1 ? (max_hr ?? cfg.max_hr ?? z) : Math.round(z * ratio));
+          if (newZones.some((v, i) => i > 0 && v <= newZones[i - 1]))
+            return { content: [{ type: "text", text: "❌ Las zonas reescaladas no quedan crecientes: pasa hr_zones explícitas." }] };
           body.hr_zones = newZones;
         }
         await callIntervals(`/athlete/${ATHLETE_ID}/sport-settings/${cfg.id}`, "PUT", body);
@@ -2627,16 +2699,21 @@ function createServer() {
       try {
         const nDays = Math.min(days, 180);
         const params = new URLSearchParams({ oldest: daysAgo(nDays), newest: today() });
-        const acts = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/activities?${params}`), "activities")
-          .filter(a => a.type === "Run" && (a.distance || 0) >= 1000 && !a.trainer)
-          .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local)))
-          .slice(0, Math.min(max_activities, 80));
-        if (!acts.length) return { content: [{ type: "text", text: "No hay carreras en ese periodo." }] };
-
+        const pool = toArray(await callIntervals(`/athlete/${ATHLETE_ID}/activities?${params}`), "activities")
+          .filter(a => a.type === "Run" && (a.distance || 0) >= 1000 && !a.trainer);
+        if (!pool.length) return { content: [{ type: "text", text: "No hay carreras en ese periodo." }] };
         const DIST = [[1000,"1 km"],[3000,"3 km"],[5000,"5 km"],[10000,"10 km"],[15000,"15 km"],[21097.5,"Media"],[30000,"30 km"]];
+        // Streams solo de candidatas a marca (las más rápidas por
+        // distancia), no de todas las carreras del periodo.
+        const chosen = new Map();
+        for (const [m] of DIST)
+          pool.filter(a => (a.distance || 0) >= m * 0.98)
+            .sort((a, b) => (b.average_speed || 0) - (a.average_speed || 0))
+            .slice(0, 6).forEach(a => chosen.set(String(a.id), a));
+        const acts = [...chosen.values()].slice(0, Math.min(max_activities, 80));
         const best = {};
-        for (let i = 0; i < acts.length; i += 3) {
-          const batch = acts.slice(i, i + 3);
+        for (let i = 0; i < acts.length; i += 6) {
+          const batch = acts.slice(i, i + 6);
           const results = await Promise.all(batch.map(a => fetchStreams(a.id, "time,distance").then(st => ({ a, st })).catch(() => null)));
           for (const r of results) {
             if (!r) continue;
@@ -2694,7 +2771,7 @@ function createServer() {
     {
       until:        dateStr.optional().describe("Fecha final YYYY-MM-DD (default: variable RACE_DATE del servidor; obligatoria si no está definida)"),
       weekly_loads: z.array(z.number().min(0).max(5000)).max(104).optional().describe("Carga semanal (TSS) para cada semana SIN entrenos planificados, en orden. Si faltan semanas se repite la última"),
-      key_dates:    z.array(dateStr).optional().describe("Fechas clave YYYY-MM-DD para mostrar la forma de esa mañana (carreras)"),
+      key_dates:    z.array(dateStr).max(20).optional().describe("Fechas clave YYYY-MM-DD para mostrar la forma de esa mañana (carreras)"),
       day_pattern:  z.array(z.number().min(0).max(1)).length(7).optional().describe("Reparto de la carga semanal lun→dom (default: [0.13,0.18,0.05,0.17,0.13,0.34,0])"),
     },
     async ({ until, weekly_loads, key_dates, day_pattern }) => {
@@ -2703,6 +2780,7 @@ function createServer() {
         if (!until) return { content: [{ type: "text", text: "❌ Falta la fecha final: pasa until (YYYY-MM-DD) o define RACE_DATE en el servidor." }] };
         const d = today();
         if (until <= d) return { content: [{ type: "text", text: "❌ La fecha final debe ser futura." }] };
+        if (daysBetween(d, until) > 730) return { content: [{ type: "text", text: "❌ La fecha final no puede estar a más de 2 años." }] };
         const pattern = day_pattern || [0.13, 0.18, 0.05, 0.17, 0.13, 0.34, 0];
         const psum = pattern.reduce((a, b) => a + b, 0) || 1;
         const histStart = addDays(mondayOf(d), -56);
@@ -2933,9 +3011,9 @@ function createServer() {
           if (b.secs / a.secs < 1.4) warnings.push(`esfuerzos demasiado parecidos en duración (${fmtSecs(a.secs)} vs ${fmtSecs(b.secs)}): el cálculo de CS/D' es inestable; mejor ratio ≥1,8 (ej. 4-6 min y 10-15 min)`);
           if (Math.abs(daysBetween(a.date, b.date)) > 21) warnings.push(`esfuerzos separados ${Math.abs(daysBetween(a.date, b.date))} días: la forma puede haber cambiado entre ambos`);
           if (b.speed >= a.speed) warnings.push(`el esfuerzo largo no es más lento que el corto: o el corto no fue máximo o hay error de distancia/duración`);
-          const cs = (b.dist - a.dist) / (b.secs - a.secs);
+          const cs = b.secs > a.secs ? (b.dist - a.dist) / (b.secs - a.secs) : NaN;
           const dPrime = a.dist - cs * a.secs;
-          if (cs > 0) {
+          if (Number.isFinite(cs) && cs > 0) {
             const csSecs = 1000 / cs;
             if (csSecs < 150 || csSecs > 480) warnings.push(`CS resultante ${fmtSecs(csSecs)}/km fuera de rango plausible: revisar datos del test`);
             if (dPrime < 0) warnings.push(`D' negativo (${fmt0(dPrime)} m): el esfuerzo corto probablemente no fue máximo o el largo fue demasiado bueno`);
@@ -3005,7 +3083,8 @@ function createServer() {
         const todayEvs = events.filter(e => evDate(e) === ref);
         const main = todayEvs.map(e => ({ e, t: classifySession(e) })).sort((x, y) => SESSION_RANK[y.t] - SESSION_RANK[x.t])[0];
         const yRpe = Math.max(0, ...acts.filter(a => actDate(a) === addDays(ref, -1)).map(a => firstDefined(a.icu_rpe, a.perceived_exertion) || 0));
-        const rd = assessReadiness({ d: ref, wl, sessionType: main ? main.t : "rest", yRpe });
+        const garmin = await fetchGarminSummary(2).catch(() => null);
+        const rd = assessReadiness({ d: ref, wl, sessionType: main ? main.t : "rest", yRpe, garmin });
 
         const weeks = weeklyTotals(acts, ref, 5);
         const curLoad = weeks[weeks.length - 1].load;
@@ -3036,7 +3115,7 @@ function createServer() {
           if (to) add("mover", main.e, `molestia registrada de ${painMax}/10 esta semana (${painZones.join(", ")}) con ${SESSION_NAME[main.t]} hoy: mover 24-48 h y reevaluar con registro diario`,
             { tool: "update_event", args: { event_id: String(main.e.id), date: to } });
           else add("sustituir", main.e, `molestia registrada de ${painMax}/10 esta semana (${painZones.join(", ")}) y sin día libre para mover: sustituir hoy por rodaje Z1 30-40 min o descanso`,
-            { tool: "update_event", args: { event_id: String(main.e.id), name: "Rodaje Z1 (sustituye sesión clave)", duration_mins: 40 } });
+            { tool: "update_event", args: { event_id: String(main.e.id), name: "Rodaje Z1 (sustituye sesión clave)", duration_mins: 40, description: "- 40m Z1 HR" } });
         } else if (main && ["quality", "long"].includes(main.t) && painMax >= 5 && rd.level === "green" && !keyIds.has(String(main.e.id))) {
           const mins = main.e.moving_time ? Math.round(main.e.moving_time / 60 * 0.8) : null;
           add("recortar", main.e, `molestia registrada de ${painMax}/10 esta semana (${painZones.join(", ")}): mantener la sesión recortando ~20% y parar si la molestia aumenta durante el entreno`,
@@ -3050,7 +3129,7 @@ function createServer() {
             if (to) add("mover", main.e, `semáforo rojo (${rd.reasons.join(" · ") || "readiness baja"}) con ${SESSION_NAME[main.t]} hoy: mover 24-48 h y hoy descanso o rodaje corto Z1`,
               { tool: "update_event", args: { event_id: String(main.e.id), date: to } });
             else add("sustituir", main.e, `semáforo rojo y sin día libre/protegido para mover: sustituir hoy por rodaje Z1 30-40 min o descanso`,
-              { tool: "update_event", args: { event_id: String(main.e.id), name: "Rodaje Z1 (sustituye sesión clave)", duration_mins: 40 } });
+              { tool: "update_event", args: { event_id: String(main.e.id), name: "Rodaje Z1 (sustituye sesión clave)", duration_mins: 40, description: "- 40m Z1 HR" } });
           } else if (rd.level === "amber" && painMax < 7 && !keyIds.has(String(main.e.id))) {
             const mins = main.e.moving_time ? Math.round(main.e.moving_time / 60 * 0.8) : null;
             add("recortar", main.e, `semáforo ámbar (${rd.reasons.join(" · ") || "readiness justa"}): mantener la sesión recortando ~20% el trabajo`,
@@ -3341,10 +3420,12 @@ function createServer() {
         // Adherencia por tipo: completada / modificada (>25% de desvío) / perdida
         const byType = {};
         const outcomes = [];
+        const usedActs = new Set();
         for (const e of events) {
           const t = classifySession(e);
-          const match = acts.find(a => actDate(a) === evDate(e) && pairedEvent(a, [e]) === e)
-            || acts.find(a => actDate(a) === evDate(e) && (isRun(a) === /run/i.test(e.type || "Run")));
+          const match = acts.find(a => !usedActs.has(String(a.id)) && actDate(a) === evDate(e) && pairedEvent(a, [e]) === e)
+            || acts.find(a => !usedActs.has(String(a.id)) && actDate(a) === evDate(e) && (isRun(a) === /run/i.test(e.type || "Run")));
+          if (match) usedActs.add(String(match.id));
           let outcome = "perdida";
           if (match) {
             outcome = "completada";
@@ -3379,6 +3460,23 @@ function createServer() {
         const runs = acts.filter(isRun);
         for (let i = 0; i < runs.length; i += 3) {
           await Promise.all(runs.slice(i, i + 3).map(async (a) => {
+            // Zonas ya calculadas por Intervals en la lista: sin pedir
+            // streams de cada carrera. Solo si faltan se va al stream.
+            const zt = a.icu_hr_zone_times;
+            if (Array.isArray(zt) && zt.some(v => v > 0)) {
+              const paired0 = pairedEvent(a, events);
+              const race0 = paired0 ? classifySession(paired0) === "race"
+                : classifySession({ name: a.name, type: a.type, category: a.category }) === "race";
+              if (race0) raceRuns++;
+              const wk0 = mondayOf(actDate(a));
+              const zw0 = zoneByWeek[wk0] = zoneByWeek[wk0] || new Array(u.length).fill(0);
+              zt.forEach((v, z) => {
+                if (!(v > 0) || z >= u.length) return;
+                zoneSecs[z] += v; zw0[z] += v;
+                if (!race0) zoneSecsNoRace[z] += v;
+              });
+              return;
+            }
             const st = await fetchStreams(a.id).catch(() => null);
             if (!st?.hr.length) return;
             const paired = pairedEvent(a, events);
@@ -3885,7 +3983,7 @@ function createServer() {
         gain_m:      z.number().min(-5000).max(5000).optional().describe("Desnivel neto del tramo en m (alternativa a grade_pct)"),
       })).max(50).optional().describe("Perfil simplificado por tramos que suman la distancia"),
       carbs_per_hour: z.number().min(0).max(150).optional().describe("Carbohidratos objetivo g/h (default según duración, ver get_fueling_plan)"),
-      dose_carbs_g:   z.number().positive().max(100).optional().describe("Gramos por toma para espaciar avituallamientos (default: 25)"),
+      dose_carbs_g:   z.number().min(5).max(100).optional().describe("Gramos por toma para espaciar avituallamientos (default: 25)"),
       create_event:   z.boolean().optional().describe("Crear el evento de carrera con el plan (default: false, solo lectura)"),
       race_name:      z.string().max(80).optional().describe("Nombre del evento si create_event (default genérico)"),
     },
@@ -3893,7 +3991,7 @@ function createServer() {
              elevation_profile, carbs_per_hour, dose_carbs_g = 25, create_event = false, race_name }) => {
       try {
         const parseTime = (s) => {
-          const m = String(s || "").trim().match(/^(?:(\d+):)?([0-5]?\d):([0-5]\d)$/);
+          const m = String(s || "").trim().match(/^(?:(\d+):)?(\d{1,3}):([0-5]\d)$/);
           return m ? (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]) : null;
         };
         let totalSecs = target_time ? parseTime(target_time) : null;
@@ -3959,9 +4057,17 @@ function createServer() {
           `   • Si se llega sobrado al último cuarto, acelerar progresivamente; no antes.`);
         L.push(``, `ℹ️ Parciales con salida controlada y modelo de pendiente/calor orientativos; el objetivo manda sobre el parcial si las sensaciones dicen otra cosa.`);
         if (create_event) {
+          const name = race_name || `Carrera ${distance_km} km`;
+          const existing = toArray(await callIntervals(
+            `/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: race_date, newest: race_date })}`), "events");
+          if (existing.some(e => String(e.start_date_local || "").startsWith(race_date) && e.name === name)) {
+            L.push(``, `✅ El evento de carrera ya existía el ${race_date}; no se creó otro.`);
+            L.push(``, JSON.stringify({ distance_km, event_created: false, duplicate: true }));
+            return { content: [{ type: "text", text: L.join("\n") }] };
+          }
           const body = [{
             start_date_local: `${race_date}T09:00:00`,
-            name: race_name || `Carrera ${distance_km} km`,
+            name,
             type: "Run", category: "RACE_A",
             description: L.join("\n"),
             moving_time: Math.round(adjustedSecs),
@@ -4001,7 +4107,7 @@ function createServer() {
   srv.tool("get_race_prep_history",
     "History of how a past race was prepared, computed from Intervals activities and wellness: weekly run volume and load for the weeks before the race, long runs, quality sessions, strength sessions, CTL progression, peak week, taper and the race result, plus the athlete's own editable lessons/notes for that preparation (maintained in the app). Defaults to the most recent marathon-distance race. Use it when planning running training, especially a marathon block: compare the current preparation with what was done before that race (volume progression, peak week, long runs, taper) instead of planning from scratch, and respect the athlete's notes on what worked.",
     {
-      race_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Fecha de la carrera pasada YYYY-MM-DD (opcional; por defecto el maratón más reciente)"),
+      race_date: dateStr.optional().describe("Fecha de la carrera pasada YYYY-MM-DD (opcional; por defecto el maratón más reciente)"),
       weeks: z.number().int().min(6).max(30).optional().describe("Semanas de preparación a resumir (default: 18)"),
     },
     async ({ race_date, weeks = 18 }) => {
@@ -4023,7 +4129,7 @@ function createServer() {
     "Garmin health data that does not reach intervals, via the official Garmin Personal API (own account, read-only): sleep with stages and score (including naps when Garmin reports them), Body Battery, stress, SpO2 and HRV. Requires GARMIN_API_KEY in the server environment (key created by the user in Garmin Connect web, up to 1 year); without it, explains how to enable it. Raw fields are returned trimmed so the coach can see exactly what Garmin provides.",
     {
       days: z.number().int().min(1).max(28).optional().describe("Días hacia atrás desde hoy (default: 7, máximo 28)"),
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Fecha final YYYY-MM-DD (default: hoy)"),
+      date: dateStr.optional().describe("Fecha final YYYY-MM-DD (default: hoy)"),
     },
     async ({ days = 7, date }) => {
       try {
@@ -4239,7 +4345,7 @@ function goalsCountdown(profile, raceEvents, ref) {
 // el comentario wellness de una fecha fija, como el perfil.
 const RACE_PREP_NOTES_DATE = "2000-01-03";
 let racePrepNotesCache = null; // {at, notes}
-async function readRacePrepNotes() {
+async function readRacePrepNotes(strict = false) {
   if (racePrepNotesCache && Date.now() - racePrepNotesCache.at < 5 * 60 * 1000)
     return racePrepNotesCache.notes;
   try {
@@ -4249,11 +4355,15 @@ async function readRacePrepNotes() {
     const notes = parsed && typeof parsed === "object" && parsed.notes ? parsed.notes : {};
     racePrepNotesCache = { at: Date.now(), notes };
     return notes;
-  } catch (_) { return racePrepNotesCache?.notes || {}; }
+  } catch (e) {
+    if (racePrepNotesCache) return racePrepNotesCache.notes;
+    if (strict) throw e; // guardar sin haber leído borraría las demás notas
+    return {};
+  }
 }
 async function writeRacePrepNote(date, text) {
   racePrepDataCache = null; racePrepCache = null;
-  const notes = await readRacePrepNotes();
+  const notes = { ...(await readRacePrepNotes(true)) };
   if (text) notes[date] = text; else delete notes[date];
   await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${RACE_PREP_NOTES_DATE}`, "PUT",
     { id: RACE_PREP_NOTES_DATE, comments: `[raceprep] ${JSON.stringify({ notes })}` });
@@ -4375,11 +4485,18 @@ function racePrepCandidates(acts, events, ref, notes = {}) {
 let racePrepCache = null; // {key, at, value} — resumen para el chat, 10 min
 let racePrepDataCache = null; // {key, at, data, promise}
 async function racePrepData(raceDate = null, weeks = 18) {
+  // Caché de resultado 1 h: el histórico de una carrera pasada no cambia
+  // cada minuto y leer 730 días en cada entrada quemaba cuota.
   const cacheKey = `${today()}:${raceDate || "auto"}:${weeks}`;
   const hit = racePrepDataCache;
   if (hit?.key === cacheKey && hit.promise) return hit.promise;
+  if (hit?.key === cacheKey && hit.data && Date.now() - hit.at < 3600000) return hit.data;
   const promise = racePrepDataRaw(raceDate, weeks)
-    .then(data => { if (racePrepDataCache?.promise === promise) racePrepDataCache = null; return data; })
+    .then(data => {
+      if (racePrepDataCache?.promise === promise)
+        racePrepDataCache = { key: cacheKey, at: Date.now(), data, promise: null };
+      return data;
+    })
     .catch(err => { if (racePrepDataCache?.promise === promise) racePrepDataCache = null; throw err; });
   racePrepDataCache = { key: cacheKey, at: 0, data: null, promise };
   return promise;
@@ -4877,7 +4994,7 @@ function formatAppProfile(profile, garmin = null) {
 // dispositivo; la API exige el mismo token que el MCP. El MCP no se toca.
 let dashboardHtml = null;
 try { dashboardHtml = readFileSync(new URL("./dashboard.html", import.meta.url), "utf8"); } catch (_) {}
-const appEnabled = () => process.env.APP_ENABLED !== "false";
+const appEnabled = () => !["false","0","no","off"].includes(String(process.env.APP_ENABLED ?? "").trim().toLowerCase());
 const requireApp = (_, res, next) => appEnabled() ? next() : res.status(404).send("App desactivada (APP_ENABLED=false). Las herramientas MCP siguen activas.");
 // Ninguna petición de la app queda colgada: plazo duro por endpoint con
 // error claro. El mensaje del chat tiene el suyo (Anthropic + herramientas).
@@ -4900,6 +5017,12 @@ app.use("/api", (req, res, next) => {
   res.on("finish", () => { done = true; clearTimeout(timer); });
   next();
 });
+app.use((req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Referrer-Policy", "no-referrer");
+  res.set("X-Frame-Options", "DENY");
+  next();
+});
 app.get("/manifest.json", requireApp, (_, res) => res.json({ name: "Mi entrenamiento", short_name: "Entreno",
   start_url: "/app", display: "standalone", background_color: "#0b1119", theme_color: "#0b1119",
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }] }));
@@ -4911,12 +5034,25 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
   // Fuera cachés de versiones anteriores: la app no debe quedarse en una
   // versión vieja tras desplegar.
   const keys = await caches.keys();
-  await Promise.all(keys.map(k => caches.delete(k)));
+  await Promise.all(keys.filter(k => k !== 'app-shell-v1').map(k => caches.delete(k)));
   await clients.claim();
 })()));
 self.addEventListener('fetch', e => {
   if (e.request.url.includes('/api/')) return;
-  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+  e.respondWith((async () => {
+    try {
+      const r = await fetch(e.request);
+      if (r.ok && e.request.method === 'GET') {
+        const c = await caches.open('app-shell-v1');
+        c.put(e.request, r.clone());
+      }
+      return r;
+    } catch (_) {
+      const hit = await caches.match(e.request);
+      if (hit) return hit;
+      throw _;
+    }
+  })());
 });
 // Notificaciones push reales (v7.55.0): solo formulario post-entreno y
 // gasto del chat. El servidor manda título, cuerpo, etiqueta y destino.
@@ -5968,48 +6104,97 @@ async function runChatTool(name, input) {
   }
 }
 
-// Estado persistido (fuera del repo) troceado en wellness de fechas fijas
+// Estado persistido (fuera del repo) troceado en wellness de fechas fijas,
+// con doble buffer: cada guardado escribe en el slot contrario con una
+// generación nueva; al cargar manda la generación completa más reciente.
+// Un corte a mitad deja intacta la anterior y nunca se empieza vacío
+// pisando el historial real.
 const CHAT_STORE_START = "2000-02-01";
-const CHAT_STORE_DAYS = 96;              // 2000-02-01 .. 2000-05-06 (ampliado en v7.34 para miniaturas)
+const CHAT_STORE_START_B = "2000-06-01";
+const CHAT_STORE_DAYS = 96;
 const CHAT_CHUNK_CHARS = 24000;
 let chatStateCache = null;
 let chatStatePromise = null;
+let chatStoreGen = 0, chatStoreSlot = "A";
+let chatSaveChain = Promise.resolve();
 const emptyChatState = () => ({ context_files: [], summary: "", conversations: [],
   spend: null, spend_history: [] });
+const chatHash = (str) => {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+};
 async function loadChatState(force = false) {
   if (chatStateCache && !force) return chatStateCache;
   if (chatStatePromise) return chatStatePromise;
   chatStatePromise = (async () => {
-    let state = emptyChatState();
     const rows = toArray(await callIntervals(
-      `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: CHAT_STORE_START, newest: addDays(CHAT_STORE_START, CHAT_STORE_DAYS - 1) })}`), "wellness");
-    const chunks = [];
+      `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: CHAT_STORE_START, newest: addDays(CHAT_STORE_START_B, CHAT_STORE_DAYS - 1) })}`), "wellness");
+    const gens = new Map(); // gen -> {slot,total,hash,chunks[]}
+    const legacy = [];
+    let sawAny = false;
     for (const r of rows) {
-      const m = String(r.comments || "").match(/^\[chatstore (\d+)\/(\d+)\] ([A-Za-z0-9+/=]+)$/);
-      if (m) chunks[Number(m[1]) - 1] = m[3];
+      const txt = String(r.comments || "");
+      let m = txt.match(/^\[chatstore2 ([AB]) (\d+) (\d+)\/(\d+) ([a-z0-9]+)\] ([A-Za-z0-9+/=]+)$/);
+      if (m) {
+        sawAny = true;
+        const gen = Number(m[2]);
+        if (!gens.has(gen)) gens.set(gen, { slot: m[1], total: Number(m[4]), hash: m[5], chunks: [] });
+        gens.get(gen).chunks[Number(m[3]) - 1] = m[6];
+        continue;
+      }
+      m = txt.match(/^\[chatstore (\d+)\/(\d+)\] ([A-Za-z0-9+/=]+)$/);
+      if (m) { sawAny = true; legacy[Number(m[1]) - 1] = m[3]; }
     }
-    if (chunks.length && chunks.every(Boolean)) {
+    const tryParse = (payload) => {
+      const parsed = JSON.parse(gunzipSync(Buffer.from(payload, "base64")).toString("utf8"));
+      return { ...emptyChatState(), ...parsed };
+    };
+    for (const gen of [...gens.keys()].sort((a, b) => b - a)) {
+      const g = gens.get(gen);
+      if (g.chunks.length !== g.total || !g.chunks.every(Boolean)) continue;
+      const payload = g.chunks.join("");
+      if (chatHash(payload) !== g.hash) continue;
       try {
-        const parsed = JSON.parse(gunzipSync(Buffer.from(chunks.join(""), "base64")).toString("utf8"));
-        state = { ...emptyChatState(), ...parsed };
-      } catch (_) { /* estado ilegible: se empieza limpio */ }
+        const state = tryParse(payload);
+        chatStoreGen = gen; chatStoreSlot = g.slot;
+        chatStateCache = state;
+        return state;
+      } catch (_) { /* generación ilegible: probar la anterior */ }
     }
+    if (legacy.length && legacy.every(Boolean)) {
+      try {
+        const state = tryParse(legacy.join(""));
+        chatStoreGen = 0; chatStoreSlot = "B"; // primer guardado nuevo va a A
+        chatStateCache = state;
+        return state;
+      } catch (_) { /* cae al error de abajo */ }
+    }
+    if (sawAny) throw new Error("Estado del chat ilegible en Intervals; no se sobrescribe para no perder el historial.");
+    const state = emptyChatState();
     chatStateCache = state;
     return state;
   })().catch(err => {
-    // Nunca cachear un estado vacío por un fallo de lectura: un guardado
-    // posterior pisaría el historial real. Con copia previa se sirve esa.
     if (chatStateCache) return chatStateCache;
     throw err;
   }).finally(() => { chatStatePromise = null; });
   return chatStatePromise;
 }
-async function saveChatState(state) {
-  // Recortes de seguridad para que el estado no crezca sin límite
+function saveChatState(state) {
+  // Guardados serializados: mensaje, contexto y borrados no se mezclan.
+  const run = chatSaveChain.then(() => saveChatStateRaw(state), () => saveChatStateRaw(state));
+  chatSaveChain = run.catch(() => {});
+  return run;
+}
+async function saveChatStateRaw(state) {
   state.conversations = (state.conversations || []).slice(0, 40);
-  for (const c of state.conversations) c.messages = (c.messages || []).slice(-300);
-  // Presupuesto de miniaturas de fotos: se conservan las más recientes y las
-  // antiguas quedan como marcador (la foto original nunca se guarda).
+  for (const c of state.conversations) {
+    const before = (c.messages || []).length;
+    c.messages = (c.messages || []).slice(-300);
+    const dropped = before - c.messages.length;
+    if (dropped > 0 && c.summary_up_to != null)
+      c.summary_up_to = Math.max(0, c.summary_up_to - dropped);
+  }
   let thumbChars = 0;
   for (const c of state.conversations) for (const m of c.messages || [])
     for (const im of m.images || []) thumbChars += im.thumb?.data?.length || 0;
@@ -6029,15 +6214,18 @@ async function saveChatState(state) {
   const chunks = [];
   for (let i = 0; i < payload.length; i += CHAT_CHUNK_CHARS) chunks.push(payload.slice(i, i + CHAT_CHUNK_CHARS));
   if (chunks.length > CHAT_STORE_DAYS) throw new Error("Estado del chat demasiado grande para guardar");
-  await Promise.all(chunks.map((chunk, i) =>
-    callIntervals(`/athlete/${ATHLETE_ID}/wellness/${addDays(CHAT_STORE_START, i)}`, "PUT",
-      { id: addDays(CHAT_STORE_START, i), comments: `[chatstore ${i + 1}/${chunks.length}] ${chunk}` })));
-  // Limpia trozos sobrantes de un guardado anterior más grande
-  const stale = [];
-  for (let i = chunks.length; i < (state._chunks || 0); i++) stale.push(i);
-  await Promise.all(stale.map(i =>
-    callIntervals(`/athlete/${ATHLETE_ID}/wellness/${addDays(CHAT_STORE_START, i)}`, "PUT",
-      { id: addDays(CHAT_STORE_START, i), comments: "[chatstore-empty]" }).catch(() => {})));
+  const slot = chatStoreSlot === "A" ? "B" : "A";
+  const start = slot === "A" ? CHAT_STORE_START : CHAT_STORE_START_B;
+  const gen = chatStoreGen + 1;
+  const hash = chatHash(payload);
+  // Secuencial y en el slot contrario: si algo falla a mitad, la
+  // generación anterior sigue completa en el otro slot.
+  for (let i = 0; i < chunks.length; i++) {
+    const date = addDays(start, i);
+    await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT",
+      { id: date, comments: `[chatstore2 ${slot} ${gen} ${i + 1}/${chunks.length} ${hash}] ${chunks[i]}` });
+  }
+  chatStoreGen = gen; chatStoreSlot = slot;
   state._chunks = chunks.length;
   chatStateCache = state;
   return state;
@@ -6642,8 +6830,18 @@ app.post("/api/push/unsubscribe", requireApp, requireAuth, async (req, res) => {
 // Comprobación periódica del formulario pendiente (y del gasto, por si el
 // tope cambió). Sin suscripciones no hace nada: en servicios con la app
 // apagada o sin dispositivos activados no se envía ni se marca nada.
-const PUSH_CHECK_MS = Math.max(1000, Number(process.env.PUSH_CHECK_INTERVAL_MS) || 10 * 60 * 1000);
-if (process.env.PUSH_CHECK_INTERVAL_MS !== "off") {
+const PUSH_CHECK_MS = Math.max(1000, Number(process.env.PUSH_CHECK_INTERVAL_MS) || 30 * 60 * 1000);
+if (process.env.PUSH_CHECK_INTERVAL_MS !== "off" && appEnabled()) {
+  // Tras un despliegue, cargar una vez el estado push persistido (1
+  // lectura) para que los avisos no mueran hasta abrir la app. Si no
+  // hay suscripciones, el fondo vuelve a cero peticiones.
+  const boot = setTimeout(() => {
+    loadPushState({ background: true, priority: "low" })
+      .then(st => { if (st.subscriptions.length)
+        return checkPendingReviewPush({ background: true }); })
+      .catch(() => {});
+  }, 60000);
+  boot.unref?.();
   const timer = setInterval(() => {
     checkPendingReviewPush({ background: true }).catch(() => {});
     checkSpendPush(null, { background: true }).catch(() => {});

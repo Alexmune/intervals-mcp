@@ -77,6 +77,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.63.0
+
+- **Auditoría completa y optimización**: cuenta atrás única en toda la app con el `Retry-After` real decreciendo cada segundo (cabecera y tarjetas ya no discrepan) y reintentos que respetan la espera completa; durante un enfriamiento largo no se sondea la persistencia cada pocos segundos. Histórico de carrera con caché de resultado de 1 h, consistencia sin streams cuando Intervals ya trae las zonas, mejores esfuerzos solo en candidatas y streams cacheados 7 días.
+- **Escrituras seguras**: `create_events` y el evento de carrera no duplican al reintentar, `delete_event` es idempotente, los errores de herramientas llevan `isError`, ritmos y fechas imposibles se rechazan y las notas del histórico nunca se pisan si la lectura falló. El estado del chat se guarda con doble buffer y generación: un corte a mitad conserva la versión anterior y un estado ilegible no se sobrescribe.
+- **Push y PWA**: tras un despliegue se carga una vez el estado push persistido para que los avisos no mueran, la comprobación periódica pasa a 30 minutos y el service worker cachea el shell de la app. Calendario con fecha local, `#chat` en frío sin error, guardados con aviso sin perder texto ni fotos.
+
 ## Novedades v7.62.0
 
 - **Sin ráfaga al levantarse el límite**: al abrirse el enfriamiento, las lecturas encoladas caducan y se descartan; al expirar solo sale la sonda única iniciada por el atleta y después las peticiones nuevas, con ritmo limitado. En el cliente, los reintentos de cada tarjeta se escalonan para no volver todas en el mismo segundo.
