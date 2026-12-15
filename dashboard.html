@@ -747,7 +747,7 @@ const HELP={
  'ritmo':['Ritmo','<p>Velocidad de la sesión a lo largo del recorrido o del tiempo. En carrera se lee en min/km y en natación en min/100m.</p><ul><li><b>Línea estable:</b> ritmo controlado.</li><li><b>Picos lentos:</b> pausas, cuestas, giros o fatiga.</li><li><b>Qué mirar:</b> media, regularidad y cómo termina la sesión.</li></ul>'],
  'fc':['Frecuencia cardiaca','<p>Pulsaciones durante la sesión. Sube con intensidad, calor, deshidratación y fatiga.</p><ul><li><b>Estable a igual ritmo:</b> buena eficiencia.</li><li><b>Subiendo sin acelerar:</b> deriva cardiaca, habitual en sesiones largas o con calor.</li><li><b>Qué mirar:</b> media, máxima y relación con el ritmo.</li></ul>'],
  'cadencia':['Cadencia','<p>Pasos por minuto al correr. No hay un número ideal para todo el mundo; depende de ritmo, zancada y contexto.</p><ul><li><b>Más alta:</b> pasos más cortos y frecuentes.</li><li><b>Más baja:</b> zancada más larga.</li><li><b>Qué mirar:</b> cambios a igual ritmo y si se mantiene al fatigarte.</li></ul>'],
- 'altitud':['Altitud','<p>Perfil de altura del recorrido. Explica cambios de ritmo y frecuencia cardiaca en subidas y bajadas.</p><ul><li><b>Subida:</b> normal ir más lento con FC más alta.</li><li><b>Bajada:</b> ritmo más rápido, con más impacto muscular.</li><li><b>Qué mirar:</b> desnivel total y dónde se concentran las cuestas.</li></ul>'],
+ 'altitud':['Altitud','<p>Perfil de altura del recorrido. Explica cambios de ritmo y frecuencia cardiaca en subidas y bajadas.</p><ul><li><b>Subida:</b> normal ir más lento con FC más alta.</li><li><b>Bajada:</b> ritmo más rápido, con más impacto muscular.</li><li><b>Desnivel +:</b> metros acumulados subiendo en toda la sesión.</li><li><b>Desnivel −:</b> metros acumulados bajando.</li><li><b>Qué mirar:</b> el desnivel total y dónde se concentran las cuestas.</li></ul>'],
  'zonas-detalle':['Tiempo en zonas de FC','<p>Minutos y porcentaje de esta sesión en cada zona de frecuencia cardiaca.</p><ul><li><b>Z1–Z2:</b> trabajo suave y aeróbico.</li><li><b>Z3:</b> intensidad media sostenida.</li><li><b>Z4–Z5:</b> esfuerzo alto o muy alto.</li><li><b>Qué mirar:</b> si el reparto coincide con el objetivo de la sesión.</li></ul>'],
  'deriva':['Deriva cardiaca','<p>También llamada desacoplamiento aeróbico. Compara tu eficiencia ritmo/frecuencia cardiaca de la primera mitad de la tirada con la segunda: si en la segunda necesitas más pulsaciones para el mismo ritmo (ajustado por pendiente), hay deriva.</p><ul><li><b>Menos del 5 %:</b> buena señal, base aeróbica sólida a ese ritmo.</li><li><b>5–8 %:</b> deriva moderada, habitual con calor o fatiga acumulada.</li><li><b>Más del 8 %:</b> deriva alta; puede influir calor, deshidratación, fatiga o un ritmo por encima de tu nivel aeróbico.</li><li><b>Qué mirar:</b> la tendencia entre tiradas parecidas, no una sesión aislada.</li></ul>'],
  'ruta':['Mapa del recorrido','<p>Trazado GPS de la actividad. Sirve para ubicar dónde ocurrieron cambios de ritmo, FC o altitud.</p><ul><li><b>Saltos o cortes:</b> pueden deberse a pérdida de señal GPS.</li></ul>'],
@@ -1352,7 +1352,7 @@ async function detail(id){
   const statVal={avg:vv.reduce((a,b)=>a+b,0)/vv.length,max:Math.max(...vv),min:Math.min(...vv)};
   const wrap=document.createElement('div');wrap.className='chart-block has-help';
   wrap.innerHTML=helpBtn(helpKey)+'<div class="chart-head"><h3>'+title+'</h3><div class="chart-stats">'
-   +stats.map(([label,kind])=>'<div><b>'+fmt(statVal[kind])+(unit?' <small>'+unit+'</small>':'')+'</b><span>'+label+'</span></div>').join('')
+   +stats.map(([label,kind,custom])=>'<div><b>'+(kind==='custom'?custom:fmt(statVal[kind]))+(unit?' <small>'+unit+'</small>':'')+'</b><span>'+label+'</span></div>').join('')
    +'</div></div><div class="chart-host"></div>';
   $('dcharts').appendChild(wrap);
   chart(wrap.querySelector('.chart-host'),{xlabels:xl,ylabel,format:fmt,area:true,avgLine:true,
@@ -1370,9 +1370,21 @@ async function detail(id){
   if(!swim)addChart('Cadencia',pts.map(p=>p.cad?p.cad*2:null),v=>Math.round(v),'pasos/min',
    [['Media','avg'],['Máxima','max']],'#c084fc','Cadencia (pasos/min)','cadencia');
   const alt=pts.map(p=>p.alt),altVals=alt.filter(v=>v!=null);
-  if(!swim&&altVals.length>8&&Math.max(...altVals)-Math.min(...altVals)>=8)
-   addChart('Altitud',alt,v=>Math.round(v),'m',
-    [['Máxima','max'],['Mínima','min']],'#34d399','Altitud (m)','altitud');
+  if(!swim&&altVals.length>8&&Math.max(...altVals)-Math.min(...altVals)>=8){
+   // Resumen: desnivel total acumulado (+ subido / − bajado), no la cota
+   // máxima/mínima. Viene del servidor (campo de Intervals o stream completo
+   // con umbral antirruido); si faltara, se estima de los puntos dibujados.
+   let elev=d.elevation;
+   if(!elev||elev.gain_m==null){
+    let gain=0,loss=0,anchorAlt=altVals[0];
+    for(const v of altVals){const diff=v-anchorAlt;
+     if(diff>=2){gain+=diff;anchorAlt=v}else if(diff<=-2){loss+=-diff;anchorAlt=v}}
+    elev={gain_m:Math.round(gain),loss_m:Math.round(loss)};
+   }
+   const elevStats=[['Desnivel +','custom','+'+elev.gain_m]];
+   if(elev.loss_m!=null)elevStats.push(['Desnivel −','custom','−'+elev.loss_m]);
+   addChart('Altitud',alt,v=>Math.round(v),'m',elevStats,'#34d399','Altitud (m)','altitud');
+  }
  }
 }
 

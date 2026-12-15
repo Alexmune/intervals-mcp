@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.42.0";
+const VERSION    = "7.43.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -3740,6 +3740,39 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
 
 // Detalle completo de una actividad: TODOS los campos que devuelve intervals
 // (origen Garmin/Strava sincronizado), streams e intervalos/vueltas.
+// Desnivel total de una actividad: campo de intervals si existe; si no, se
+// calcula del stream de altitud completo con un umbral de 2 m que filtra el
+// ruido del GPS/barómetro (oscilaciones menores no suman ni restan).
+function elevationTotals(a, alt) {
+  const num = (...vals) => {
+    for (const v of vals) if (v != null && Number.isFinite(Number(v))) return Number(v);
+    return null;
+  };
+  const gainField = num(a?.total_elevation_gain, a?.elevation_gain, a?.icu_elevation_gain);
+  const lossField = num(a?.total_elevation_loss, a?.elevation_loss, a?.icu_elevation_loss,
+    a?.total_elevation_descent);
+  let streamGain = null, streamLoss = null;
+  const vals = (alt || []).filter(v => v != null && Number.isFinite(Number(v))).map(Number);
+  if (vals.length > 1) {
+    streamGain = 0; streamLoss = 0;
+    let anchorAlt = vals[0];
+    for (const v of vals) {
+      const diff = v - anchorAlt;
+      if (diff >= 2) { streamGain += diff; anchorAlt = v; }
+      else if (diff <= -2) { streamLoss += -diff; anchorAlt = v; }
+    }
+  }
+  const gain = gainField ?? streamGain;
+  const loss = lossField ?? streamLoss;
+  if (gain == null && loss == null) return null;
+  return {
+    gain_m: gain == null ? null : Math.round(gain),
+    loss_m: loss == null ? null : Math.round(loss),
+    source: gainField != null && lossField != null ? "intervals"
+      : gainField != null || lossField != null ? "mixto" : "stream",
+  };
+}
+
 app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
   try {
     const id = String(req.params.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
@@ -3810,6 +3843,7 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
       zones = secs.map((v, i) => ({ zone: i + 1, secs: Math.round(v), upper: upper[i] }));
     }
     res.json({ id, fields, streams, zones, long_run: longRun,
+      elevation: elevationTotals(a, st?.alt),
       intervals: ivList.map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (v == null || typeof v !== "object") o[k] = v; return o; }) });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
