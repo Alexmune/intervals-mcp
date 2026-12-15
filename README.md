@@ -47,6 +47,7 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 | `INTERVALS_DEADLINE_MS` | No | Plazo total de cada lectura a intervals, cola incluida (default 15000) |
 | `INTERVALS_COOLDOWN_MS` | No | Enfriamiento global tras un 429 de intervals, sin Retry-After (default 60000) |
 | `INTERVALS_COOLDOWN_MAX_MS` | No | Tope del enfriamiento global tras 429 (default 900000) |
+| `INTERVALS_ESSENTIAL_PROBE_MS` | No | Cada cuánto puede probar una lectura esencial (perfil/chat) durante el enfriamiento (default 25000) |
 | `APP_ENABLED` | No | `false` apaga la app web (`/app` devuelve 404) sin tocar las herramientas MCP |
 | `GARMIN_API_KEY` | No | Clave Personal API de Garmin para `get_garmin_health` y el semáforo |
 | `ANTHROPIC_API_KEY` | No | Clave de la API de Anthropic para el chat de entrenador de la app. Sin ella la pestaña Chat explica cómo activarlo y el resto funciona igual. Nunca se pega en el chat ni en el repo |
@@ -68,6 +69,12 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.60.0
+
+- **Recuperación automática tras el límite de Intervals**: si Intervals limita (429) con el servidor en frío y sin copias que servir, la app ya no se queda en error. Muestra «Intervals está limitando · reintentando en X» en la cabecera y en cada tarjeta afectada, y reintenta sola al expirar el enfriamiento; al recuperar, todo se pinta sin pulsar nada. Los errores de la app llevan `rate_limited` y `retry_after_ms` para que el cliente sepa cuándo volver.
+- **Perfil y chat esenciales**: durante el enfriamiento se permite una sola sonda de persistencia (perfil/chat) cada ventana corta, sin ráfagas; si Intervals ya responde, el enfriamiento se levanta entero. Un despliegue ya no deja sin perfil ni chat hasta que expire la ventana larga. En el dispositivo, el estado del chat solo se guarda como copia si cargó bien (antes un error podía guardarse como copia) y la última conversación queda en copia local.
+- **Sin gráficas mudas**: evolución de predicciones, VO2máx, zonas, FC en reposo y calorías muestran datos, copia o estado de espera claro, nunca solo el título. El aviso de enfriamiento se ve en la cabecera aunque aún no haya hora de última lectura (antes quedaba oculto tras un despliegue).
 
 ## Novedades v7.59.0
 
