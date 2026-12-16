@@ -209,7 +209,7 @@ check(!html.includes("riskMetric('Frescura'"),
 for (const metric of ["Monotonía", "Tensión", "Carga 7 días", "Sin descanso"])
   check(html.includes(`riskMetric('${metric}'`),
     `Carga y riesgo debe conservar la métrica ${metric}`);
-check(html.includes("'CTL · ATL · TSB'") && html.includes("Math.round(f.tsb)"),
+check(html.includes("'CTL · ATL · TSB'") && html.includes("numEs(f.tsb,1)"),
   "Forma · Fatiga · Frescura debe mostrar el dato TSB numérico");
 check(!html.includes("'CTL · ATL · Estado de frescura'"),
   "La tarjeta Forma · Fatiga · Frescura ya no sustituye el dato por la palabra");
@@ -339,13 +339,10 @@ check(html.includes(">Sonnet 5.5<") && html.includes(">Opus 5.5<")
   && html.includes('id="chatModelLabel"'),
   "El modelo se muestra con su versión en el selector y en la barra del chat");
 
-// v7.55: notificaciones push con botón y estado en Perfil, sin solapes.
-check(html.includes('id="pushCard"') && html.includes('id="pushBtn"')
-  && html.includes('id="pushStatus"') && html.includes('id="pushMsg"'),
-  "La tarjeta push lleva botón, estado visible y mensaje");
-check(html.includes("pushManager.subscribe") && html.includes("applicationServerKey")
-  && html.includes("pantalla de inicio"),
-  "Suscripción Web Push con explicación de instalar la app");
+// v7.67: push retirado a petición del atleta; no debe volver.
+check(!html.includes('id="pushCard"') && !html.includes('id="pushBtn"')
+  && !html.includes("PushManager") && !html.includes("/api/push/"),
+  "Sin tarjeta ni cliente push en la app");
 check(!html.includes("enableNotifs"),
   "Fuera el antiguo botón de notificaciones locales");
 
@@ -378,14 +375,6 @@ check(html.includes("function assignDone") && html.includes("const sportFamily")
 check(html.includes("window.auditOverlaps=function()"),
   "Falta auditOverlaps() en la app para la comprobación en navegador real");
 
-if (problems.length) {
-  console.error("Auditoría de solapes: " + problems.length + " problema(s)");
-  for (const p of problems) console.error(" - " + p);
-  process.exit(1);
-}
-console.log("Auditoría de solapes: OK (defensas presentes; "
-  + "para el layout real ejecuta auditOverlaps() en el navegador a ~390px)");
-
 // v7.56: configuración de paneles en Perfil (mostrar/ocultar y reordenar
 // paneles y secciones; el perfil siempre visible con su lápiz accesible).
 check(html.includes('id="profileCfgCard"') && html.includes('id="profileCfgPanel"')
@@ -393,7 +382,7 @@ check(html.includes('id="profileCfgCard"') && html.includes('id="profileCfgPanel
   && html.includes("profile_cfg") && html.includes("profile_order")
   && html.includes("profile_section_order"),
   "Falta la configuración de paneles de Perfil (profileCfgCard/applyProfileCfg)");
-for (const id of ["marcas", "push", "perfil"])
+for (const id of ["marcas", "perfil"])
   check(html.includes(`data-profile-id="${id}"`),
     `El panel ${id} de Perfil debe entrar en la configuración (data-profile-id)`);
 check(html.includes("data-profile-section=") && html.includes("PROFILE_SECTION_IDS"),
@@ -407,3 +396,36 @@ check(html.indexOf('id="profileCfgCard"') < html.indexOf('id="best"')
 check(html.includes("Configurar paneles de perfil")
   && html.includes("if(v!=='perfil')$('profileCfgCard').hidden=true"),
   "El ⚙ en Perfil abre su configuración y se cierra al salir");
+
+// v7.67: héroe sin línea repetitiva con Garmin fresco.
+check(html.includes("const ringSource=garminCopy?")
+  && html.includes("Copia de Garmin")
+  && html.includes("Estimada sin Garmin · cálculo propio")
+  && !html.includes("'Garmin · ahora'")
+  && !html.includes("Garmin · puntuación de sueño"),
+  "Héroe: con Garmin fresco no hay línea de fuente repetida");
+check(!/ringSource\)\+' · '\+\(\(rd\.reasons/.test(html),
+  "Héroe: los motivos del semáforo no se repiten bajo las píldoras");
+
+// v7.67: caché-primero en todas las pestañas con hora de la copia.
+for (const needle of ["function paintCaches()", "function cacheSave(",
+    "function cacheRead(", "function showCacheNote(", 'id="cacheNote"',
+    "cacheSave('dash_cache'", "cacheSave('insights_cache'",
+    "cacheSave('profile_cache'", "cacheSave('raceprep_cache'",
+    "cacheSave('cal_cache_'", "cacheSave('chat_state_cache'",
+    "cacheSave('chat_conv_cache'", "Copia de las", "Copia del"])
+  check(html.includes(needle), `Caché-primero: falta ${needle}`);
+check(html.includes("let rendered=paintCaches();"),
+  "Al abrir se pintan las copias antes de pedir datos");
+check(html.includes("if(!rendered)box.innerHTML=isRateErr(e)?waitHtml()"),
+  "Histórico: un fallo de refresco no vacía la copia pintada");
+
+
+if (problems.length) {
+  console.error("Auditoría de solapes: " + problems.length + " problema(s)");
+  for (const p of problems) console.error(" - " + p);
+  process.exit(1);
+}
+console.log("Auditoría de solapes: OK (defensas presentes; "
+  + "para el layout real ejecuta auditOverlaps() en el navegador a ~390px)");
+
