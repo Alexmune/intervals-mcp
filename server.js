@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.67.0";
+const VERSION    = "7.68.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -500,6 +500,12 @@ function invalidateReadCaches(path = "", body = null) {
   if (/\/wellness\//.test(path) && String(body?.comments || "").includes("[pred]")) return;
   insightsGeneration++;
   try { if (insightsCache) insightsCache.at = 0; } catch (_) {}
+  // El snapshot diario de predicciones solo se invalida si cambia una
+  // actividad o la configuración deportiva; eventos, notas y persistencia
+  // no deben hacer que las cifras bailen unos segundos el mismo día.
+  if (/\/(activity|sport-settings)(\/|\?|$)/.test(path)) {
+    try { predictionInputsCache.clear(); } catch (_) {}
+  }
   // Actividades/eventos cambian listados; perfil/chat no deben
   // forzar a recargar actividades en cada guardado.
   if (/\/(activity|events)(\/|\?|$)/.test(path)) {
@@ -1079,12 +1085,15 @@ async function computeBestEfforts(days = 90, maxActivities = 40, providedActs = 
   const chosen = new Map();
   for (const m of DIST) {
     pool.filter(a => (a.distance || 0) >= m * 0.98)
-      .sort((a, b) => (b.average_speed || 0) - (a.average_speed || 0))
+      .sort((a, b) => ((b.average_speed || 0) - (a.average_speed || 0))
+        || String(b.start_date_local).localeCompare(String(a.start_date_local))
+        || String(a.id).localeCompare(String(b.id)))
       .slice(0, 6)
       .forEach(a => chosen.set(String(a.id), a));
   }
   const acts = [...chosen.values()]
-    .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local)))
+    .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local))
+      || String(a.id).localeCompare(String(b.id)))
     .slice(0, Math.min(maxActivities, 80));
   const best = {};
   for (let i = 0; i < acts.length; i += 6) {
@@ -1095,7 +1104,10 @@ async function computeBestEfforts(days = 90, maxActivities = 40, providedActs = 
       for (const m of DIST) {
         const t = bestEffort(r.st.time, r.st.dist, m);
         if (!t || m / t > 6.5) continue;
-        if (!best[m] || t < best[m].t) best[m] = { t, a: r.a, date: actDate(r.a) };
+        if (!best[m] || t < best[m].t - 1e-9
+            || (Math.abs(t - best[m].t) <= 1e-9
+              && String(r.a.id).localeCompare(String(best[m].a.id)) < 0))
+          best[m] = { t, a: r.a, date: actDate(r.a) };
       }
     }
   }
@@ -1118,7 +1130,36 @@ async function computeBestEfforts(days = 90, maxActivities = 40, providedActs = 
 // (con peso por recencia), volumen de 4 semanas, durabilidad de las
 // últimas tiradas largas de 56 días y CTL de los últimos 14 días.
 const PREDICTION_DAYS = 180;
-async function loadPredictionInputs({ days = PREDICTION_DAYS, acts = null,
+// Snapshot diario de entradas (v7.68.0): la primera carga completa del día
+// manda hasta mañana. Sin esto, al expirar las cachés cortas (actividades
+// 120 s, prefetch del chat 10 min) una segunda consulta podía recalcular
+// con wellness/CTL, actividades sincronizadas o streams recién disponibles
+// y mover el central unos segundos, obligando al entrenador a corregirse.
+// Solo se invalida ante cambios de actividad/configuración deportiva
+// (invalidateReadCaches) o al cambiar el día; una carga sin señales
+// (p. ej. en enfriamiento) no se cachea para no fijar un vacío todo el día.
+const predictionInputsCache = new Map(); // `${fecha}:${days}` -> Promise<inputs>
+async function loadPredictionInputs(args = {}) {
+  const days = args.days ?? PREDICTION_DAYS;
+  const key = `${today()}:${days}`;
+  const hit = predictionInputsCache.get(key);
+  if (hit) return hit;
+  const promise = loadPredictionInputsFresh({ ...args, days });
+  predictionInputsCache.set(key, promise);
+  try {
+    const inputs = await promise;
+    const hasSignal = Object.keys(inputs.be?.best || {}).length > 0
+      || inputs.cfg?.threshold_pace;
+    if (!hasSignal && predictionInputsCache.get(key) === promise)
+      predictionInputsCache.delete(key);
+    return inputs;
+  } catch (err) {
+    if (predictionInputsCache.get(key) === promise)
+      predictionInputsCache.delete(key);
+    throw err;
+  }
+}
+async function loadPredictionInputsFresh({ days = PREDICTION_DAYS, acts = null,
     wellness = null, cfg = undefined, be = null } = {}) {
   const d = today();
   const actsP = acts ? Promise.resolve(acts)
@@ -1139,7 +1180,8 @@ async function loadPredictionInputs({ days = PREDICTION_DAYS, acts = null,
   const longRuns = actsRes.filter(a => isRun(a) && a.type !== "VirtualRun" && !a.trainer
       && actDate(a) >= daysAgo(56)
       && ((a.distance || 0) >= 15000 || (a.moving_time || 0) >= 4500))
-    .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local)))
+    .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local))
+      || String(a.id).localeCompare(String(b.id)))
     .slice(0, 3);
   const decs = [];
   for (const a of longRuns) {
@@ -6247,10 +6289,27 @@ const chatPrefetchTtl = (name) => name === "get_race_prediction"
   : Math.max(0, Number(process.env.CHAT_BRIEFING_CACHE_MS) || 5 * 60 * 1000);
 const normalizeChatText = (s) => String(s || "").toLowerCase()
   .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function chatMessageIntent(message) {
+  const m = normalizeChatText(message).trim();
+  // Solo petición expresa de predicción/marca estimada. «Ritmo de carrera»
+  // o hablar de entrenos/calendario no basta: inyectar la tabla hacía que
+  // el entrenador la repitiera sin que se la pidieran (v7.68.0).
+  const prediction = /\b(prediccion|predicciones)\b/.test(m)
+    || /\b(que|cuanto|cuanta)\s+(marca|tiempo)\s+(haria|podria|puedo|saldría|saldria)\b/.test(m)
+    || /\b(tiempo|marca)\s+estimad[oa]\b/.test(m)
+    || /\bcuanto\s+tardaria\b/.test(m);
+  const dayAsk = /\b(informe|briefing|resumen|estado|datos|recuperacion|semaforo)\s+de\s+hoy\b/.test(m)
+    || /\b(como estoy|como voy hoy|que toca hoy|plan de hoy)\b/.test(m);
+  // Saludo a secas sí trae el informe del día; saludo + pregunta concreta
+  // («buenos días, ¿qué entrenos tengo esta semana?») no: manda la pregunta.
+  const greetingOnly = /^(hola|buenos dias|buenas tardes|buenas noches|buenas|hey|que tal)(\s+de nuevo)?[\s!¡.]*$/.test(m);
+  return { prediction, briefing: dayAsk || greetingOnly };
+}
 function chatPrefetchIntent(message) {
   const m = normalizeChatText(message).trim();
+  const intent = chatMessageIntent(message);
   const intents = [];
-  if (/\b(prediccion|predicciones|que marca|cuanto haria|tiempo estimado|ritmo de carrera)\b/.test(m)) {
+  if (intent.prediction) {
     // get_race_prediction es por distancia: las mencionadas o las cuatro
     // clásicas. Secuencial en el prefetch para aprovechar las cachés de
     // actividades/streams que calienta la primera llamada.
@@ -6262,9 +6321,7 @@ function chatPrefetchIntent(message) {
     intents.push({ name: "get_race_prediction",
       distances: distances.length ? distances : [5, 10, 21.0975, 42.195] });
   }
-  const greeting = /^(hola|buenos dias|buenas tardes|buenas noches|buenas|hey|que tal)\b/.test(m);
-  const dayAsk = /\b(informe|briefing|semaforo|como estoy|como voy hoy|que toca hoy|plan de hoy|recuperacion de hoy|datos de hoy|resumen de hoy|estado de hoy)\b/.test(m);
-  if (greeting || dayAsk) intents.push({ name: "get_daily_briefing", input: {} });
+  if (intent.briefing) intents.push({ name: "get_daily_briefing", input: {} });
   return intents;
 }
 async function chatPrefetch(message) {
@@ -6330,10 +6387,24 @@ function chatReplyViolations(reply, turnTools, userMessage) {
     if (!sources.includes(id))
       violations.push(`citas el ID ${id}, que ninguna herramienta devolvió en este turno`);
   }
+  const intent = chatMessageIntent(userMessage);
   const predictionTable = /\bprediccion/i.test(normalizeChatText(text))
     && /\b\d{1,2}:\d{2}(:\d{2})?\b/.test(text);
-  if (predictionTable && !okTools.some(t => t.name === "get_race_prediction"))
+  if (predictionTable && !intent.prediction)
+    violations.push("añades predicciones que el atleta no ha pedido en este mensaje");
+  else if (predictionTable && !okTools.some(t => t.name === "get_race_prediction"))
     violations.push("presentas predicciones con cifras sin haber consultado get_race_prediction en este turno");
+  // Informe del día no pedido: cabecera de briefing o bloque «Hoy» con
+  // varias métricas de recuperación. Mencionar la sesión de hoy al hablar
+  // de la semana no salta; repetir el informe completo, sí.
+  const norm = normalizeChatText(text);
+  const briefingHeading = /(^|\n)\s*(#{1,3}\s*)?(informe|briefing|resumen|estado)\s+de\s+hoy\b/.test(norm)
+    || /(^|\n)\s*(#{1,3}\s*)?hoy\s*(\n|:)/.test(norm);
+  const recoveryMetrics = ["semaforo", "body battery", "hrv", "puntuacion de sueno",
+    "ctl", "tsb", "fc en reposo", "frescura"]
+    .filter(k => norm.includes(k)).length;
+  if (!intent.briefing && briefingHeading && recoveryMetrics >= 2)
+    violations.push("añades el informe de hoy que el atleta no ha pedido en este mensaje");
   return violations;
 }
 
@@ -6538,7 +6609,8 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     "5. Saludo o petición del día («buenos días», «cómo estoy hoy», «qué toca hoy»): consulta get_daily_briefing antes de responder con datos, salvo que el servidor ya lo haya inyectado en este turno.",
     "6. Consistencia con la app: las cifras de la app y las de tus herramientas salen del mismo cálculo. Predicciones solo de get_race_prediction; semáforo, Body Battery, sueño, HRV, FC en reposo, CTL/ATL/TSB, frescura y km de la semana, de get_daily_briefing; mejores marcas de get_best_efforts; adherencia y zonas de get_consistency_report; carga y riesgo de get_injury_risk; histórico de get_race_prep_history; detalle de sesión de get_post_workout_report. Si el atleta cita una cifra de la app distinta de la tuya, consulta la herramienta en este turno y quédate con su valor, sin discutir de memoria.",
     "7. Cifras de la app sin herramienta directa: la deuda de sueño usa un objetivo editable guardado en el dispositivo (defecto 8 h/noche) que no ves; no la inventes ni la calcules con otro objetivo sin decirlo: pide el objetivo o calcula desde get_wellness declarando el objetivo usado. La cuenta atrás sale del bloque «Cuenta atrás de objetivos» si está; si no está, consúltala con get_events y el perfil antes de dar días. El anillo «Preparación» sin Garmin es una puntuación propia de la app que el briefing te da; nunca la llames Body Battery ni readiness de Garmin. HRV de hoy y su media de 30 días son de intervals; el baseline y estado de Garmin son otra cifra y se etiquetan como Garmin. La puntuación de sueño de la app es la de Garmin; el score de get_wellness es el de intervals.",
-    "8. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
+    "8. Alcance estricto: responde solo a lo que el atleta pregunta en este mensaje. No añadas el informe de hoy, predicciones ni secciones ya dichas en la conversación si no las pide ahora, aunque el contexto inyectado (perfil, histórico, adherencia, cuenta atrás) las contenga: ese contexto es referencia, no el guion de la respuesta. No llames get_daily_briefing ni get_race_prediction salvo petición expresa de informe/predicciones o que sea imprescindible para responder lo preguntado. Un saludo a secas sí es petición del informe del día; saludo con pregunta concreta, solo la pregunta. No corrijas cifras anteriores salvo error real comprobado con la herramienta en este turno.",
+    "9. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
     "El perfil del atleta de la app, que recibes en cada conversación clasificado por secciones, es la fuente de verdad para todos sus datos (datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, lesiones y protocolos, nutrición e hidratación, sueño y recuperación, material y preferencias). Esos datos se mantienen solo como inputs de la app, nunca desde Intervals. Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
     "Si el perfil está vacío o le faltan datos que necesitas, dilo y sugiere rellenarlo en la pestaña Perfil de la app; no inventes esos datos.",
     "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra salvo que contradigan el perfil de la app.",
@@ -6811,7 +6883,7 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
           messages.push({ role: "assistant", content: blocks.length ? blocks : reply });
           messages.push({ role: "user", content:
             `Corrección interna del servidor, no la menciones: tu respuesta anterior no se entregó porque ${violations.join("; ")}. ` +
-            "Reescribe breve y seguro: o llamas ahora la herramienta que falta y confirmas solo con su resultado (sin repetir una escritura ya hecha; verifica leyendo), o retiras la afirmación sin respaldo. Sin disculpas ni meta-narración." });
+            "Reescribe breve y seguro respondiendo solo a lo preguntado: retira cualquier informe de hoy o predicciones no pedidos sin consultar herramientas para ellos; si falta respaldo para lo sí preguntado, llama ahora la herramienta que falta y confirma solo con su resultado (sin repetir una escritura ya hecha; verifica leyendo), o retira la afirmación sin respaldo. Sin disculpas ni meta-narración." });
           reply = "";
           continue;
         }

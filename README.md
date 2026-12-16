@@ -74,6 +74,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.68.0
+
+- **El entrenador responde solo a lo preguntado**: el prefetch del servidor solo inyecta el informe del día ante un saludo a secas o una petición expresa del día, y predicciones solo ante petición expresa de predicción/marca estimada; saludo con pregunta concreta o preguntas de entrenos/calendario ya no arrastran briefing ni tabla de predicciones. El prompt ordena no repetir secciones ya dichas ni usar el contexto inyectado como guion, y la guarda del servidor retira respuestas que añadan informe de hoy o predicciones no pedidos, pidiendo reescribir solo lo preguntado.
+- **Predicciones estables el mismo día**: las entradas del modelo (mejores esfuerzos, CS/D', durabilidad, volumen y CTL) se cargan una vez por día y ventana en un snapshot en memoria compartido por tarjeta y herramienta; repetir la consulta da exactamente el mismo central y rango al segundo, sin peticiones nuevas. Solo se invalida al cambiar el día o ante cambios de actividad/configuración deportiva; una carga sin señales no se fija. La selección de candidatas y tiradas largas además desempata de forma determinista.
+
 ## Novedades v7.67.0
 
 - **Una sola cifra en app y chat**: la tarjeta de predicciones de Hoy y `get_race_prediction` salen del mismo modelo (`racePredictionModel`) con las mismas entradas (mejores esfuerzos de 180 días, CS/D' con penalización de resistencia por distancia, durabilidad de tiradas y volumen reciente) y el mismo redondeo: central, rango, ritmo y confianza coinciden al segundo. Se eligió el modelo de la herramienta, más defendible que el antiguo de la tarjeta (combinación geométrica ponderada, penalización por volumen bajo en distancias largas y rango por confianza/dispersión en vez de porcentaje fijo). El coste cardíaco a un ritmo objetivo se sigue informando pero ya no mueve el central: un objetivo arbitrario no cambia la forma actual. `get_best_efforts` usa la misma ventana y cálculo que las marcas de la app y ya no extrapola un maratón por Riegel suelto.
