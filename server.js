@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.69.0";
+const VERSION    = "7.70.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -497,7 +497,11 @@ function invalidateReadCaches(path = "", body = null) {
   // Persistencia (perfil/chat/notas) y el snapshot [pred] no cambian
   // los insights: invalidarlos forzaba un recálculo tras cada guardado.
   if (isPersistencePath(path)) return;
-  if (/\/wellness\//.test(path) && String(body?.comments || "").includes("[pred]")) return;
+  if (/\/wellness\//.test(path) && String(body?.comments || "").includes("[pred]")) {
+    for (const k of [...getResponseCache.keys()])
+      if (/\/wellness(\?|$)/.test(k)) getResponseCache.delete(k);
+    return;
+  }
   insightsGeneration++;
   try { if (insightsCache) insightsCache.at = 0; } catch (_) {}
   // El snapshot diario de predicciones solo se invalida si cambia una
@@ -1050,6 +1054,32 @@ async function appendWellnessLines(date, lines) {
   });
 }
 const appendWellnessLine = (date, line) => appendWellnessLines(date, [line]);
+// Foto diaria [pred]: una sola línea por día. Si la de hoy difiere de la
+// predicción actual (p. ej. escrita antes de un cambio de modelo), se
+// reescribe esa línea conservando el resto de comentarios; si ya coincide
+// no se escribe nada. Los días pasados no se tocan nunca.
+async function upsertPredSnapshot(date, snap) {
+  return withWellnessLock(async () => {
+    const existing = toArray(await callIntervals(
+      `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: date, newest: date })}`), "wellness")[0] || {};
+    const current = existing.comments || existing.notes || "";
+    const isPred = (l) => new RegExp(`^\\[pred\\] date=${date}(\\s|$)`).test(l.trim());
+    const lines = current ? current.split("\n") : [];
+    const idx = lines.findIndex(isPred);
+    if (idx >= 0 && lines[idx].trim() === snap && lines.filter(isPred).length === 1)
+      return { duplicate: true, added: 0 };
+    let next;
+    if (idx >= 0) {
+      next = lines.filter((l, i) => i === idx || !isPred(l));
+      next[idx] = snap;
+    } else {
+      next = [...lines.filter(l => l.trim()), snap];
+    }
+    await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT",
+      { id: date, comments: next.join("\n") });
+    return { duplicate: false, added: 1 };
+  });
+}
 
 const isStrengthType = (type, name = "") =>
   /weight|strength|gym/i.test(type || "") || /fuerza|strength|gym|gimnasio|pesas/i.test(name || "");
@@ -6079,16 +6109,27 @@ async function computeInsights() {
       .find(w => w.vo2max > 0 && w.id >= addDays(d, -30)) || null;
     const garminVo2 = garminVo2Entry?.vo2max ?? null;
     const vo2max = garminVo2 ?? vo2From5k(preds[0]?.secs);
-    // Snapshot diario para la gráfica de evolución (una línea [pred] por día)
+    // Snapshot diario para la gráfica de evolución (una línea [pred] por
+    // día). El punto de hoy es siempre la predicción actual unificada, la
+    // misma de la tarjeta: si la foto de hoy se escribió con valores
+    // distintos (p. ej. antes de un cambio de modelo) se corrige una sola
+    // vez; sin señal no se pisa una foto buena con huecos. El histórico
+    // pasado queda como estaba.
+    const hasPreds = preds.every(p => p.secs > 0);
+    const todayPoint = { date: d, p5: preds[0]?.secs ?? null, p10: preds[1]?.secs ?? null,
+      phm: preds[2]?.secs ?? null, pm: preds[3]?.secs ?? null, vo2: vo2max };
     try {
       const snap = `[pred] date=${d} p5=${preds[0]?.secs ?? ""} p10=${preds[1]?.secs ?? ""} phm=${preds[2]?.secs ?? ""} pm=${preds[3]?.secs ?? ""} vo2=${vo2max ?? ""}`;
       const todayW = wl.find(w => w.id === d);
-      if (!String(todayW?.comments || "").includes("[pred]"))
-        await withDeadline(appendWellnessLine(d, snap), 3000, null);
+      const existingSnap = String(todayW?.comments || "")
+        .match(new RegExp(`\\[pred\\] date=${d} [^\\n]*`))?.[0]?.trim() || null;
+      if (!existingSnap || (hasPreds && existingSnap !== snap))
+        await withDeadline(upsertPredSnapshot(d, snap), 3000, null);
     } catch (_) {}
-    const history = wl.flatMap(w => [...String(w.comments || "").matchAll(/\[pred\] date=([\d-]+) p5=(\d*) p10=(\d*) phm=(\d*) pm=(\d*) vo2=([\d.]*)/g)]
+    let history = wl.flatMap(w => [...String(w.comments || "").matchAll(/\[pred\] date=([\d-]+) p5=(\d*) p10=(\d*) phm=(\d*) pm=(\d*) vo2=([\d.]*)/g)]
       .map(m => ({ date: m[1], p5: +m[2] || null, p10: +m[3] || null, phm: +m[4] || null, pm: +m[5] || null, vo2: +m[6] || null })));
-    if (!history.some(h => h.date === d)) history.push({ date: d, p5: preds[0]?.secs ?? null, p10: preds[1]?.secs ?? null, phm: preds[2]?.secs ?? null, pm: preds[3]?.secs ?? null, vo2: vo2max });
+    if (hasPreds) history = [...history.filter(h => h.date !== d), todayPoint];
+    else if (!history.some(h => h.date === d)) history.push(todayPoint);
     return {
       vo2max, vo2_source: garminVo2 ? "Garmin" : "estimado",
       vo2_date: garminVo2Entry?.id ?? null, vo2_history: toArray(wData, "wellness").filter(w => w.vo2max > 0).map(w => ({ date: w.id, vo2: w.vo2max })), history: history.sort((a, b) => a.date.localeCompare(b.date)),

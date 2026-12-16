@@ -74,6 +74,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.70.0
+
+- **La gráfica de predicciones coincide con la tarjeta**: el punto del día actual en «Evolución de predicciones» es siempre la predicción unificada de la tarjeta de Hoy y del entrenador. Si la foto diaria `[pred]` de hoy se escribió con valores distintos (p. ej. antes de un cambio de modelo), se reescribe esa línea una sola vez conservando el resto de comentarios; si ya coincide no se escribe nada, y los días pasados quedan como histórico sin tocar. Sin señal no se pisa una foto buena con huecos.
+
 ## Novedades v7.69.0
 
 - **El entrenador edita el perfil desde el chat**: nueva herramienta `update_app_profile` (35 herramientas) que actualiza campos concretos del perfil clasificado con la misma validación que la importación (claves conocidas, límites de longitud, fusión sin borrar el resto). Para editar una frase, el modelo lee el campo y manda su texto nuevo completo; el servidor guarda, relee y confirma campo a campo. El prompt le ordena hacerlo él cuando el atleta lo pida, sin mandarle a editar a mano en la pestaña Perfil, que sigue siendo editable directamente. La guarda anti-invenciones cubre también esta escritura.

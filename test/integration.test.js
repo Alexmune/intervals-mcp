@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.69.0");
+  assert.equal(h.version, "7.70.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1764,7 +1764,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.69.0");
+  assert.equal(health.version, "7.70.0");
   mock.state.fail.length = 0;
 });
 
@@ -1947,7 +1947,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.69.0");
+    assert.equal(health.version, "7.70.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2606,4 +2606,65 @@ test("v7.69: el entrenador edita el perfil y las notas se ven en el detalle", as
   const page = await (await fetch(`${base}/app`)).text();
   for (const needle of ["function notesHtml", "Diario post-entreno", "detail-notes"])
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
+});
+
+test("v7.70: la foto [pred] de hoy se corrige y la gráfica iguala la tarjeta", async () => {
+  const state = createState();
+  const todayW = state.wellness.find(w => w.id === day(0));
+  const ydayW = state.wellness.find(w => w.id === day(-1));
+  // Foto de hoy escrita con valores viejos y una nota que debe conservarse;
+  // la de ayer es histórico y no se toca.
+  todayW.comments = `Nota de ejemplo\n[pred] date=${day(0)} p5=1111 p10=2222 phm=3333 pm=4444 vo2=40`;
+  ydayW.comments = `Nota previa de ejemplo\n[pred] date=${day(-1)} p5=1100 p10=2200 phm=3300 pm=4400 vo2=41`;
+  const mockP = await startMock(state);
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  const predPuts = () => mockP.requests
+    .filter(r => r.method === "PUT" && r.path.includes("/wellness/")).length;
+  const runOnce = async () => {
+    const port = await freePort();
+    const childP = spawn(process.execPath, ["server.js"], {
+      cwd: new URL("..", import.meta.url).pathname,
+      env: { ...process.env, PORT: String(port),
+        INTERVALS_API_KEY: "test-key-not-real",
+        INTERVALS_ATHLETE_ID: "athlete-test", INTERVALS_BASE_URL: mockP.url,
+        INTERVALS_TIMEOUT_MS: "2000", INTERVALS_MIN_GAP_MS: "0",
+        INTERVALS_SOFT_START_MS: "0", MCP_AUTH_TOKEN: TOKEN,
+        TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "", GARMIN_API_KEY: "" },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    childP.stderr.on("data", d => process.stderr.write(`[v770] ${d}`));
+    try {
+      for (let i = 0; i < 50; i++) {
+        try { const r = await fetch(`http://127.0.0.1:${port}/health`); if (r.ok) break; } catch (_) {}
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return await (await fetch(`http://127.0.0.1:${port}/api/insights`, auth)).json();
+    } finally { childP.kill(); }
+  };
+  try {
+    const ins = await runOnce();
+    const card = ins.predictions.map(p => p.secs);
+    assert.ok(card.every(s => s > 0), "predicciones de la tarjeta con señal");
+    const point = ins.history.find(h => h.date === day(0));
+    assert.deepEqual([point.p5, point.p10, point.phm, point.pm], card,
+      "punto de hoy de la gráfica = tarjeta");
+    const past = ins.history.find(h => h.date === day(-1));
+    assert.deepEqual([past.p5, past.p10, past.phm, past.pm], [1100, 2200, 3300, 4400],
+      "histórico pasado sin tocar");
+    assert.equal(predPuts(), 1, "una sola reescritura de la foto de hoy");
+    const lines = todayW.comments.split("\n");
+    assert.ok(lines.includes("Nota de ejemplo"), "resto de comentarios conservado");
+    const predLines = lines.filter(l => l.startsWith("[pred]"));
+    assert.equal(predLines.length, 1, "una sola línea [pred] de hoy");
+    assert.ok(predLines[0].includes(`p5=${card[0]}`) && predLines[0].includes(`pm=${card[3]}`),
+      `foto corregida con la predicción actual: ${predLines[0]}`);
+    assert.ok(ydayW.comments.includes("p5=1100"), "foto de ayer intacta");
+
+    // Segunda carga (servidor nuevo, cachés frías): ya coincide, no reescribe.
+    const ins2 = await runOnce();
+    const point2 = ins2.history.find(h => h.date === day(0));
+    assert.deepEqual([point2.p5, point2.p10, point2.phm, point2.pm],
+      ins2.predictions.map(p => p.secs), "segunda carga: gráfica = tarjeta");
+    assert.equal(predPuts(), 1, "segunda carga sin reescribir la foto");
+  } finally { await mockP.close(); }
 });
