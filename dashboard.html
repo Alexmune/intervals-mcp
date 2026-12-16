@@ -891,7 +891,8 @@ const typeEs=t=>({Run:'Carrera',WeightTraining:'Fuerza',Ride:'Ciclismo',Swim:'Na
 const metricPill=(icon,label,value,cls='')=>value==null||value===''?'':'<span class="pill '+cls+'"><span class="pi">'+icon+'</span><span class="pl">'+label+'</span><b>'+esc(value)+'</b></span>';
 // Ayuda por gráfica: textos genéricos, breves y sin diagnóstico.
 const HELP={
- 'body-battery':['Body Battery','<p>Estimación de tu energía disponible, de 0 a 100 %. Suele subir al dormir y bajar con actividad, estrés y el paso del día.</p><ul><li><b>Al despertar alto:</b> buena recarga nocturna.</li><li><b>Al despertar bajo:</b> sueño insuficiente o carga acumulada; conviene prudencia.</li><li><b>Qué mirar:</b> el valor al despertar y cómo cae durante el día, no un dato suelto.</li></ul>'],
+ 'body-battery':['Body Battery','<p>Estimación de Garmin de tu energía disponible, de 0 a 100 %. Suele subir al dormir y bajar con actividad, estrés y el paso del día. Si pone «copia», Garmin no respondió y es el último valor leído, con su hora.</p><ul><li><b>Al despertar alto:</b> buena recarga nocturna.</li><li><b>Al despertar bajo:</b> sueño insuficiente o carga acumulada; conviene prudencia.</li><li><b>Qué mirar:</b> el valor al despertar y cómo cae durante el día, no un dato suelto.</li></ul>'],
+ 'preparacion':['Preparación estimada','<p>Puntuación propia de la app, de 0 a 100, calculada del semáforo de hoy cuando Garmin no da Body Battery ni puntuación de sueño. No es el Body Battery ni el readiness de Garmin.</p><ul><li><b>100:</b> sin señales en contra hoy.</li><li><b>Bajando:</b> sueño, HRV, frescura o carga restan puntos; las razones van junto al anillo.</li><li><b>Qué mirar:</b> el color del semáforo y sus razones, no el número suelto.</li></ul>'],
  'semaforo':['Semáforo de hoy','<p>Resumen diario de disposición para entrenar. Cruza sueño, HRV, Body Battery al despertar, estrés, frescura y molestias registradas.</p><ul><li><b>Verde:</b> sesión según el plan.</li><li><b>Ámbar:</b> entrena con cautela o reduce carga.</li><li><b>Rojo:</b> prioriza descanso o trabajo muy suave.</li></ul>'],
  'hrv':['HRV','<p>Variabilidad entre latidos, en milisegundos. Refleja el equilibrio entre esfuerzo y recuperación; se interpreta frente a tu propia línea base.</p><ul><li><b>En tu rango o por encima:</b> recuperación adecuada.</li><li><b>Claramente por debajo:</b> fatiga, estrés, enfermedad o mal sueño pueden influir.</li><li><b>Qué mirar:</b> la tendencia de varios días, no una mañana aislada.</li></ul>'],
  'sueno-hoy':['Sueño','<p>Duración dormida la noche anterior. La cantidad importa, pero también la regularidad y cómo te levantas.</p><ul><li><b>Más sueño:</b> suele favorecer recuperación y rendimiento.</li><li><b>Poco sueño repetido:</b> puede elevar fatiga y empeorar HRV y FC en reposo.</li><li><b>Qué mirar:</b> media semanal y noches muy cortas seguidas.</li></ul>'],
@@ -917,7 +918,6 @@ const HELP={
  'adherencia':['Adherencia al plan','<p>Cuánto del plan se cumple, semana a semana. Solo cuentan las sesiones ya vencidas.</p><ul><li><b>Cumplida:</b> hecha y parecida a lo planificado.</li><li><b>Modificada:</b> hecha, pero con más de un 25 % de desvío en distancia o duración, o sustituida por otra sesión ese día.</li><li><b>Saltada:</b> vencida sin actividad que la cubra.</li><li><b>Hoy y futuras:</b> pendientes, no penalizan. Los días de descanso tampoco.</li><li><b>Porcentaje:</b> sesiones hechas (cumplidas y modificadas) entre planificadas vencidas. La carga real incluye también lo no planificado.</li></ul>'],
  'deuda-sueno':['Deuda de sueño','<p>Diferencia acumulada entre lo dormido y tu objetivo en los últimos 7 días con registro. Dormir de más un día compensa solo en parte.</p><ul><li><b>Deuda pequeña:</b> semana razonable.</li><li><b>Deuda creciente:</b> adelanta la hora de acostarte unos días.</li><li><b>Qué mirar:</b> la media y la regularidad, no una noche.</li></ul>'],
  'modo-carrera':['Modo carrera','<p>Guarda el evento como carrera en Intervals y genera parciales por tramo, puntos de gel y checklist del día D.</p><ul><li><b>Salida controlada:</b> primer tramo algo más lento que el objetivo.</li><li><b>Geles:</b> repartidos según hidratos por hora.</li><li><b>Qué mirar:</b> el objetivo manda sobre el parcial si las sensaciones dicen otra cosa.</li></ul>'],
- 'ruta':['Mapa del recorrido','<p>Trazado GPS de la actividad. Sirve para ubicar dónde ocurrieron cambios de ritmo, FC o altitud.</p><ul><li><b>Saltos o cortes:</b> pueden deberse a pérdida de señal GPS.</li></ul>'],
 };
 function helpBtn(key){return HELP[key]?'<button type="button" class="help-btn" data-help="'+key+'" aria-label="Explicación: '+esc(HELP[key][0])+'" title="Qué significa">?</button>':''}
 function attachHelp(root=document){
@@ -984,13 +984,50 @@ function sameSession(a,e){
  const wx=x.split(' '),wy=y.split(' ');
  return wx.length>=3&&wy.length>=3&&wx.slice(0,3).join(' ')===wy.slice(0,3).join(' ');
 }
-const matchDone=(e,acts)=>(acts||[]).find(a=>a.date===e.date&&sameSession(a,e));
+// Familia deportiva: Swim/OpenWaterSwim, Ride/VirtualRide y Run/TrailRun
+// cubren su sesión planificada aunque el nombre difiera («Natación suave»
+// la cumple «Natación en piscina»). Deportes distintos, nunca.
+const sportFamily=t=>{const x=String(t||'').toLowerCase().replace(/[^a-z]/g,'');
+ if(!x)return null;
+ if(x.includes('swim'))return 'swim';
+ if(x.includes('run'))return 'run';
+ if(/ride|bike|cycling/.test(x))return 'ride';
+ if(/weight|strength|gym/.test(x))return 'strength';
+ if(/walk|hike/.test(x))return 'walk';
+ return x};
+const sameSport=(a,e)=>{const f=sportFamily(a&&a.type);
+ return !!f&&f===sportFamily((e&&e.type)||'Run')};
+function matchDone(e,acts,used){
+ const cands=(acts||[]).filter(a=>a.date===e.date&&sameSport(a,e)
+  &&!(used&&used.has(String(a.id))));
+ if(!cands.length)return null;
+ const byName=cands.find(a=>sameSession(a,e));
+ if(byName)return byName;
+ const close=a=>{const pMin=e.moving_time?e.moving_time/60:null,
+   aMin=a.moving_time?a.moving_time/60:null,
+   pKm=e.distance?e.distance/1000:null;
+  return (pMin>0&&aMin>0?Math.abs(pMin-aMin)/pMin:1)
+   +(pKm>0&&a.km>0?Math.abs(pKm-a.km)/pKm:1)};
+ return cands.sort((x,y)=>close(x)-close(y))[0];
+}
+// Asigna cada actividad a una sola sesión planificada: primero por nombre,
+// después por familia deportiva y cercanía. Sin contar dos veces.
+function assignDone(events,acts){
+ const used=new Set(),out=new Map();
+ (events||[]).forEach((e,i)=>{const a=(acts||[]).find(x=>x.date===e.date
+   &&sameSport(x,e)&&sameSession(x,e)&&!used.has(String(x.id)));
+  if(a){used.add(String(a.id));out.set(i,a)}});
+ (events||[]).forEach((e,i)=>{if(out.has(i))return;
+  const a=matchDone(e,acts,used);
+  if(a){used.add(String(a.id));out.set(i,a)}});
+ return out;
+}
 function planCard(e,opts={}){
  const done=opts.done||null;
  const blocks=done?[]:planBlocks(e.description);
  const date=!opts.hideDate&&e.date?cap(new Date(e.date+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})):'';
  const when=[date,e.time].filter(Boolean).join(' · ');
- const doneBits=done?['✓ Hecho',done.km?done.km+' km':null,
+ const doneBits=done?['✓ Hecho',done.km?distFmt(done.km,done.type||e.type):null,
   done.load?'Carga '+Math.round(done.load):null,done.rpe?'RPE '+done.rpe+'/10':null].filter(Boolean).join(' · '):'';
  return '<article class="plancard"'+(e.id?' data-event="'+esc(e.id)+'" role="button" tabindex="0"':'')
   +' title="'+esc(cap(e.name))+'"><div class="plan-top"><div class="plan-name">'+esc(cap(e.name))+'</div>'
@@ -1057,32 +1094,6 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
  cv.addEventListener('pointerup',e=>{const j=idxAt(e);if(drag!=null&&Math.abs(j-drag)>2)view=[Math.min(drag,j),Math.max(drag,j)];drag=null;draw()});
  cv.addEventListener('pointerleave',()=>tip.style.display='none');
  cv.addEventListener('dblclick',()=>{view=[0,xlabels.length-1];draw()});
-}
-function drawMap(el,gps){
- el.className='chart-block has-help';el.innerHTML=helpBtn('ruta')+'<div class="chart-head"><h3>Mapa del recorrido</h3></div><div class="chart"><canvas style="height:240px"></canvas></div><div class="sub">© OpenStreetMap</div>';
- const cv=el.querySelector('canvas');
- const lats=gps.map(p=>p.lat),lngs=gps.map(p=>p.lng);
- const minLa=Math.min(...lats),maxLa=Math.max(...lats),minLn=Math.min(...lngs),maxLn=Math.max(...lngs);
- const W=cv.clientWidth||340,H=300;cv.width=W*2;cv.height=H*2;const c=cv.getContext('2d');c.scale(2,2);
- const proj=(la,ln,z)=>{const n=2**z;return[(ln+180)/360*n*256,(1-Math.log(Math.tan(la*Math.PI/180)+1/Math.cos(la*Math.PI/180))/Math.PI)/2*n*256]};
- let z=16;while(z>3){const[a,b]=proj(maxLa,minLn,z),[d2,e]=proj(minLa,maxLn,z);if(d2-a<W-30&&e-b<H-30)break;z--}
- const[x0,y0]=proj(maxLa,minLn,z),[x1,y1]=proj(minLa,maxLn,z);
- const ox=(W-(x1-x0))/2-x0,oy=(H-(y1-y0))/2-y0;
- c.fillStyle='#16202e';c.fillRect(0,0,W,H);
- for(let tx=Math.floor((x0-ox)/256)-1;tx<=Math.floor((x1-ox)/256)+1;tx++)
-  for(let ty=Math.floor((y0-oy)/256)-1;ty<=Math.floor((y1-oy)/256)+1;ty++){
-   const img=new Image();img.crossOrigin='anonymous';
-   img.onload=()=>{c.drawImage(img,tx*256+ox,ty*256+oy);route()};
-   img.src='https://tile.openstreetmap.org/'+z+'/'+tx+'/'+ty+'.png'}
- let prog=REDUCED?1:0;
- function route(){c.strokeStyle='#f26d6d';c.lineWidth=3;c.lineJoin='round';c.shadowColor='#f26d6d';c.shadowBlur=6;c.beginPath();
-  const n=Math.max(2,Math.floor(gps.length*prog));
-  gps.slice(0,n).forEach((p,i)=>{const[x,y]=proj(p.lat,p.lng,z);i?c.lineTo(x+ox,y+oy):c.moveTo(x+ox,y+oy)});c.stroke();c.shadowBlur=0;
-  const[sx,sy]=proj(gps[0].lat,gps[0].lng,z),[ex,ey]=proj(gps[gps.length-1].lat,gps[gps.length-1].lng,z);
-  c.fillStyle='#41c77d';c.beginPath();c.arc(sx+ox,sy+oy,5,0,7);c.fill();
-  c.fillStyle='#fff';c.beginPath();c.arc(ex+ox,ey+oy,5,0,7);c.fill()}
- route();
- if(prog<1){const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/1400);route();if(prog<1)requestAnimationFrame(step)})(t0)}
 }
 function barChart(el,{labels,values,ylabel,unit,fmt=null,note='',tipLabel=null}){
  el.innerHTML=(note?'<div class="chart-note">'+note+'</div>':'')+'<div class="chart"><canvas></canvas><div class="tip"></div></div>';
@@ -1261,6 +1272,7 @@ function renderUpdated(u){
  if(info.rate_limited)txt='Intervals está limitando · reintentando '
   +retryInText(Math.max(0,rateNoticeUntil-Date.now()));
  else if(info.garmin_status==='ok'&&info.garmin_at)txt='Garmin actualizado '+rel(info.garmin_at);
+ else if(info.garmin_status==='copia')txt='Garmin no respondió · copia de '+rel(info.garmin_at)+(info.intervals_at?' · Intervals '+rel(info.intervals_at):'');
  else if(info.garmin_status==='error')txt='Garmin no respondió'+(info.garmin_at?' · última lectura '+rel(info.garmin_at):'')+(info.intervals_at?' · Intervals '+rel(info.intervals_at):'');
  else txt=(info.stale_at?'Datos guardados · Intervals actualizado ':'Intervals actualizado ')+rel(info.stale_at||info.intervals_at);
  el.textContent=txt;el.hidden=false;
@@ -1277,15 +1289,26 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
  document.documentElement.style.setProperty('--state-soft',stateHex+'38');
  const g=d.garmin||{};
  const bb=g.body_battery_pct, sleepScore=g.sleep_score;
+ const garminCopy=d.updated&&d.updated.garmin_status==='copia';
+ const garminHora=d.updated&&d.updated.garmin_at
+  ?new Date(d.updated.garmin_at).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}):null;
+ // Sin Body Battery ni sueño de Garmin, el anillo es una puntuación propia
+ // del semáforo (100 menos penalizaciones): se etiqueta como tal, nunca
+ // como readiness ni Body Battery de Garmin.
  const ringVal=bb!=null?bb:(sleepScore!=null?sleepScore:Math.max(5,100-(rd.score||0)*22));
- const ringLabel=bb!=null?'Body Battery ahora':(sleepScore!=null?'Sueño /100':'Readiness');
+ const ringLabel=bb!=null?(garminCopy?'Body Battery copia':'Body Battery ahora')
+  :(sleepScore!=null?'Sueño de anoche':'Preparación');
+ const ringHelp=bb!=null?'body-battery':(sleepScore!=null?'sueno-hoy':'preparacion');
+ const ringSource=bb!=null?(garminCopy?'Copia de Garmin · '+(garminHora||'sin hora'):'Garmin · ahora')
+  :sleepScore!=null?'Garmin · puntuación de sueño'+(garminCopy&&garminHora?' · copia de las '+garminHora:'')
+  :'Estimada sin Garmin · cálculo propio';
  const bbWake=g.body_battery_wake_pct;
  const C=2*Math.PI*62;
  $('hero').innerHTML='<div class="ringwrap"><svg width="148" height="148" viewBox="0 0 148 148">'
   +'<circle class="ringbg" cx="74" cy="74" r="62"></circle>'
   +'<circle class="ringfg" cx="74" cy="74" r="62" stroke-dasharray="'+C+'" stroke-dashoffset="'+C+'"></circle></svg>'
   +'<div class="ringnum"><b id="ringNum">0</b><span>'+ringLabel+'</span></div></div>'
-  +helpBtn('body-battery')+'<div class="meta"><h2>Semáforo de hoy · '+levelEs+'</h2>'
+  +helpBtn(ringHelp)+'<div class="meta"><h2>Semáforo de hoy · '+levelEs+'</h2>'
   +'<div class="action">'+(rd.action||'Entrena según el plan')+'</div>'
   +'<div class="chips">'
   +(bbWake!=null?'<span class="chip">🌅 Al despertar <b>'+bbWake+'%</b></span>':'')
@@ -1294,7 +1317,7 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   +(w.sleepSecs?'<span class="chip">😴 Sueño <b>'+fmtSleep(w.sleepSecs)+'</b>'+(sleepScore!=null?' · '+sleepScore+'/100':'')+'</span>':'')
   +(g.stress_level?'<span class="chip">Estrés ayer <b>'+cap(g.stress_level)+'</b></span>':'')
   +(f.tsb!=null?(()=>{const fr=freshnessState(f.tsb);return '<span class="chip fresh-'+fr.cls+'" title="Frescura (TSB '+numEs(f.tsb,1)+')"><span class="fresh-dot"></span>Frescura <b>'+fr.label+'</b></span>'})():'')
-  +'</div><div class="sub" style="margin-top:7px">'+((rd.reasons||[]).map(cap).join(' · ')||'Sin alertas')+'</div></div>';
+  +'</div><div class="sub" style="margin-top:7px">'+esc(ringSource)+' · '+((rd.reasons||[]).map(cap).join(' · ')||'Sin alertas')+'</div></div>';
  requestAnimationFrame(()=>{const fg=$('hero').querySelector('.ringfg');
   if(fg)fg.style.strokeDashoffset=C*(1-Math.max(0,Math.min(100,ringVal))/100);
   countUp($('ringNum'),ringVal,0,bb!=null?'%':'')});
@@ -1319,7 +1342,8 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   {name:'TSB (frescura)',color:'#41c77d',data:d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null)}]});
  barChart($('ch3'),{labels:d.weekly.map(x=>x.mon.slice(5)),values:d.weekly.map(x=>x.km),ylabel:'km / semana',unit:'km',
   note:'<span>Esta semana <b>'+(d.week_km?.toFixed(1)??'—')+' km</b></span><span>Media <b>'+(avgOf(d.weekly.map(x=>x.km))?.toFixed(1)??'—')+' km</b></span>'+trendNote(d.weekly.map(x=>x.km),{label:'Volumen',color:'#4da3ff',window:4})+trendPeriod(d.weekly.map(x=>x.km),{window:4,unit:'semanas'})});
- $('week').innerHTML=d.events.length?d.events.map(e=>{const dn=matchDone(e,d.activities);return planCard(e,{done:dn,hideDate:!!dn})}).join(''):'<p class="sub">Nada planificado esta semana.</p>';
+ const weekDone=assignDone(d.events,d.activities);
+ $('week').innerHTML=d.events.length?d.events.map((e,i)=>{const dn=weekDone.get(i)||null;return planCard(e,{done:dn,hideDate:!!dn})}).join(''):'<p class="sub">Nada planificado esta semana.</p>';
  $('acts').innerHTML=d.activities.filter(a=>a.date>=new Date(Date.now()-7*864e5).toISOString().slice(0,10)).map(a=>{
   const strength=/weight|strength|gym/i.test(a.type||''),swim=isSwim(a.type);
   const date=a.date?cap(new Date(a.date+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})):'';
@@ -2020,7 +2044,7 @@ async function detail(id){
   +'<div class="detail-title">'+esc(f.name||id)+'</div></div></div>'
   +'<div class="metric-grid">'+metrics.slice(0,6).map((m,i)=>'<div class="metric" style="border-top-color:'+['#34d399','#38bdf8','#38bdf8','#fb7185','#fb7185','#fbbf24','#c084fc','#34d399'][i%8]+'"><span>'+m[0]+'</span><b>'+m[1]+' '+m[2]+'</b></div>').join('')+'</div>'
   +longRunHtml(d.long_run)
-  +'<div id="dmap"></div><div id="dcharts"></div>';
+  +'<div id="dcharts"></div>';
  if(d.zones?.some(z=>z.secs>0)){const zt=d.zones.reduce((a,z)=>a+z.secs,0);
   h+='<div class="chart-block has-help">'+helpBtn('zonas-detalle')+'<div class="chart-head"><h3>Tiempo en zonas de FC</h3></div>'
    +d.zones.filter(z=>z.secs>0).map(z=>'<div class="zone-row"><div style="display:flex;justify-content:space-between;gap:14px" class="sub"><span>Z'+z.zone+' (≤'+z.upper+' ppm)</span><span>'+Math.floor(z.secs/60)+' min '+String(z.secs%60).padStart(2,'0')+' s · '+Math.round(z.secs/zt*100)+'%</span></div><div class="zone-track"><div class="zone-fill" style="width:'+Math.round(z.secs/zt*100)+'%;background:'+['#34d399','#a3e635','#facc15','#fbbf24','#fb7185','#c084fc','#38bdf8'][z.zone-1]+'"></div></div></div>').join('')+'</div>'}
@@ -2031,8 +2055,6 @@ async function detail(id){
  const gr=$('gotoReview');if(gr)gr.onclick=()=>{closeDetail();showView('hoy');$('review').scrollIntoView({behavior:'smooth'})};
  if(!d.streams)return;
  const pts=d.streams.points,xl=pts.map(p=>p.km!=null?p.km.toFixed(1)+' km':Math.round(p.t/60)+' min');
- const gps=strength?[]:pts.filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lng)&&(p.lat!==0||p.lng!==0));
- if(gps.length>1)drawMap($('dmap'),gps);
  const hasData=vals=>vals.filter(v=>v!=null&&v!==0).length>8;
  // Resumen de cada gráfica: solo los extremos que aportan (sin FC mínima ni
  // ritmo más lento) y la unidad una sola vez, junto al valor.
@@ -2155,9 +2177,9 @@ async function loadCalInner(dataOverride,notice){
   const sun=new Date(mon);sun.setDate(sun.getDate()+6);
   $('clabel').textContent=mon.toLocaleDateString('es-ES',{day:'numeric',month:'short'})+' – '+sun.toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'});
   for(let i=0;i<7;i++){const dt=new Date(mon);dt.setDate(dt.getDate()+i);const ds=dsOf(dt);const w=well[ds];
-   const acts=byDay[ds]||[],plans=plan[ds]||[],used=new Set();
-   const planHtml=plans.map(e=>{const a=acts.find(x=>!used.has(x.id)&&sameSession(x,e));
-     if(a)used.add(a.id);return planCard(e,{hideDate:true,done:a})}).join('');
+   const acts=byDay[ds]||[],plans=plan[ds]||[],doneMap=assignDone(plans,acts),
+     used=new Set([...doneMap.values()].map(a=>a.id));
+   const planHtml=plans.map((e,i)=>planCard(e,{hideDate:true,done:doneMap.get(i)||null})).join('');
    const actHtml=acts.filter(a=>!used.has(a.id)).map(a=>'<div class="cal-act-line" data-day="'+esc(a.id)
      +'" title="'+esc(cap(a.name))+'">🏃 <b>'+esc(cap(a.name))+'</b> <span class="sub">'
      +[a.km?a.km+' km':null,a.load?'Carga '+Math.round(a.load):null,
@@ -2171,9 +2193,9 @@ async function loadCalInner(dataOverride,notice){
   $('clabel').textContent=cap(cursor.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long',year:'numeric'}));
   h='<div class="kv">'
    +'<div><span>HRV</span><b>'+(w?.hrv??'—')+'</b></div><div><span>Sueño</span><b>'+fmtSleep(w?.sleepSecs)+'</b></div><div><span>CTL</span><b>'+(w?.ctl?Math.round(w.ctl):'—')+'</b></div></div>'
-   +(()=>{const acts=byDay[ds]||[],plans=plan[ds]||[],used=new Set();
-     const planHtml=plans.map(e=>{const a=acts.find(x=>!used.has(x.id)&&sameSession(x,e));
-       if(a)used.add(a.id);return planCard(e,{hideDate:true,done:a})}).join('');
+   +(()=>{const acts=byDay[ds]||[],plans=plan[ds]||[],doneMap=assignDone(plans,acts),
+       used=new Set([...doneMap.values()].map(a=>a.id));
+     const planHtml=plans.map((e,i)=>planCard(e,{hideDate:true,done:doneMap.get(i)||null})).join('');
      const actHtml=acts.filter(a=>!used.has(a.id)).map(a=>'<div class="cal-act-box" data-day="'+esc(a.id)
        +'" title="'+esc(cap(a.name))+'">🏃 <b>'+esc(cap(a.name))+'</b><span class="sub">'
        +[a.km?a.km+' km':null,a.load?'Carga '+Math.round(a.load):null,

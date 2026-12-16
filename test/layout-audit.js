@@ -364,6 +364,16 @@ check(!html.includes('data-chart-id="sueno"') && !html.includes('id="sleepCh"')
   && html.includes("delete cfg['sueno']"),
   "Sueño 7 días retirado y configuración podada; HRV/sueño y deuda se quedan");
 
+// v7.65: sin mapa de ruta y anillo honesto sin Garmin.
+check(!html.includes("drawMap") && !html.includes("dmap")
+  && !html.includes("Mapa del recorrido"),
+  "El mapa de ruta retirado no debe volver al detalle");
+check(html.includes("'Preparación'") && html.includes("Estimada sin Garmin")
+  && html.includes("Body Battery copia") && !html.includes("'Readiness'"),
+  "El anillo sin Garmin se etiqueta preparación estimada, no readiness");
+check(html.includes("function assignDone") && html.includes("const sportFamily"),
+  "Entrenos empareja por familia deportiva sin contar dos veces");
+
 // 11. Auditor en navegador real disponible en la propia app.
 check(html.includes("window.auditOverlaps=function()"),
   "Falta auditOverlaps() en la app para la comprobación en navegador real");
