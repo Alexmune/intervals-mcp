@@ -61,9 +61,6 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 | `CHAT_MODEL` | No | Modelo del chat (default `claude-sonnet-5-5`; p. ej. `claude-opus-5-5`) |
 | `CHAT_MONTHLY_CAP_USD` | No | Tope mensual duro de gasto del chat en USD (default 10). Al alcanzarlo el chat se pausa hasta el mes siguiente |
 | `CHAT_PRICES_JSON` | No | Precios por millón de tokens para el contador de gasto, si Anthropic los cambia |
-| `PUSH_VAPID_SUBJECT` | No | Contacto VAPID para Web Push (`mailto:` o URL https del despliegue). Sin ella se usa el origen https de la app al generar las claves |
-| `PUSH_CHECK_INTERVAL_MS` | No | Cada cuánto busca el servidor entrenamientos sin revisar para avisar por push (defecto 600000, 10 min; `off` desactiva la comprobación periódica) |
-| `PUSH_QUIET_HOURS` | No | Horas sin avisos push del formulario, en la zona horaria del atleta (defecto `23-7`; `off` desactiva el silencio nocturno) |
 
 ### Migración a v7.3.0
 
@@ -76,6 +73,14 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.67.0
+
+- **Una sola cifra en app y chat**: la tarjeta de predicciones de Hoy y `get_race_prediction` salen del mismo modelo (`racePredictionModel`) con las mismas entradas (mejores esfuerzos de 180 días, CS/D' con penalización de resistencia por distancia, durabilidad de tiradas y volumen reciente) y el mismo redondeo: central, rango, ritmo y confianza coinciden al segundo. Se eligió el modelo de la herramienta, más defendible que el antiguo de la tarjeta (combinación geométrica ponderada, penalización por volumen bajo en distancias largas y rango por confianza/dispersión en vez de porcentaje fijo). El coste cardíaco a un ritmo objetivo se sigue informando pero ya no mueve el central: un objetivo arbitrario no cambia la forma actual. `get_best_efforts` usa la misma ventana y cálculo que las marcas de la app y ya no extrapola un maratón por Riegel suelto.
+- **Auditoría de consistencia completa**: semáforo (misma sesión principal, RPE de ayer y ventana de 30 días en app, briefing y adaptación), Body Battery ahora/al despertar, sueño (duración de intervals y puntuación de Garmin en ambos), HRV y baseline, FC en reposo de hoy exacto (nunca ayer disfrazado), CTL/ATL/TSB con un decimal y misma palabra de frescura, km de la semana, cuenta atrás inyectada en el contexto del chat con días ya calculados, mejores marcas, VO2máx (Garmin solo si es de 30 días y con fecha; si no, estimado desde la predicción 5K en tarjeta y herramienta), adherencia y zonas (`get_consistency_report` reutiliza `planAdherence` y la agregación de zonas de la gráfica), carga y riesgo (`get_injury_risk` reutiliza el panel de la app; lo subjetivo informa pero no puntúa), histórico de preparación compartido, volumen semanal y detalle de sesión (deriva GAP con las mismas guardas, zonas y nutrición registrada iguales en detalle e informe post-entreno). La deuda de sueño sigue usando el objetivo editable del dispositivo, que el entrenador no ve: el prompt le prohíbe inventarla.
+- **Héroe de Hoy sin repetición**: con Garmin fresco desaparece la línea inferior que repetía sueño y puntuación ya presentes en las píldoras; solo queda la fuente/antigüedad cuando es copia de Garmin o estimación sin Garmin. Los motivos del semáforo quedan en su tarjeta.
+- **Caché-primero en todas las pestañas**: al abrir se pinta al instante la última copia del dispositivo (Hoy, Gráficas, Entrenos, Calendario, Chat, Perfil, predicciones e histórico) con su hora discreta si es vieja o de otro día, y el refresco de siempre llega detrás sin vaciar tarjetas. Sin peticiones nuevas: solo cambia el orden de pintado.
+- **Notificaciones push retiradas** a petición del atleta: fuera tarjeta de Perfil, endpoints `/api/push/*`, temporizador de comprobación, handlers push del service worker y dependencia `web-push`. La PWA instalable y su shell en caché se quedan.
 
 ## Novedades v7.66.0
 
