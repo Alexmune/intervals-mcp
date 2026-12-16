@@ -18,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.64.0";
+const VERSION    = "7.65.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -1081,32 +1081,20 @@ async function fetchActivity(activity_id) {
 }
 
 // Streams: siempre el conjunto completo, en caché 24 h (el parámetro types se ignora)
-const STREAM_TYPES = "time,heartrate,velocity_smooth,distance,cadence,altitude,watts,temp,latlng,grade_smooth";
+const STREAM_TYPES = "time,heartrate,velocity_smooth,distance,cadence,altitude,watts,temp,grade_smooth";
 async function fetchStreams(activity_id, types) {
   // Pedir solo tiempo/distancia usa la vía ligera compartida con
   // mejores esfuerzos, no el conjunto completo.
   if (types && String(types).split(",").every(t => ["time", "distance"].includes(t.trim()))) {
     const td = await fetchTimeDistance(activity_id);
     return { time: td.time, dist: td.dist, hr: [], vel: [], cad: [], alt: [],
-      pwr: [], temp: [], latlng: [], grade: [], types: ["time", "distance"] };
+      pwr: [], temp: [], grade: [], types: ["time", "distance"] };
   }
   return cached(streamCache, `st:${cleanId(activity_id)}`, 7 * 24 * HOUR, async () => {
     const raw = await activityGet(activity_id, `/streams?${new URLSearchParams({ types: STREAM_TYPES })}`);
     const streams = Array.isArray(raw) ? raw : (raw ? [raw] : []);
     const byType = {};
     streams.forEach(s => { if (s.type) byType[s.type] = s.data || []; });
-    // GPS de Intervals: latlng NO viene como pares [lat,lng] (eso es
-    // Strava). Las latitudes van en data y las longitudes en data2, con
-    // null donde no hay señal. Sin cruzar data2 no hay mapa posible:
-    // era la causa de que el mapa nunca apareciera con datos reales.
-    const latStream = streams.find(x => x.type === "latlng");
-    const latlng = latStream
-      ? (latStream.data || []).map((lat, i) => {
-          const lng = Array.isArray(latStream.data2) ? latStream.data2[i] : null;
-          if (Array.isArray(lat)) return lat; // formato pares, por si acaso
-          return lat != null && lng != null ? [lat, lng] : null;
-        })
-      : [];
     return {
       time: byType.time || [],
       hr:   byType.heartrate || byType.heart_rate || [],
@@ -1116,7 +1104,6 @@ async function fetchStreams(activity_id, types) {
       alt:  byType.altitude || [],
       pwr:  byType.watts || byType.power || [],
       temp: byType.temp || byType.temperature || [],
-      latlng,
       grade: byType.grade_smooth || [],
       types: Object.keys(byType),
     };
@@ -1318,16 +1305,55 @@ function complianceSummary(c) {
     `${c.hrFirst ? ` · FC 1ª→última ${Math.round(c.hrFirst)}→${Math.round(c.hrLast)}` : ""}${c.maxHr ? ` · máx ${Math.round(c.maxHr)}` : ""}`;
 }
 
-// Entreno planificado emparejado con una actividad (paired_event_id o mismo día y tipo)
+// Familia deportiva: Swim y OpenWaterSwim son la misma sesión a efectos de
+// emparejado; igual Ride/VirtualRide o Run/TrailRun. Antes solo se
+// distinguía correr/no correr, así que una natación podía cubrir una
+// sesión de fuerza y viceversa.
+function sportFamily(type) {
+  const t = String(type || "").toLowerCase().replace(/[^a-z]/g, "");
+  if (!t) return null;
+  if (t.includes("swim")) return "swim";
+  if (t.includes("run")) return "run";
+  if (/(ride|bike|cycling)/.test(t)) return "ride";
+  if (/(weight|strength|gym)/.test(t)) return "strength";
+  if (/(walk|hike)/.test(t)) return "walk";
+  return t;
+}
+const normSessionName = (v) => String(v || "").toLowerCase()
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+function sameSessionName(a, e) {
+  const x = normSessionName(a?.name), y = normSessionName(e?.name);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const short = x.length < y.length ? x : y, long = x.length < y.length ? y : x;
+  if (short.length >= 12 && long.startsWith(short)) return true;
+  const wx = x.split(" "), wy = y.split(" ");
+  return wx.length >= 3 && wy.length >= 3
+    && wx.slice(0, 3).join(" ") === wy.slice(0, 3).join(" ");
+}
+// Entreno planificado emparejado con una actividad: paired_event_id manda;
+// si no, mismo día y misma familia deportiva (el nombre no tiene que
+// coincidir: «Natación suave» planificada la cubre «Natación en piscina»).
+// Entre varias candidatas manda el nombre y luego la duración/distancia
+// más parecida. Deportes distintos nunca se cubren entre sí.
 function pairedEvent(a, events) {
   const byId = a.paired_event_id != null ? events.find(e => String(e.id) === String(a.paired_event_id)) : null;
   if (byId) return byId;
-  const day = actDate(a);
-  const same = events.filter(e => (e.start_date_local || "").startsWith(day) && (!e.category || e.category === "WORKOUT" || String(e.category).startsWith("RACE"))
-    && (isRun(a) ? /run/i.test(e.type || "Run") : !/run/i.test(e.type || "Run")));
+  const day = actDate(a), fam = sportFamily(a.type);
+  if (!fam) return null;
+  const same = events.filter(e => (e.start_date_local || "").startsWith(day)
+    && (!e.category || e.category === "WORKOUT" || String(e.category).startsWith("RACE"))
+    && sportFamily(e.type || "Run") === fam);
   if (same.length <= 1) return same[0] || null;
-  const km = (a.distance || 0) / 1000;
-  return same.sort((x, y) => Math.abs((plannedKm(x) || 0) - km) - Math.abs((plannedKm(y) || 0) - km))[0];
+  const km = (a.distance || 0) / 1000, mins = (a.moving_time || 0) / 60;
+  const closeness = (e) => {
+    const pKm = plannedKm(e), pMin = e.moving_time ? e.moving_time / 60 : null;
+    return (pKm > 0 && km > 0 ? Math.abs(pKm - km) / pKm : 1)
+      + (pMin > 0 && mins > 0 ? Math.abs(pMin - mins) / pMin : 1);
+  };
+  return same.sort((x, y) =>
+    (sameSessionName(a, y) - sameSessionName(a, x)) || closeness(x) - closeness(y))[0];
 }
 
 // Adherencia al plan (v7.64.0): planificado frente a hecho por semana,
@@ -1357,7 +1383,8 @@ function planAdherence(events, acts, refDate, nWeeks = 8) {
     const match = (acts || []).find(a => !usedActs.has(String(a.id)) && actDate(a) === day
         && pairedEvent(a, [e]) === e)
       || (acts || []).find(a => !usedActs.has(String(a.id)) && actDate(a) === day
-        && (isRun(a) === /run/i.test(e.type || "Run")));
+        && sportFamily(a.type) != null
+        && sportFamily(a.type) === sportFamily(e.type || "Run"));
     if (match) usedActs.add(String(match.id));
     let status;
     if (match) {
@@ -1792,21 +1819,26 @@ const garminTs = (v) => {
   const t = Date.parse(String(v).replace(" ", "T"));
   return Number.isFinite(t) ? t : null;
 };
-const garminCache = new Map(); // "days:to" -> {at, data, promise}
+const garminCache = new Map(); // "days:to" -> {at, data, promise, refreshErrorAt}
+const garminDataAt = new WeakMap(); // datos Garmin -> hora de su lectura buena
 async function fetchGarminSummary(days, to) {
   const ckey = `${days}:${to}`;
   const hit = garminCache.get(ckey);
   if (hit?.data !== undefined) {
     if (Date.now() - hit.at > 5 * 60 * 1000 && !hit.promise) {
       hit.promise = fetchGarminSummaryRaw(days, to)
-        .then(data => { garminCache.set(ckey, { at: Date.now(), data, promise: null }); return data; })
-        .catch(() => { hit.promise = null; });
+        .then(data => { const at = Date.now();
+          if (data) garminDataAt.set(data, at);
+          garminCache.set(ckey, { at, data, promise: null, refreshErrorAt: null }); return data; })
+        .catch(() => { hit.promise = null; hit.refreshErrorAt = Date.now(); });
     }
     return hit.data;
   }
   if (hit?.promise) return hit.promise;
   const promise = fetchGarminSummaryRaw(days, to)
-    .then(data => { garminCache.set(ckey, { at: Date.now(), data, promise: null }); return data; })
+    .then(data => { const at = Date.now();
+      if (data) garminDataAt.set(data, at);
+      garminCache.set(ckey, { at, data, promise: null, refreshErrorAt: null }); return data; })
     .catch(err => { garminCache.delete(ckey); throw err; });
   garminCache.set(ckey, { at: 0, data: undefined, promise });
   return promise;
@@ -5220,10 +5252,16 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     let garmin = null;
     const garminBefore = lastFetchAt.garmin;
     garmin = await withDeadline(fetchGarminSummary(2, d), 3500, null);
-    // Honesto: "ok" solo si esta carga leyó Garmin bien; sin clave o con
-    // error se dice, y la hora mostrada es la de la última lectura buena.
+    // Honesto: "ok" solo con lectura fresca; si se sirve la copia en caché
+    // porque el refresco falló, es "copia" con su hora; sin clave o sin
+    // datos se dice, nunca se disfraza de lectura actual.
+    const garminAt = garmin ? (garminDataAt.get(garmin) || lastFetchAt.garmin) : lastFetchAt.garmin;
+    const garminEntry = garminCache.get(`2:${d}`);
+    const garminStale = !!garmin && garminAt != null
+      && Date.now() - garminAt > 5 * 60 * 1000
+      && garminEntry?.refreshErrorAt > garminAt;
     const garminStatus = !process.env.GARMIN_API_KEY ? "sin_clave"
-      : garmin ? "ok" : "error";
+      : !garmin ? "error" : garminStale ? "copia" : "ok";
     const readiness = assessReadiness({ d, wl, sessionType: classifySession(todayEv || {}), yRpe: null, garmin });
     const garminToday = garmin ? {
       body_battery_pct: garmin.body_battery?.find(x => x.fecha === d)?.actual_pct ?? null,
@@ -5238,7 +5276,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
       version: VERSION, date: d, readiness, garmin: garminToday,
       ...limitedFields(),
       updated: {
-        garmin_at: lastFetchAt.garmin ? new Date(lastFetchAt.garmin).toISOString() : null,
+        garmin_at: garminAt ? new Date(garminAt).toISOString() : null,
         intervals_at: lastFetchAt.intervals ? new Date(lastFetchAt.intervals).toISOString() : null,
         garmin_status: garminStatus,
         fetched_at: new Date().toISOString(),
@@ -5325,9 +5363,8 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
         pace: st.vel[i] > (isSwimType(a.type) ? 0.2 : 0.5) ? Math.round((isSwimType(a.type) ? 100 : 1000) / st.vel[i]) : null,
         hr: st.hr[i] ?? null, cad: st.cad[i] ?? null, alt: st.alt[i] ?? null,
         pwr: st.pwr[i] ?? null, temp: st.temp?.[i] ?? null, grade: st.grade?.[i] ?? null,
-        lat: Array.isArray(st.latlng?.[i]) ? st.latlng[i][0] : null, lng: Array.isArray(st.latlng?.[i]) ? st.latlng[i][1] : null,
       });
-      streams = { points: pts, types: st.types, gps_points: pts.filter(p => p.lat != null && p.lng != null).length };
+      streams = { points: pts, types: st.types };
     }
     const ivList = toArray(iv, "icu_intervals").length ? toArray(iv, "icu_intervals") : toArray(iv, "intervals");
     // Tirada larga de running (≥90 min o ≥15 km, mismo criterio que el

@@ -77,6 +77,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.65.0
+
+- **Mapa de ruta retirado** del detalle de sesión a petición del atleta, tras verlo en su móvil: fuera render, ayuda y código muerto del cliente, y el servidor ya no pide ni procesa el stream GPS `latlng`. Sin hueco vacío en el detalle.
+- **Natación cumplida en Entrenos**: el emparejado planificado–realizado ya no exige que el nombre coincida. Se empareja por familia deportiva (Swim/OpenWaterSwim, Ride/VirtualRide, Run/TrailRun, fuerza) el mismo día, primero por nombre y luego por duración/distancia más parecida, asignando cada actividad a una sola sesión. «Natación suave» planificada la cubre «Natación en piscina» hecha; una fuerza nunca cubre una natación. Mismo criterio en servidor (adherencia y herramientas) y cliente (Entrenos y Calendario).
+- **Anillo de Hoy honesto**: sin Body Battery ni puntuación de sueño de Garmin, el número es una puntuación propia del semáforo (100 menos penalizaciones) y ahora se etiqueta «Preparación» con «Estimada sin Garmin · cálculo propio» y su ayuda, no «Readiness». Si Garmin no responde y se sirve la copia en caché, el anillo dice «Body Battery copia» con la hora de la última lectura y la cabecera lo declara.
+
 ## Novedades v7.64.0
 
 - **Adherencia al plan** en Gráficas: tarjeta configurable con ⚙ y ayuda «?» que muestra, por semana de las últimas 8, sesiones planificadas vencidas, cumplidas, modificadas y saltadas, porcentaje de adherencia y carga planificada frente a real, con detalle al tocar cada barra. Cumplida es la emparejada y parecida a lo planificado; modificada, la hecha con más de un 25 % de desvío en distancia o duración o sustituida por otra sesión ese día; saltada, la vencida sin actividad que la cubra. La sesión de hoy aún sin hacer, las futuras y los días de descanso no penalizan. Se calcula de las actividades y eventos que insights ya lee: cero peticiones extra a Intervals, y un resumen compacto entra en el contexto del chat solo desde esa copia ya calculada.
@@ -370,7 +376,6 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 ## Novedades v7.17.0
 - Gráficas de entrenamiento estilo Garmin: área rellena, línea de media y
   cabecera con media/máximo por métrica.
-- Mapa del recorrido (OpenStreetMap) en el detalle cuando hay GPS.
 
 ## Novedades v7.16.0
 - Gráficas estilo intervals: zonas de FC apiladas por semana, kilometraje
