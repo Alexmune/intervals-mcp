@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.65.0");
+  assert.equal(h.version, "7.66.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1874,7 +1874,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.65.0");
+  assert.equal(health.version, "7.66.0");
   mock.state.fail.length = 0;
 });
 
@@ -2082,7 +2082,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.65.0");
+    assert.equal(health.version, "7.66.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2342,4 +2342,112 @@ test("v7.65: sin mapa, natación cumplida por familia y anillo honesto sin Garmi
   for (const needle of ["const sportFamily", "function assignDone",
     "sameSport(x,e)", "distFmt(done.km,done.type||e.type)"])
     assert.ok(html.includes(needle), `emparejado cliente: ${needle}`);
+});
+
+// ── Fiabilidad del chat v7.66.0: briefing/predicciones consultados por el
+// servidor, guarda anti-invenciones y verificación tras escribir ───────────
+test("v7.66: saludo con briefing inyectado, guarda de ID inventado y escritura verificada", async () => {
+  const anthropicRequests = [];
+  const anthropic = http.createServer(async (req, res) => {
+    let body = ""; for await (const c of req) body += c;
+    const json = JSON.parse(body || "{}");
+    anthropicRequests.push(json);
+    const send = (obj) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
+    const usage = { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 0 } };
+    const msgs = JSON.stringify(json.messages || "");
+    const last = json.messages[json.messages.length - 1];
+    const hasToolResult = Array.isArray(last?.content) && last.content.some(b => b.type === "tool_result");
+    if (msgs.includes("Corrección interna del servidor"))
+      return send({ content: [{ type: "text", text: "No lo tengo comprobado; lo consulto ahora." }],
+        stop_reason: "end_turn", usage });
+    if (!hasToolResult && msgs.includes("prueba inventada"))
+      return send({ content: [{ type: "text", text: "He creado el evento de prueba [ID:999999999]." }],
+        stop_reason: "end_turn", usage });
+    if (!hasToolResult && msgs.includes("evento real de ejemplo"))
+      return send({ content: [{ type: "tool_use", id: "tu_w", name: "create_events",
+        input: { events: [{ date: day(1), name: "Evento de ejemplo", type: "Ride",
+          description: "- 10m Z1 HR", duration_mins: 10 }] } }],
+        stop_reason: "tool_use", usage });
+    return send({ content: [{ type: "text", text: hasToolResult
+      ? "He creado el evento y queda verificado en el calendario."
+      : "Datos leídos. Hoy toca suave." }], stop_reason: "end_turn", usage });
+  });
+  await new Promise(r => anthropic.listen(0, "127.0.0.1", r));
+  const mockR = await startMock(createState());
+  const port = await freePort();
+  const baseR = `http://127.0.0.1:${port}`;
+  const childR = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+      INTERVALS_API_KEY: "test-api-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mockR.url, INTERVALS_TIMEOUT_MS: "400",
+      INTERVALS_MIN_GAP_MS: "0", INTERVALS_SOFT_START_MS: "0",
+      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "",
+      TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
+      ANTHROPIC_API_KEY: "test-anthropic-key-not-real",
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}`,
+      CHAT_MONTHLY_CAP_USD: "5" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  childR.stderr.on("data", d => process.stderr.write(`[chat-fiable] ${d}`));
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const say = async (message) => {
+    const r = await fetch(`${baseR}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message }) });
+    assert.equal(r.status, 200);
+    return r.json();
+  };
+  const gets = () => mockR.requests.filter(q => q.method === "GET").length;
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseR}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    // Saludo: el servidor consulta el briefing y lo inyecta; el prompt
+    // lleva las reglas duras de fiabilidad.
+    const d1 = await say("Buenos días");
+    assert.ok(d1.tools_used.includes("get_daily_briefing"), "el saludo consulta el briefing");
+    const sys1 = JSON.stringify(anthropicRequests[0].system);
+    assert.match(sys1, /REGLAS DE FIABILIDAD/);
+    assert.match(sys1, /en este mismo turno antes de dar ninguna cifra/);
+    assert.match(sys1, /solo desde get_race_prediction consultada en este turno/);
+    assert.match(sys1, /nunca afirmes que algo quedó hecho sin el resultado correcto/);
+    assert.match(sys1, /Prohibido el bucle de disculpas/);
+    assert.match(sys1, /Datos consultados por el servidor en este turno/);
+    assert.match(sys1, /SEMÁFORO/, "el briefing real viaja en el contexto");
+    // Segundo saludo con copia fresca: cero lecturas nuevas a Intervals
+    // (solo el guardado del historial, que es PUT).
+    const getsBefore = gets();
+    const d2 = await say("Hola de nuevo, ¿cómo estoy hoy?");
+    assert.ok(d2.tools_used.includes("get_daily_briefing"));
+    assert.equal(gets(), getsBefore, "briefing en caché: sin peticiones duplicadas");
+    assert.match(JSON.stringify(anthropicRequests.at(-1).system), /copia de hace unos minutos/);
+    // Predicciones: inyectadas desde la herramienta, también con caché.
+    const d3 = await say("¿Cuáles son mis predicciones de carrera hoy?");
+    assert.ok(d3.tools_used.includes("get_race_prediction"), "predicciones consultadas");
+    assert.match(JSON.stringify(anthropicRequests.at(-1).system),
+      /get_race_prediction \(consultado por el servidor/);
+    const getsPred = gets();
+    await say("Repíteme las predicciones");
+    assert.equal(gets(), getsPred, "predicciones en caché: sin peticiones duplicadas");
+    // Guarda: escritura afirmada con ID inventado no se entrega; el
+    // servidor pide corrección y la respuesta final no lleva el invento.
+    const beforeGuard = anthropicRequests.length;
+    const d4 = await say("Crea una prueba inventada en el calendario");
+    assert.ok(!d4.reply.includes("999999999"), "el ID inventado no llega al atleta");
+    assert.match(d4.reply, /No lo tengo comprobado/);
+    assert.equal(anthropicRequests.length, beforeGuard + 2, "una corrección interna");
+    // Escritura real: se verifica leyendo de vuelta con get_events y la
+    // confirmación pasa la guarda.
+    const d5 = await say("Crea un evento real de ejemplo mañana");
+    assert.ok(d5.tools_used.includes("create_events"));
+    assert.ok(d5.tools_used.includes("get_events"), "verificación de vuelta tras escribir");
+    assert.match(JSON.stringify(anthropicRequests.at(-1).messages),
+      /Verificación del servidor \(get_events/);
+    assert.match(d5.reply, /verificado/);
+  } finally {
+    childR.kill(); await mockR.close();
+    await new Promise(r => anthropic.close(r));
+  }
 });
