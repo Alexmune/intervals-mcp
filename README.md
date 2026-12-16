@@ -77,6 +77,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.66.0
+
+- **Chat entrenador fiable**: reglas duras en el prompt (consultar la herramienta en el mismo turno antes de dar datos de hoy/recuperación/carga/entrenos/calendario; predicciones solo desde `get_race_prediction`; nunca afirmar una escritura sin resultado de la herramienta ni citar IDs no devueltos por una herramienta; corrección en una frase, sin bucle de disculpas).
+- **Briefing y predicciones consultados por el servidor**: ante un saludo, una petición del día o de predicciones, el servidor llama `get_daily_briefing`/`get_race_prediction` antes que el modelo y le inyecta el resultado con su hora. Caché en memoria (briefing 5 min, predicciones 10 min, configurables con `CHAT_BRIEFING_CACHE_MS`/`CHAT_PREDICTION_CACHE_MS`): repetir dentro de la ventana no gasta peticiones nuevas a Intervals, y cualquier escritura del chat invalida la caché.
+- **Guarda anti-invenciones**: si la respuesta afirma una escritura hecha sin herramienta de escritura correcta en ese turno, cita un ID que ninguna herramienta devolvió o presenta predicciones sin consultarlas, el servidor no la entrega: pide una corrección interna (máximo dos) para que el modelo consulte de verdad o retire la afirmación.
+- **Verificación tras escribir en el calendario**: tras `create_events`/`update_event`/`delete_event` correctos, el servidor lee de vuelta con `get_events` (una lectura extra por escritura) y adjunta la verificación al resultado, para confirmar solo lo comprobado.
+
 ## Novedades v7.65.0
 
 - **Mapa de ruta retirado** del detalle de sesión a petición del atleta, tras verlo en su móvil: fuera render, ayuda y código muerto del cliente, y el servidor ya no pide ni procesa el stream GPS `latlng`. Sin hueco vacío en el detalle.

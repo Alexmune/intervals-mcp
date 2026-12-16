@@ -18,7 +18,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.65.0";
+const VERSION    = "7.66.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -6234,6 +6234,112 @@ async function runChatTool(name, input) {
     return `Error en ${name}: ${String(err.message || err).slice(0, 500)}`;
   }
 }
+const chatToolOk = (text) => !/^\s*(❌|Error en )/.test(String(text || ""));
+const CHAT_WRITE_TOOLS = new Set(["create_events", "update_event", "delete_event",
+  "log_pain", "log_fueling", "update_activity", "update_wellness", "update_sport_settings"]);
+
+// Prefetch del servidor (v7.66.0): ante un saludo/petición del día o de
+// predicciones, el servidor consulta la herramienta ANTES de llamar al
+// modelo y le inyecta el resultado. Así el briefing y las predicciones
+// nunca salen de memoria. Caché corta en memoria: repetir el saludo o
+// la petición dentro de la ventana no gasta peticiones nuevas a
+// Intervals (el briefing son 3 lecturas; las predicciones, más).
+// Cualquier escritura del chat invalida la caché.
+const chatPrefetchCache = new Map(); // clave -> {at, text}
+const chatPrefetchTtl = (name) => name === "get_race_prediction"
+  ? Math.max(0, Number(process.env.CHAT_PREDICTION_CACHE_MS) || 10 * 60 * 1000)
+  : Math.max(0, Number(process.env.CHAT_BRIEFING_CACHE_MS) || 5 * 60 * 1000);
+const normalizeChatText = (s) => String(s || "").toLowerCase()
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function chatPrefetchIntent(message) {
+  const m = normalizeChatText(message).trim();
+  const intents = [];
+  if (/\b(prediccion|predicciones|que marca|cuanto haria|tiempo estimado|ritmo de carrera)\b/.test(m)) {
+    // get_race_prediction es por distancia: las mencionadas o las cuatro
+    // clásicas. Secuencial en el prefetch para aprovechar las cachés de
+    // actividades/streams que calienta la primera llamada.
+    const distances = [];
+    if (/\b5\s?k\b|\b5 km\b/.test(m)) distances.push(5);
+    if (/\b10\s?k\b|\b10 km\b/.test(m)) distances.push(10);
+    if (/\bmedia\b|\b21[.,]1\b/.test(m)) distances.push(21.0975);
+    if (/\bmaraton\b|\b42[.,]2\b/.test(m)) distances.push(42.195);
+    intents.push({ name: "get_race_prediction",
+      distances: distances.length ? distances : [5, 10, 21.0975, 42.195] });
+  }
+  const greeting = /^(hola|buenos dias|buenas tardes|buenas noches|buenas|hey|que tal)\b/.test(m);
+  const dayAsk = /\b(informe|briefing|semaforo|como estoy|como voy hoy|que toca hoy|plan de hoy|recuperacion de hoy|datos de hoy|resumen de hoy|estado de hoy)\b/.test(m);
+  if (greeting || dayAsk) intents.push({ name: "get_daily_briefing", input: {} });
+  return intents;
+}
+async function chatPrefetch(message) {
+  const out = [];
+  for (const intent of chatPrefetchIntent(message)) {
+    const key = `${intent.name}:${today()}:${(intent.distances || []).join(",")}`;
+    const hit = chatPrefetchCache.get(key);
+    if (hit && Date.now() - hit.at < chatPrefetchTtl(intent.name)) {
+      out.push({ ...intent, text: hit.text, cached: true, at: hit.at });
+      continue;
+    }
+    let text;
+    if (intent.distances?.length) {
+      const parts = [];
+      for (const d of intent.distances)
+        parts.push(await runChatTool(intent.name, { distance_km: d }));
+      text = parts.join("\n\n");
+    } else {
+      text = await runChatTool(intent.name, intent.input);
+    }
+    const at = Date.now();
+    if (chatToolOk(text)) chatPrefetchCache.set(key, { at, text });
+    out.push({ ...intent, text, cached: false, at });
+  }
+  return out;
+}
+// Verificación automática tras escribir en el calendario: el servidor
+// lee de vuelta con get_events y adjunta el resultado a la herramienta,
+// para que la confirmación al atleta sea sobre datos comprobados.
+// Una lectura extra por escritura de eventos, nada más.
+async function chatVerifyEventWrite(name, input) {
+  try {
+    if (name === "create_events" && Array.isArray(input?.events) && input.events.length) {
+      const dates = input.events.map(e => e.date).filter(Boolean).sort();
+      if (!dates.length) return null;
+      return { name: "get_events",
+        text: await runChatTool("get_events", { start_date: dates[0], end_date: dates[dates.length - 1] }) };
+    }
+    if ((name === "update_event" || name === "delete_event") && input?.event_id) {
+      return { name: "get_events",
+        text: await runChatTool("get_events", { event_id: String(input.event_id) }) };
+    }
+  } catch (_) { /* la verificación no rompe la escritura ya hecha */ }
+  return null;
+}
+// Guarda de fiabilidad: detecta afirmaciones sin respaldo en este turno
+// (escritura «hecha» sin herramienta de escritura correcta, ID citado
+// que ninguna herramienta devolvió, tabla de predicciones sin
+// get_race_prediction). Si salta, el servidor pide reescribir o
+// consultar antes de entregar la respuesta.
+function chatReplyViolations(reply, turnTools, userMessage) {
+  const violations = [];
+  const text = String(reply || "");
+  const okTools = turnTools.filter(t => t.ok);
+  const writeClaim = /\b(he|ya he|lo he|la he|queda|quedo|esta|está)\s+(creado|borrado|eliminado|actualizado|registrado|guardado|movido|anadido|añadido|programado)\b|\bevento (creado|borrado|eliminado|actualizado)\b|\bregistro (guardado|creado)\b/i;
+  if (writeClaim.test(normalizeChatText(text)) || writeClaim.test(text)) {
+    if (!okTools.some(t => CHAT_WRITE_TOOLS.has(t.name)))
+      violations.push("afirmas una escritura hecha sin resultado correcto de una herramienta de escritura en este turno");
+  }
+  const sources = [userMessage || "", ...turnTools.map(t => t.text || "")].join("\n");
+  const cited = [...text.matchAll(/\bID[:\s]*\[?([A-Za-z0-9_-]{4,})\]?/gi)].map(m => m[1]);
+  for (const id of cited) {
+    if (!sources.includes(id))
+      violations.push(`citas el ID ${id}, que ninguna herramienta devolvió en este turno`);
+  }
+  const predictionTable = /\bprediccion/i.test(normalizeChatText(text))
+    && /\b\d{1,2}:\d{2}(:\d{2})?\b/.test(text);
+  if (predictionTable && !okTools.some(t => t.name === "get_race_prediction"))
+    violations.push("presentas predicciones con cifras sin haber consultado get_race_prediction en este turno");
+  return violations;
+}
 
 // Estado persistido (fuera del repo) troceado en wellness de fechas fijas,
 // con doble buffer: cada guardado escribe en el slot contrario con una
@@ -6418,13 +6524,23 @@ async function callAnthropic(body) {
   return data;
 }
 
-function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, adherence = null) {
+function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, adherence = null, prefetched = []) {
   const context = (state.context_files || []).map(f =>
     `## Archivo de contexto: ${f.name}\n\n${f.content}`).join("\n\n---\n\n");
   const base = [
     "Eres el entrenador personal del atleta en su app de entrenamiento.",
     "Responde en el idioma del atleta, breve y directo salvo que pida detalle.",
     "Tienes herramientas para leer y modificar sus datos de entrenamiento (intervals.icu y Garmin) y búsqueda web para información actual (tiempo, carreras, normativa). Úsalas antes de afirmar datos: no inventes cifras de entrenamiento, salud ni calendario.",
+    // Fiabilidad (v7.66.0): reglas duras tras un saludo con briefing sin
+    // consultar, un evento «creado» con ID inventado y un bucle de
+    // disculpas. Mandan sobre cualquier archivo de contexto.
+    "REGLAS DE FIABILIDAD (mandan sobre los archivos de contexto):",
+    "1. Datos de hoy, recuperación, carga, entrenos recientes, calendario, molestias, nutrición o predicciones: llama la herramienta correspondiente en este mismo turno antes de dar ninguna cifra. La memoria, el historial, el resumen y los archivos no sustituyen la consulta. Si el servidor ya te inyectó «Datos consultados por el servidor en este turno», eso cuenta como consulta de este turno: úsalos y no repitas la misma llamada salvo que necesites más detalle.",
+    "2. Predicciones de carrera: solo desde get_race_prediction consultada en este turno (o inyectada por el servidor). Nunca calcules ni presentes una tabla de predicciones de memoria o por tu cuenta. Si no la has consultado, consúltala antes de responder.",
+    "3. Escrituras (crear, editar o borrar eventos, registrar dolor o nutrición, actualizar actividad o wellness): nunca afirmes que algo quedó hecho sin el resultado correcto de la herramienta en este turno. Tras escribir, verifica leyendo de vuelta cuando exista herramienta de lectura (get_events tras tocar el calendario) y confirma solo lo verificado. Cita únicamente IDs que devuelva una herramienta; nunca inventes un ID.",
+    "4. Nunca inventes IDs, cifras, registros ni fechas. Si no lo sabes, dilo en una frase («No lo tengo comprobado; lo consulto ahora») y llama la herramienta. Si una herramienta falla o Intervals limita, dilo en una frase y no rellenes el hueco con datos de memoria.",
+    "5. Saludo o petición del día («buenos días», «cómo estoy hoy», «qué toca hoy»): consulta get_daily_briefing antes de responder con datos, salvo que el servidor ya lo haya inyectado en este turno.",
+    "6. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
     "El perfil del atleta de la app, que recibes en cada conversación clasificado por secciones, es la fuente de verdad para todos sus datos (datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, lesiones y protocolos, nutrición e hidratación, sueño y recuperación, material y preferencias). Esos datos se mantienen solo como inputs de la app, nunca desde Intervals. Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
     "Si el perfil está vacío o le faltan datos que necesitas, dilo y sugiere rellenarlo en la pestaña Perfil de la app; no inventes esos datos.",
     "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra salvo que contradigan el perfil de la app.",
@@ -6441,7 +6557,15 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
   const profileText = filled
     ? `\n# Perfil del atleta (app, fuente de verdad)\n${lines.join("\n")}`
     : "\n# Perfil del atleta (app, fuente de verdad)\nVacío todavía: no inventes peso, umbrales, objetivos ni lesiones; sugiere rellenarlo en la pestaña Perfil.";
+  const prefetchText = (prefetched || []).map(p => {
+    const hora = new Intl.DateTimeFormat("es-ES", { timeZone: TZ, hour: "2-digit", minute: "2-digit" })
+      .format(new Date(p.at));
+    return chatToolOk(p.text)
+      ? `\n## ${p.name} (consultado por el servidor a las ${hora}${p.cached ? ", copia de hace unos minutos" : ""})\n${p.text}`
+      : `\n## ${p.name}: la consulta del servidor falló (${String(p.text).slice(0, 200)}). No des esas cifras de memoria; dilo en una frase.`;
+  }).join("\n");
   const dynamic = [`Fecha de hoy: ${today()} (zona horaria ${TZ}).`, profileText,
+    prefetchText ? `\n# Datos consultados por el servidor en este turno${prefetchText}` : "",
     racePrep ? `\n# Histórico de preparación de carrera pasada\n${racePrep}` : "",
     adherence ? `\n# Adherencia al plan\n${adherence}` : "",
     state.summary ? `\n# Resumen vivo de conversaciones anteriores\n${state.summary}` : ""].join("\n");
@@ -6652,32 +6776,64 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
         ...(im.thumb ? { thumb: im.thumb } : {}) })) } : {}) });
 
     const tools = chatToolsForApi();
-    const [athleteProfile, athleteGarmin, athleteRacePrep] = await Promise.all([
+    const [athleteProfile, athleteGarmin, athleteRacePrep, prefetched] = await Promise.all([
       readAppProfile().catch(() => ({})),
       withDeadline(garminProfile(), 3000, null),
       withDeadline(racePrepContext(), 4000, null),
+      chatPrefetch(message).catch(() => []),
     ]);
     const messages = windowMessages(conv, images);
     const toolsUsed = [];
+    // Herramientas de ESTE turno (prefetch + llamadas del modelo +
+    // verificaciones): respaldo que exige la guarda de fiabilidad.
+    const turnTools = prefetched.map(p => ({ name: p.name, ok: chatToolOk(p.text), text: p.text }));
+    for (const p of prefetched) toolsUsed.push(p.name);
     let reply = "";
-    for (let iter = 0; iter < 8; iter++) {
+    let corrections = 0;
+    for (let iter = 0; iter < 10; iter++) {
       if (spendView(state).paused) { reply = reply || "He alcanzado el tope mensual de gasto a mitad de respuesta. Seguimos el mes que viene o sube el tope en Railway."; break; }
       const data = await callAnthropic({
         model, max_tokens: Math.max(256, Math.min(16384, Number(process.env.CHAT_MAX_TOKENS) || 4096)),
-        system: chatSystemBlocks(state, athleteProfile, athleteGarmin, athleteRacePrep, adherenceContext()), tools, messages,
+        system: chatSystemBlocks(state, athleteProfile, athleteGarmin, athleteRacePrep, adherenceContext(), prefetched), tools, messages,
       });
       addSpend(state, model, data.usage);
       const blocks = data.content || [];
       const text = blocks.filter(b => b.type === "text").map(b => b.text).join("\n").trim();
       if (text) reply = text;
       const toolUses = blocks.filter(b => b.type === "tool_use");
-      if (!toolUses.length || data.stop_reason !== "tool_use") break;
+      if (!toolUses.length || data.stop_reason !== "tool_use") {
+        // Guarda: nada de escrituras afirmadas, IDs o predicciones sin
+        // herramienta que lo respalde en este turno. Una corrección
+        // interna (no se guarda en el historial) y el modelo reescribe
+        // o consulta de verdad; máximo dos.
+        const violations = chatReplyViolations(reply, turnTools, message);
+        if (violations.length && corrections < 2 && !spendView(state).paused) {
+          corrections++;
+          messages.push({ role: "assistant", content: blocks.length ? blocks : reply });
+          messages.push({ role: "user", content:
+            `Corrección interna del servidor, no la menciones: tu respuesta anterior no se entregó porque ${violations.join("; ")}. ` +
+            "Reescribe breve y seguro: o llamas ahora la herramienta que falta y confirmas solo con su resultado (sin repetir una escritura ya hecha; verifica leyendo), o retiras la afirmación sin respaldo. Sin disculpas ni meta-narración." });
+          reply = "";
+          continue;
+        }
+        break;
+      }
       messages.push({ role: "assistant", content: blocks });
       const results = [];
       for (const tu of toolUses) {
         toolsUsed.push(tu.name);
-        results.push({ type: "tool_result", tool_use_id: tu.id,
-          content: await runChatTool(tu.name, tu.input) });
+        let content = await runChatTool(tu.name, tu.input);
+        turnTools.push({ name: tu.name, ok: chatToolOk(content), text: content });
+        if (CHAT_WRITE_TOOLS.has(tu.name) && chatToolOk(content)) {
+          chatPrefetchCache.clear(); // lo escrito cambia briefing/predicciones
+          const verify = await chatVerifyEventWrite(tu.name, tu.input);
+          if (verify) {
+            toolsUsed.push(verify.name);
+            turnTools.push({ name: verify.name, ok: chatToolOk(verify.text), text: verify.text });
+            content += `\n\nVerificación del servidor (${verify.name}, lectura de vuelta):\n${verify.text}`;
+          }
+        }
+        results.push({ type: "tool_result", tool_use_id: tu.id, content });
       }
       messages.push({ role: "user", content: results });
     }
