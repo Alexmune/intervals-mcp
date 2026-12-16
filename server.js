@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.68.0";
+const VERSION    = "7.69.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -4327,6 +4327,30 @@ function createServer() {
     }
   );
 
+  srv.tool("update_app_profile",
+    "Update specific fields of the athlete profile maintained in the training app (the source of truth for athlete data). Pass only the fields to change in `fields`, keyed by profile field key (nombre, peso_kg, fc_max, lthr, cs, objetivos_temporada, marcas_personales, semana_tipo, lesiones, protocolos, limites, nutricion_carrera, nutricion_diaria, objetivo_sueno, protocolos_sueno, zapatillas, material_carrera, preferencias_entrenamiento, notas, etc.; call get_app_profile first to see current values and labels). Each value replaces that field's complete text, so to edit one sentence, read the field, send the full new text of that field without the sentence, and leave every other field untouched. Fields not passed are preserved. Empty text clears a field. Unknown keys are rejected. Use this whenever the athlete asks to add, change or remove something in his profile; never tell him to edit it by hand in the app. The result is read back and confirmed field by field.",
+    {
+      fields: z.record(z.string(), z.string()).describe("Campos del perfil a actualizar: clave del campo -> texto nuevo completo de ese campo. Solo los campos que cambian; el resto se conserva."),
+    },
+    async ({ fields }) => {
+      try {
+        const { clean, error } = validateProfileInput(fields);
+        if (error) return { content: [{ type: "text", text: `❌ update_app_profile: ${error}` }], isError: true };
+        await writeAppProfile(clean);
+        // Verificación leyendo de vuelta: la confirmación es sobre lo
+        // guardado, no sobre lo que se intentó guardar.
+        const saved = await readAppProfile(true);
+        const lines = Object.keys(clean).map(k => {
+          const f = PROFILE_FIELD_MAP.get(k);
+          const ok = String(saved[k] ?? "") === clean[k];
+          return `- ${f ? f.label : k} (${k}): ${ok ? "actualizado" : "NO coincide al releer"}`;
+        });
+        return { content: [{ type: "text", text:
+          `✅ Perfil actualizado y verificado al releerlo. Campos cambiados:\n${lines.join("\n")}` }] };
+      } catch (err) { return { content: [{ type: "text", text: `❌ update_app_profile: ${err.message}` }], isError: true }; }
+    }
+  );
+
   srv.tool("get_race_prep_history",
     "History of how a past race was prepared, computed from Intervals activities and wellness: weekly run volume and load for the weeks before the race, long runs, quality sessions, strength sessions, CTL progression, peak week, taper and the race result, plus the athlete's own editable lessons/notes for that preparation (maintained in the app). Defaults to the most recent marathon-distance race. Use it when planning running training, especially a marathon block: compare the current preparation with what was done before that race (volume progression, peak week, long runs, taper) instead of planning from scratch, and respect the athlete's notes on what worked.",
     {
@@ -5417,6 +5441,24 @@ function elevationTotals(a, alt) {
   };
 }
 
+// Notas de una actividad: la descripción es donde escriben el entrenador
+// (update_activity, append_note con 📝) y el formulario post-entreno
+// (línea [diario]). Se separan para mostrarlas legibles en el detalle sin
+// duplicar: diario aparte, resto como notas.
+function activityNotes(a) {
+  const raw = String(a?.description || "").trim();
+  if (!raw) return null;
+  const diary = [], notes = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t) continue;
+    if (t.startsWith("[diario]")) diary.push(t.replace(/^\[diario\]\s*/, ""));
+    else notes.push(t.replace(/^📝\s*/, ""));
+  }
+  if (!diary.length && !notes.length) return null;
+  return { notes: notes.join("\n") || null, diary: diary.join("\n") || null };
+}
+
 app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
   try {
     const id = String(req.params.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
@@ -5460,7 +5502,7 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
     const upper = await getHrZoneUpper().catch(() => null);
     const zoneSecs = upper ? sessionZoneSecs(a, st, upper) : null;
     const zones = zoneSecs ? zoneSecs.map((v, i) => ({ zone: i + 1, secs: v, upper: upper[i] })) : null;
-    res.json({ id, fields, streams, zones, long_run: longRun,
+    res.json({ id, fields, streams, zones, long_run: longRun, notes: activityNotes(a),
       elevation: elevationTotals(a, st?.alt),
       intervals: ivList.map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (v == null || typeof v !== "object") o[k] = v; return o; }) });
   } catch (err) { res.status(502).json({ error: err.message }); }
@@ -6224,6 +6266,8 @@ function zodToJsonSchema(schema) {
       break;
     }
     case "ZodBoolean": out = { type: "boolean" }; break;
+    case "ZodRecord":
+      out = { type: "object", additionalProperties: zodToJsonSchema(def.valueType) }; break;
     case "ZodEnum": out = { type: "string", enum: def.values }; break;
     case "ZodArray": {
       out = { type: "array", items: zodToJsonSchema(def.type) };
@@ -6274,7 +6318,7 @@ async function runChatTool(name, input) {
 }
 const chatToolOk = (text) => !/^\s*(❌|Error en )/.test(String(text || ""));
 const CHAT_WRITE_TOOLS = new Set(["create_events", "update_event", "delete_event",
-  "log_pain", "log_fueling", "update_activity", "update_wellness", "update_sport_settings"]);
+  "log_pain", "log_fueling", "update_activity", "update_wellness", "update_sport_settings", "update_app_profile"]);
 
 // Prefetch del servidor (v7.66.0): ante un saludo/petición del día o de
 // predicciones, el servidor consulta la herramienta ANTES de llamar al
@@ -6604,7 +6648,7 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     "REGLAS DE FIABILIDAD (mandan sobre los archivos de contexto):",
     "1. Datos de hoy, recuperación, carga, entrenos recientes, calendario, molestias, nutrición o predicciones: llama la herramienta correspondiente en este mismo turno antes de dar ninguna cifra. La memoria, el historial, el resumen y los archivos no sustituyen la consulta. Si el servidor ya te inyectó «Datos consultados por el servidor en este turno», eso cuenta como consulta de este turno: úsalos y no repitas la misma llamada salvo que necesites más detalle.",
     "2. Predicciones de carrera: solo desde get_race_prediction consultada en este turno (o inyectada por el servidor). Nunca calcules ni presentes una tabla de predicciones de memoria o por tu cuenta. Si no la has consultado, consúltala antes de responder.",
-    "3. Escrituras (crear, editar o borrar eventos, registrar dolor o nutrición, actualizar actividad o wellness): nunca afirmes que algo quedó hecho sin el resultado correcto de la herramienta en este turno. Tras escribir, verifica leyendo de vuelta cuando exista herramienta de lectura (get_events tras tocar el calendario) y confirma solo lo verificado. Cita únicamente IDs que devuelva una herramienta; nunca inventes un ID.",
+    "3. Escrituras (crear, editar o borrar eventos, registrar dolor o nutrición, actualizar actividad, wellness o el perfil con update_app_profile): nunca afirmes que algo quedó hecho sin el resultado correcto de la herramienta en este turno. Tras escribir, verifica leyendo de vuelta cuando exista herramienta de lectura (get_events tras tocar el calendario) y confirma solo lo verificado. Cita únicamente IDs que devuelva una herramienta; nunca inventes un ID.",
     "4. Nunca inventes IDs, cifras, registros ni fechas. Si no lo sabes, dilo en una frase («No lo tengo comprobado; lo consulto ahora») y llama la herramienta. Si una herramienta falla o Intervals limita, dilo en una frase y no rellenes el hueco con datos de memoria.",
     "5. Saludo o petición del día («buenos días», «cómo estoy hoy», «qué toca hoy»): consulta get_daily_briefing antes de responder con datos, salvo que el servidor ya lo haya inyectado en este turno.",
     "6. Consistencia con la app: las cifras de la app y las de tus herramientas salen del mismo cálculo. Predicciones solo de get_race_prediction; semáforo, Body Battery, sueño, HRV, FC en reposo, CTL/ATL/TSB, frescura y km de la semana, de get_daily_briefing; mejores marcas de get_best_efforts; adherencia y zonas de get_consistency_report; carga y riesgo de get_injury_risk; histórico de get_race_prep_history; detalle de sesión de get_post_workout_report. Si el atleta cita una cifra de la app distinta de la tuya, consulta la herramienta en este turno y quédate con su valor, sin discutir de memoria.",
@@ -6613,6 +6657,7 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     "9. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
     "El perfil del atleta de la app, que recibes en cada conversación clasificado por secciones, es la fuente de verdad para todos sus datos (datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, lesiones y protocolos, nutrición e hidratación, sueño y recuperación, material y preferencias). Esos datos se mantienen solo como inputs de la app, nunca desde Intervals. Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
     "Si el perfil está vacío o le faltan datos que necesitas, dilo y sugiere rellenarlo en la pestaña Perfil de la app; no inventes esos datos.",
+    "Puedes editar el perfil tú mismo con update_app_profile: si el atleta pide añadir, cambiar o borrar algo del perfil (una frase, un objetivo, un protocolo), lee el campo actual, manda el texto nuevo completo de ese campo y confirma el cambio verificado. Nunca le digas que no puedes editar el perfil ni le mandes a hacerlo a mano en la pestaña Perfil; esa pestaña es para cuando él quiera editarlo directamente.",
     "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra salvo que contradigan el perfil de la app.",
     "Si el atleta adjunta fotos (comida, material, una molestia, una captura), analízalas y responde sobre lo que se ve en ellas.",
     "Tienes el histórico de preparación de su carrera pasada principal (volumen semanal, tiradas largas, semana pico, taper, resultado y sus notas) en el contexto y la herramienta get_race_prep_history para el detalle. Tenlo en cuenta al planificar el running, especialmente en preparación de maratón: compara la progresión actual con aquella antes de proponer cargas.",
