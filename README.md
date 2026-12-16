@@ -74,6 +74,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.69.0
+
+- **El entrenador edita el perfil desde el chat**: nueva herramienta `update_app_profile` (35 herramientas) que actualiza campos concretos del perfil clasificado con la misma validación que la importación (claves conocidas, límites de longitud, fusión sin borrar el resto). Para editar una frase, el modelo lee el campo y manda su texto nuevo completo; el servidor guarda, relee y confirma campo a campo. El prompt le ordena hacerlo él cuando el atleta lo pida, sin mandarle a editar a mano en la pestaña Perfil, que sigue siendo editable directamente. La guarda anti-invenciones cubre también esta escritura.
+- **Notas visibles en el detalle de cada entreno**: sección «Notas» con la descripción de la actividad (donde escribe el entrenador con `update_activity`) y el diario post-entreno (`[diario]`) separados y legibles. Sin notas, sin hueco vacío.
+
 ## Novedades v7.68.0
 
 - **El entrenador responde solo a lo preguntado**: el prefetch del servidor solo inyecta el informe del día ante un saludo a secas o una petición expresa del día, y predicciones solo ante petición expresa de predicción/marca estimada; saludo con pregunta concreta o preguntas de entrenos/calendario ya no arrastran briefing ni tabla de predicciones. El prompt ordena no repetir secciones ya dichas ni usar el contexto inyectado como guion, y la guarda del servidor retira respuestas que añadan informe de hoy o predicciones no pedidos, pidiendo reescribir solo lo preguntado.
@@ -295,7 +300,7 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ## Novedades v7.33.0
 
-- Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet 5.5 por defecto, Opus 5.5 seleccionable), las mismas 34 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto mensual visible y tope mensual duro configurable (`CHAT_MONTHLY_CAP_USD`, default 10 USD) que pausa el chat al alcanzarlo.
+- Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet 5.5 por defecto, Opus 5.5 seleccionable), las mismas 35 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto mensual visible y tope mensual duro configurable (`CHAT_MONTHLY_CAP_USD`, default 10 USD) que pausa el chat al alcanzarlo.
 - El estado del chat (contexto, conversaciones, resumen y gasto) se guarda fuera del repo, comprimido y troceado en comentarios wellness de fechas fijas, igual que el perfil de la app. Sin `ANTHROPIC_API_KEY` la pestaña muestra cómo activarlo sin romper nada.
 
 ## Novedades v7.32.0

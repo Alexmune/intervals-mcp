@@ -620,6 +620,8 @@ body.detail-on{overflow:hidden}
  padding:6px 11px;border-radius:999px;background:#ffffff07;
  border:1px solid var(--line);font-size:12px;color:var(--mut)}
 .lr-fuel b{color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap}
+.detail-notes{white-space:pre-line;line-height:1.55;font-size:14px;margin:0}
+.detail-notes+.detail-notes{margin-top:10px}
 .lr-note{margin:9px 0 0;color:var(--mut);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
 @media(max-width:640px){
  .ringwrap,.ringwrap svg{width:112px;height:112px}
@@ -2057,6 +2059,13 @@ function longRunHtml(lr){
  return '<div class="chart-block has-help long-run">'+helpBtn('deriva')
   +'<div class="chart-head"><h3>Tirada larga</h3></div>'+decTxt+fuelTxt+'</div>';
 }
+function notesHtml(n){
+ if(!n||(!n.notes&&!n.diary))return '';
+ let h='<div class="chart-block"><div class="chart-head"><h3>Notas</h3></div>';
+ if(n.notes)h+='<p class="detail-notes">'+esc(n.notes)+'</p>';
+ if(n.diary)h+='<p class="detail-notes"><b>Diario post-entreno:</b> '+esc(n.diary)+'</p>';
+ return h+'</div>';
+}
 let detailSeq=0;
 async function detail(id){
  const seq=++detailSeq;
@@ -2082,7 +2091,7 @@ async function detail(id){
  let h='<div class="detail-head"><div><div class="eyebrow">'+esc(typeEs(f.type))+(date?' · '+esc(date):'')+'</div>'
   +'<div class="detail-title">'+esc(f.name||id)+'</div></div></div>'
   +'<div class="metric-grid">'+metrics.slice(0,6).map((m,i)=>'<div class="metric" style="border-top-color:'+['#34d399','#38bdf8','#38bdf8','#fb7185','#fb7185','#fbbf24','#c084fc','#34d399'][i%8]+'"><span>'+m[0]+'</span><b>'+m[1]+' '+m[2]+'</b></div>').join('')+'</div>'
-  +longRunHtml(d.long_run)
+  +longRunHtml(d.long_run)+notesHtml(d.notes)
   +'<div id="dcharts"></div>';
  if(d.zones?.some(z=>z.secs>0)){const zt=d.zones.reduce((a,z)=>a+z.secs,0);
   h+='<div class="chart-block has-help">'+helpBtn('zonas-detalle')+'<div class="chart-head"><h3>Tiempo en zonas de FC</h3></div>'
