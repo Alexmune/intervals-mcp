@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.64.0");
+  assert.equal(h.version, "7.65.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1874,7 +1874,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.64.0");
+  assert.equal(health.version, "7.65.0");
   mock.state.fail.length = 0;
 });
 
@@ -2082,7 +2082,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.64.0");
+    assert.equal(health.version, "7.65.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2259,23 +2259,87 @@ test("v7.64: adherencia al plan por semana sin peticiones extra", async () => {
   assert.match(srv, /adherenceContext\(\)/, "resumen de adherencia para el chat sin lecturas extra");
 });
 
-test("v7.64: mapa de ruta con el formato GPS real de Intervals (data/data2)", async () => {
+test("v7.65: sin mapa, natación cumplida por familia y anillo honesto sin Garmin", async () => {
   const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
-  // El mock devuelve latlng como Intervals: latitudes en data y
-  // longitudes en data2. Antes el servidor esperaba pares y el mapa
-  // nunca aparecía con datos reales.
+  // Mapa retirado a petición del atleta: ni render, ni ayuda, ni GPS en API.
   const d = await (await fetch(`${base}/api/activity/quality1`, auth)).json();
-  assert.ok(d.streams.gps_points > 10, `puntos GPS válidos: ${d.streams.gps_points}`);
-  const withGps = d.streams.points.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lng));
-  assert.ok(withGps.length > 10, "detalle con coordenadas para dibujar el mapa");
-  assert.ok(withGps[0].lat > 40 && withGps[0].lat < 41, "latitud plausible");
-  assert.ok(withGps[0].lng < -3 && withGps[0].lng > -4, "longitud plausible");
-  // Sin GPS (fuerza): ningún punto y ningún hueco de mapa vacío.
-  const s = await (await fetch(`${base}/api/activity/strength-leg-1`, auth)).json();
-  assert.equal(s.streams.gps_points, 0, "fuerza sin GPS");
-  assert.ok(s.streams.points.every(p => p.lat == null && p.lng == null));
+  assert.equal(d.streams.gps_points, undefined, "sin puntos GPS en el detalle");
+  assert.ok(d.streams.points.every(p => !("lat" in p) && !("lng" in p)),
+    "sin coordenadas en los puntos");
   const { readFileSync } = await import("node:fs");
   const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
-  assert.match(html, /if\(gps\.length>1\)drawMap/, "mapa solo con GPS, sin hueco vacío");
-  assert.match(html, /Number\.isFinite\(p\.lat\)/, "coordenadas validadas antes de dibujar");
+  const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  for (const gone of ["drawMap", "dmap", "Mapa del recorrido", "OpenStreetMap"])
+    assert.ok(!html.includes(gone), `mapa retirado del cliente: ${gone}`);
+  assert.ok(!srv.includes("latlng"), "el servidor ya no pide ni procesa GPS");
+  // Anillo sin Garmin: puntuación propia etiquetada como preparación
+  // estimada, nunca readiness ni Body Battery de Garmin.
+  assert.ok(html.includes("'Preparación'"), "etiqueta en español");
+  assert.ok(html.includes("Estimada sin Garmin · cálculo propio"),
+    "fuente honesta del anillo sin Garmin");
+  assert.ok(html.includes("'preparacion':["), "ayuda de la preparación estimada");
+  assert.ok(html.includes("Body Battery copia"), "copia de Garmin etiquetada");
+  assert.ok(!html.includes("'Readiness'"), "fuera la etiqueta readiness");
+
+  // Natación planificada «Natación suave» cubierta por «Natación en
+  // piscina» (Swim) el mismo día, sin que una sesión de fuerza la cubra
+  // ni se cuente dos veces. Reproduce el caso real del 15/12.
+  const state = createState();
+  state.activities = []; state.events = [];
+  const act = (id, name, type, mins, dist) => state.activities.push({
+    id, name, type, start_date_local: `${day(-1)}T15:30:00`,
+    distance: dist, moving_time: mins * 60, elapsed_time: mins * 60,
+    average_speed: dist ? dist / (mins * 60) : 0, average_heartrate: 125,
+    icu_training_load: 23, _segments: [] });
+  const ev = (id, name, type, mins) => state.events.push({
+    id, name, type, category: "WORKOUT",
+    start_date_local: `${day(-1)}T19:00:00`, description: "- 35m Z1 HR",
+    moving_time: mins * 60, distance: null, load: 23, icu_training_load: 23 });
+  ev("swim-plan", "Natación suave", "Swim", 35);
+  ev("swim-plan-2", "Natación técnica", "OpenWaterSwim", 30);
+  ev("strength-plan", "Fuerza de pierna", "WeightTraining", 45);
+  act("swim-done", "Natación en piscina", "Swim", 34, 1300);
+  act("strength-done", "Fuerza de pierna", "WeightTraining", 45, 0);
+  const mockX = await startMock(state);
+  const port = await freePort();
+  const childX = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+      INTERVALS_API_KEY: "test-api-key-not-real",
+      INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mockX.url, INTERVALS_TIMEOUT_MS: "400",
+      INTERVALS_MIN_GAP_MS: "0", INTERVALS_SOFT_START_MS: "0",
+      MCP_AUTH_TOKEN: TOKEN },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  try {
+    const baseX = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const ins = await (await fetch(`${baseX}/api/insights`, auth)).json();
+    const sessions = ins.adherence.weeks.flatMap(w => w.sessions);
+    const swim = sessions.find(s => s.name === "Natación suave");
+    assert.equal(swim.status, "cumplida",
+      "la natación hecha cubre la planificada aunque el nombre difiera");
+    const swim2 = sessions.find(s => s.name === "Natación técnica");
+    assert.equal(swim2.status, "saltada",
+      "una sola natación no cubre dos sesiones planificadas");
+    const strength = sessions.find(s => s.name === "Fuerza de pierna");
+    assert.equal(strength.status, "cumplida", "la fuerza la cubre la fuerza");
+    // Dashboard: la actividad de natación llega con su tipo para que
+    // Entrenos la empareje por familia en el cliente.
+    const dash = await (await fetch(`${baseX}/api/dashboard`, auth)).json();
+    assert.ok(dash.activities.some(a => a.type === "Swim" && a.date === day(-1)));
+    assert.ok(dash.events.some(e => e.type === "Swim" && e.date === day(-1)));
+    assert.equal(dash.garmin, null, "sin clave Garmin no hay datos Garmin");
+    assert.equal(dash.updated.garmin_status, "sin_clave");
+    assert.ok(typeof dash.readiness.score === "number",
+      "la preparación estimada sale del score del semáforo");
+  } finally { childX.kill(); await mockX.close(); }
+  // Emparejado del cliente por familia, sin contar dos veces.
+  for (const needle of ["const sportFamily", "function assignDone",
+    "sameSport(x,e)", "distFmt(done.km,done.type||e.type)"])
+    assert.ok(html.includes(needle), `emparejado cliente: ${needle}`);
 });

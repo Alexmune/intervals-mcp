@@ -146,11 +146,6 @@ export function createState() {
 
 function streamsFor(a) {
   const time = [], hr = [], vel = [], dist = [], cad = [], alt = [], watts = [];
-  const lat = [], lng = [];
-  // GPS como lo devuelve Intervals de verdad: latlng con latitudes en
-  // data y longitudes en data2 (no pares), null sin señal. Solo en
-  // sesiones de exterior con desplazamiento; fuerza/natación/cinta, no.
-  const hasGps = !a.trainer && !/weight|strength|gym|swim/i.test(a.type || "");
   let t = 0, d = 0;
   for (const seg of a._segments || []) {
     for (let i = 0; i < seg.secs; i++) {
@@ -160,15 +155,12 @@ function streamsFor(a) {
         : 600;
       cad.push(172); alt.push(baseAlt + (seg.altNoise ? (i % 2 ? seg.altNoise : -seg.altNoise) : 0));
       watts.push(250);
-      if (hasGps) { lat.push(40.4 + d / 111320); lng.push(-3.7 + d / 85390); }
-      else { lat.push(null); lng.push(null); }
       t++; d += seg.speed;
     }
   }
   const mk = (type, data) => ({ type, data });
   const out = [mk("time", time), mk("heartrate", hr), mk("velocity_smooth", vel),
           mk("distance", dist), mk("cadence", cad), mk("altitude", alt), mk("watts", watts)];
-  if (hasGps) out.push({ type: "latlng", data: lat, data2: lng });
   return out;
 }
 function intervalsFor(a) {
