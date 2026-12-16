@@ -18,6 +18,12 @@ function makeActivity(id, offset, name, segments, extra = {}) {
   const dist = segments.reduce((s, x) => s + x.secs * x.speed, 0);
   const secs = segments.reduce((s, x) => s + x.secs, 0);
   const hrAvg = segments.reduce((s, x) => s + x.hr * x.secs, 0) / secs;
+  const zoneUpper = [130, 145, 158, 172, 190];
+  const zoneTimes = [0, 0, 0, 0, 0];
+  for (const seg of segments) {
+    const z = zoneUpper.findIndex(u => seg.hr <= u);
+    zoneTimes[z === -1 ? 4 : z] += seg.secs;
+  }
   return {
     id, name, type: extra.type || "Run",
     start_date_local: `${day(offset)}T${extra.time || "18:00:00"}`,
@@ -29,6 +35,7 @@ function makeActivity(id, offset, name, segments, extra = {}) {
     average_temp: 16,
     icu_training_load: extra.load ?? Math.round(secs / 60 * 1.1),
     icu_rpe: extra.rpe ?? 5, feel: 3, trainer: false,
+    icu_hr_zone_times: zoneTimes,
     description: extra.description || "",
     _segments: segments,
   };

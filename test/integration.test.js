@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.66.0");
+  assert.equal(h.version, "7.67.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -313,7 +313,7 @@ test("get_injury_risk lee lo registrado: evolución por zona y motivos", async (
   assert.match(text, /tendencia: empeora/);
   assert.match(text, /Foster/);
   assert.match(text, /tirada larga/);
-  assert.match(text, /soreness en aumento|fatigue en aumento/);
+  assert.match(text, /Subjetivo 7 días vs antes \(informativo, no puntúa\):.*(soreness|fatigue)/);
   assert.match(text, /"zone":"rodilla"/);
 });
 
@@ -1630,142 +1630,31 @@ test("v7.54: panel del chat compacto, historial principal, memoria plegada y mod
     "fuente del desplegable más pequeña");
 });
 
-test("v7.55: push real de formulario una vez y gasto por umbrales una vez al mes", async () => {
-  const { createECDH, randomBytes } = await import("node:crypto");
-  // Receptor push de ejemplo: cuenta entregas; /gone simula caducada (410).
-  const deliveries = [];
-  // web-push siempre envía por https: receptor local con certificado
-  // autofirmado generado en el test (sin claves reales ni en el repo).
-  const { execFileSync } = await import("node:child_process");
-  const { mkdtempSync, readFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const https = await import("node:https");
-  const certDir = mkdtempSync(join(tmpdir(), "push-test-"));
-  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes",
-    "-keyout", join(certDir, "key.pem"), "-out", join(certDir, "cert.pem"),
-    "-days", "1", "-subj", "/CN=127.0.0.1",
-    "-addext", "subjectAltName=IP:127.0.0.1"], { stdio: "ignore" });
-  const pushReceiver = https.createServer({
-    key: readFileSync(join(certDir, "key.pem")),
-    cert: readFileSync(join(certDir, "cert.pem")),
-  }, async (req, res) => {
-    let body = ""; for await (const c of req) body += c;
-    if (req.url === "/gone") { res.writeHead(410); return res.end("gone"); }
-    deliveries.push({ url: req.url, bytes: body.length,
-      encoding: req.headers["content-encoding"], auth: req.headers.authorization || "" });
-    res.writeHead(201); res.end();
-  });
-  await new Promise(r => pushReceiver.listen(0, "127.0.0.1", r));
-  const pushBase = `https://127.0.0.1:${pushReceiver.address().port}`;
-  const mkSub = (path) => {
-    const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
-    return { endpoint: `${pushBase}${path}`,
-      keys: { p256dh: ecdh.getPublicKey().toString("base64url"),
-        auth: randomBytes(16).toString("base64url") } };
-  };
-  // Anthropic mock con gasto controlado: 0,041 -> 0,048 -> 0,051 USD
-  // sobre un tope de 0,05 (cruza 80 %, 95 % y 100 % en tres mensajes).
-  const usages = [20500, 3500, 1500];
-  const anthropic = http.createServer(async (req, res) => {
-    let body = ""; for await (const c of req) body += c;
-    const input = usages.length ? usages.shift() : 1000;
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ content: [{ type: "text", text: "Respuesta de ejemplo." }],
-      stop_reason: "end_turn",
-      usage: { input_tokens: input, output_tokens: 0, cache_read_input_tokens: 0,
-        cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 0 } } }));
-  });
-  await new Promise(r => anthropic.listen(0, "127.0.0.1", r));
-  const mockPush = await startMock(createState());
-  const port = await freePort();
-  const basePush = `http://127.0.0.1:${port}`;
-  const childPush = spawn(process.execPath, ["server.js"], {
-    cwd: new URL("..", import.meta.url).pathname,
-    env: { ...process.env, PORT: String(port),
-      INTERVALS_API_KEY: "test-api-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
-      INTERVALS_BASE_URL: mockPush.url, INTERVALS_TIMEOUT_MS: "400",
-      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC", GARMIN_API_KEY: "",
-      TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
-      ANTHROPIC_API_KEY: "test-anthropic-key-not-real",
-      ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}`,
-      CHAT_MONTHLY_CAP_USD: "0.05",
-      PUSH_QUIET_HOURS: "off", PUSH_CHECK_INTERVAL_MS: "off",
-      NODE_TLS_REJECT_UNAUTHORIZED: "0" }, // solo para el receptor local de test
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  childPush.stderr.on("data", d => process.stderr.write(`[push-server] ${d}`));
-  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
-  try {
-    for (let i = 0; i < 50; i++) {
-      try { const r = await fetch(`${basePush}/health`); if (r.ok) break; } catch (_) {}
-      await new Promise(r => setTimeout(r, 100));
-    }
-    // Sin token no hay estado push; suscripción inválida rechazada.
-    assert.equal((await fetch(`${basePush}/api/push/state`)).status, 401);
-    const bad = await fetch(`${basePush}/api/push/subscribe`, { method: "POST", headers: auth,
-      body: JSON.stringify({ subscription: { endpoint: "http://example.com/push",
-        keys: { p256dh: "x", auth: "y" } } }) });
-    assert.equal(bad.status, 400);
-    // Estado: clave pública VAPID generada en servidor, sin claves en repo.
-    const st = await (await fetch(`${basePush}/api/push/state`, { headers: auth })).json();
-    assert.ok(st.public_key && st.public_key.length > 80, "clave pública VAPID");
-    assert.equal(st.subscriptions, 0);
-    // Suscribir el dispositivo: hay actividad reciente sin revisar, así
-    // que llega el aviso del formulario una sola vez.
-    const sub = mkSub("/push");
-    const subRes = await fetch(`${basePush}/api/push/subscribe`, { method: "POST", headers: auth,
-      body: JSON.stringify({ subscription: sub }) });
-    assert.equal(subRes.status, 200);
-    assert.equal(deliveries.length, 1, "aviso de formulario al activar");
-    assert.ok(deliveries[0].bytes > 0 && deliveries[0].auth.includes("vapid"),
-      "entrega cifrada con VAPID");
-    // Re-suscribir el mismo dispositivo no repite el aviso de esa actividad.
-    const again = await fetch(`${basePush}/api/push/subscribe`, { method: "POST", headers: auth,
-      body: JSON.stringify({ subscription: sub }) });
-    assert.equal(again.status, 200);
-    assert.equal(deliveries.length, 1, "formulario avisado una sola vez por actividad");
-    // Suscripción caducada de otro dispositivo: se limpia al enviar.
-    const gone = await fetch(`${basePush}/api/push/subscribe`, { method: "POST", headers: auth,
-      body: JSON.stringify({ subscription: mkSub("/gone") }) });
-    assert.equal(gone.status, 200);
-    assert.equal(deliveries.length, 1, "sin avisos nuevos no se envía nada");
-    // Gasto: tres mensajes cruzan 80/95/100 %, un aviso por umbral.
-    for (let i = 0; i < 3; i++) {
-      const r = await fetch(`${basePush}/api/chat/message`, { method: "POST", headers: auth,
-        body: JSON.stringify({ message: `Mensaje de gasto ${i}` }) });
-      assert.equal(r.status, 200);
-    }
-    assert.equal(deliveries.length, 4, "formulario + 80/95/100 % del tope");
-    const st2 = await (await fetch(`${basePush}/api/push/state`, { headers: auth })).json();
-    assert.equal(st2.subscriptions, 1, "la suscripción caducada se limpió");
-    // Al llegar al tope el chat se pausa y no se repiten avisos.
-    const paused = await fetch(`${basePush}/api/chat/message`, { method: "POST", headers: auth,
-      body: JSON.stringify({ message: "Otro mensaje" }) });
-    assert.equal(paused.status, 402);
-    assert.equal(deliveries.length, 4, "umbrales avisados una sola vez al mes");
-    // Desactivar en el dispositivo quita la suscripción del servidor.
-    const unsub = await fetch(`${basePush}/api/push/unsubscribe`, { method: "POST", headers: auth,
-      body: JSON.stringify({ endpoint: sub.endpoint }) });
-    assert.equal(unsub.status, 200);
-    assert.equal((await unsub.json()).subscriptions, 0);
-    // Service worker y panel: push, clic con destino y botón con estado.
-    const sw = await (await fetch(`${basePush}/sw.js`)).text();
-    assert.ok(sw.includes("addEventListener('push'"), "SW escucha push");
-    assert.ok(sw.includes("notificationclick") && sw.includes("showNotification"),
-      "SW muestra la notificación y abre la app al tocarla");
-    const page = await (await fetch(`${basePush}/app`)).text();
-    assert.ok(page.includes('id="pushBtn"') && page.includes('id="pushStatus"'),
-      "botón push con estado visible en Perfil");
-    assert.ok(page.includes("pushManager.subscribe") && page.includes("applicationServerKey"),
-      "suscripción Web Push en el cliente");
-    assert.ok(page.includes("pantalla de inicio"),
-      "la UI explica que hay que instalar la app");
-  } finally {
-    childPush.kill(); await mockPush.close();
-    await new Promise(r => anthropic.close(r));
-    await new Promise(r => pushReceiver.close(r));
+test("v7.67: push retirado por completo y PWA instalable intacta", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  for (const path of ["/api/push/state", "/api/push/subscribe", "/api/push/unsubscribe"]) {
+    const r = await fetch(`${base}${path}`, { method: "POST", ...auth,
+      headers: { ...auth.headers, "Content-Type": "application/json" }, body: "{}" });
+    assert.equal(r.status, 404, `${path} ya no existe`);
+    await r.text();
   }
+  const sw = await (await fetch(`${base}/sw.js`)).text();
+  assert.ok(!sw.includes("addEventListener('push'") && !sw.includes("notificationclick")
+    && !sw.includes("showNotification"), "service worker sin push");
+  assert.ok(sw.includes("app-shell-v1"), "service worker sigue cacheando el shell");
+  const manifest = await (await fetch(`${base}/manifest.json`)).json();
+  assert.equal(manifest.display, "standalone", "PWA instalable se queda");
+  const page = await (await fetch(`${base}/app`)).text();
+  assert.ok(!page.includes('id="pushCard"') && !page.includes('id="pushBtn"')
+    && !page.includes("PushManager") && !page.includes("/api/push/"),
+    "sin tarjeta ni cliente push en Perfil");
+  const { readFileSync } = await import("node:fs");
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.ok(!("web-push" in pkg.dependencies), "web-push fuera de dependencias");
+  const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  assert.ok(!srv.includes("web-push") && !srv.includes("PUSH_CHECK")
+    && !srv.includes("checkPendingReviewPush") && !srv.includes("checkSpendPush"),
+    "sin temporizador ni código push en servidor");
 });
 
 test("v7.56: configuración de paneles en Perfil", async () => {
@@ -1773,7 +1662,7 @@ test("v7.56: configuración de paneles en Perfil", async () => {
   for (const needle of ['id="profileCfgCard"', 'id="profileCfgPanel"',
       "function applyProfileCfg", "profile_cfg", "profile_order",
       "profile_section_order", 'data-profile-id="marcas"',
-      'data-profile-id="push"', 'data-profile-id="perfil"',
+'data-profile-id="perfil"',
       "data-profile-section=", "PROFILE_SECTION_IDS",
       "Configurar paneles de perfil"])
     assert.ok(page.includes(needle), `falta en la página: ${needle}`);
@@ -1874,7 +1763,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.66.0");
+  assert.equal(health.version, "7.67.0");
   mock.state.fail.length = 0;
 });
 
@@ -1941,7 +1830,7 @@ test("v7.61: el fondo no pide a Intervals ni reabre el enfriamiento", async () =
         INTERVALS_API_KEY: "test-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
         INTERVALS_BASE_URL: mockX.url, INTERVALS_TIMEOUT_MS: "400",
         INTERVALS_COOLDOWN_MS: "30000", INTERVALS_COOLDOWN_MAX_MS: "30000",
-        INTERVALS_ESSENTIAL_PROBE_MS: "200", PUSH_CHECK_INTERVAL_MS: "200",
+        INTERVALS_ESSENTIAL_PROBE_MS: "200",
         MCP_AUTH_TOKEN: TOKEN, APP_ENABLED: "true", ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -1956,9 +1845,8 @@ test("v7.61: el fondo no pide a Intervals ni reabre el enfriamiento", async () =
     return { childX, baseX, log: () => log };
   };
 
-  // Sin suscripciones conocidas: la comprobación periódica (cada 200 ms
-  // aquí, 10 min en producción; ~30 min simulados) no pide nada, aunque
-  // Intervals esté limitando todo.
+  // Sin trabajo de fondo: al arrancar no se pide nada, aunque Intervals
+  // esté limitando todo.
   const mockA = await startMock(createState());
   mockA.state.fail.push({ method: "GET", includes: "/athlete/",
     status: 429, remaining: 99, retryAfter: 30 });
@@ -1966,7 +1854,7 @@ test("v7.61: el fondo no pide a Intervals ni reabre el enfriamiento", async () =
   try {
     await new Promise(r => setTimeout(r, 1500));
     assert.equal(mockA.requests.length, 0,
-      "sin suscripciones, cero peticiones de fondo");
+      "cero peticiones de fondo al arrancar");
     // Una petición del atleta sí pide, recibe 429 y abre la ventana.
     const prof = await fetch(`${a.baseX}/api/profile`, auth);
     assert.equal(prof.status, 429, "perfil limitado responde 429");
@@ -1982,35 +1870,11 @@ test("v7.61: el fondo no pide a Intervals ni reabre el enfriamiento", async () =
       "la ventana no se extiende: la cuenta atrás baja");
   } finally { a.childX.kill(); await mockA.close(); }
 
-  // Con suscripciones en memoria y enfriamiento activo: cero peticiones.
-  const stateB = createState();
-  stateB.wellness.push({ id: "2000-01-04", comments: `[push] ${JSON.stringify({
-    vapid: { publicKey: "pub-test", privateKey: "priv-test",
-      subject: "mailto:notificaciones@example.com" },
-    subscriptions: [{ endpoint: "https://push.example.com/sub",
-      keys: { p256dh: "A".repeat(87), auth: "B".repeat(22) } }],
-    notified_activities: [], spend_alerts: {} })}` });
-  const mockB = await startMock(stateB);
-  const b = await spawnChild(mockB);
-  try {
-    const st = await (await fetch(`${b.baseX}/api/push/state`, auth)).json();
-    assert.equal(st.subscriptions, 1, "suscripción cargada en memoria");
-    mockB.state.fail.push({ method: "GET", includes: "/athlete/",
-      status: 429, remaining: 99, retryAfter: 30 });
-    const prof = await fetch(`${b.baseX}/api/profile`, auth);
-    assert.equal(prof.status, 429, "429 abre el enfriamiento");
-    await prof.json();
-    const reqs = mockB.requests.length;
-    await new Promise(r => setTimeout(r, 1500));
-    assert.equal(mockB.requests.length, reqs,
-      "con suscripciones y enfriamiento, cero peticiones de fondo");
-  } finally { b.childX.kill(); await mockB.close(); }
-
   // Tres lecturas simultáneas con 429: una sola ventana, un solo aviso.
   const mockC = await startMock(createState());
   mockC.state.fail.push({ method: "GET", includes: "/athlete/",
     status: 429, remaining: 3, retryAfter: 30 });
-  const c = await spawnChild(mockC, { PUSH_CHECK_INTERVAL_MS: "off" });
+  const c = await spawnChild(mockC);
   try {
     await Promise.all([
       fetch(`${c.baseX}/api/profile`, auth).then(r => r.json()),
@@ -2082,7 +1946,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.66.0");
+    assert.equal(health.version, "7.67.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2147,7 +2011,7 @@ test("v7.63 auditoría: cuenta atrás única, calendario local, sin tope 65 s", 
   assert.doesNotMatch(html, /dsOf.*toISOString/, "dsOf no usa toISOString");
   const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
   assert.match(srv, /chatstore2/, "chat con doble buffer");
-  assert.match(srv, /30 \* 60 \* 1000/, "push cada 30 min");
+  assert.doesNotMatch(srv, /PUSH_CHECK|web-push/, "sin temporizador push");
   assert.match(srv, /app-shell-v1/, "service worker cachea el shell");
 });
 
@@ -2449,5 +2313,222 @@ test("v7.66: saludo con briefing inyectado, guarda de ID inventado y escritura v
   } finally {
     childR.kill(); await mockR.close();
     await new Promise(r => anthropic.close(r));
+  }
+});
+
+// ── v7.67: consistencia app–chat, héroe sin repetición y caché-primero ──
+test("v7.67: app y herramientas dan las mismas cifras principales", async (t) => {
+  const mockX = await startMock(createState());
+  const port = await freePort();
+  const baseX = `http://127.0.0.1:${port}`;
+  const childX = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+INTERVALS_API_KEY: "test" + "-key",
+      INTERVALS_ATHLETE_ID: "athlete-test", INTERVALS_BASE_URL: mockX.url,
+      INTERVALS_TIMEOUT_MS: "2000", INTERVALS_MIN_GAP_MS: "0",
+      INTERVALS_SOFT_START_MS: "0", MCP_AUTH_TOKEN: TOKEN,
+      TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "", GARMIN_API_KEY: "" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  childX.stderr.on("data", d => process.stderr.write(`[v767] ${d}`));
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  let sid = null, rid = 0;
+  const rpcX = async (method, params = {}) => {
+    const res = await fetch(`${baseX}/mcp/${TOKEN}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...(sid ? { "mcp-session-id": sid } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rid, method, params }),
+    });
+    sid = res.headers.get("mcp-session-id") || sid;
+    const text = await res.text();
+    const line = text.split("\n").find(l => l.startsWith("data:"));
+    return line ? JSON.parse(line.slice(5)) : JSON.parse(text);
+  };
+  const toolX = async (name, args = {}) => {
+    const body = await rpcX("tools/call", { name, arguments: args });
+    return body.result.content.map(c => c.text || "").join("\n");
+  };
+  const jsonOf = (text) => JSON.parse(text.slice(text.lastIndexOf("\n{") + 1));
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    await rpcX("initialize", { protocolVersion: "2025-03-26", capabilities: {},
+      clientInfo: { name: "v767-test", version: "1.0.0" } });
+    // Nutrición registrada para comparar detalle e informe.
+    await toolX("log_fueling", { date: day(-3), activity_id: "long3",
+      carbs_g: 120, gels: 3, gel_carbs_g: 40, salt_tablets: 2,
+      fluids_ml: 750, gi_issues: 1 });
+
+    // Insights primero (tarjeta), midiendo peticiones en frío.
+    const req0 = mockX.requests.length;
+    const insights = await (await fetch(`${baseX}/api/insights`, auth)).json();
+    const coldInsights = mockX.requests.length - req0;
+    assert.ok(coldInsights > 0 && coldInsights <= 30,
+      `insights en frío: ${coldInsights} peticiones`);
+    const dash = await (await fetch(`${baseX}/api/dashboard`, auth)).json();
+
+    // Predicciones: central, rango, ritmo y confianza idénticos.
+    const reqPred = mockX.requests.length;
+    for (const [km, m] of [[5, 5000], [10, 10000], [21.0975, 21097.5], [42.195, 42195]]) {
+      const card = insights.predictions.find(p => p.distance_m === m);
+      const tool = jsonOf(await toolX("get_race_prediction", { distance_km: km }));
+      assert.equal(tool.central_secs, card.secs, `central ${km} km`);
+      assert.deepEqual(tool.range_secs, [card.low, card.high], `rango ${km} km`);
+      assert.equal(tool.confidence, card.confidence, `confianza ${km} km`);
+      assert.equal(tool.scenarios[1].pace_secs_km, card.pace_secs, `ritmo ${km} km`);
+    }
+    const predReqs = mockX.requests.length - reqPred;
+    t.diagnostic(`insights en frío: ${coldInsights} peticiones; 4 predicciones después: ${predReqs} extra`);
+    assert.ok(predReqs <= 6,
+      `4 predicciones tras insights: ${predReqs} peticiones extra (cachés compartidas)`);
+
+    // Semáforo, recuperación, carga y km de la semana: briefing = dashboard.
+    const briefing = await toolX("get_daily_briefing");
+    const levelEs = { green: "VERDE", amber: "ÁMBAR", red: "ROJO" }[dash.readiness.level];
+    assert.match(briefing, new RegExp(`SEMÁFORO: .*${levelEs} \\(${dash.readiness.score.toFixed(1)} pts\\)`));
+    for (const reason of dash.readiness.reasons)
+      assert.ok(briefing.includes(reason), `motivo del semáforo en briefing: ${reason}`);
+    assert.ok(briefing.includes(`HRV: ${dash.today.hrv}`), "HRV hoy");
+    assert.ok(briefing.includes(
+      `Baseline 30d: ${Math.round(dash.hrv_baseline.mean)} ± ${Math.round(dash.hrv_baseline.sd)}`),
+      "baseline HRV 30d");
+    assert.ok(briefing.includes(`FC reposo: ${dash.today.restingHR} bpm`), "FC reposo");
+    const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+    assert.ok(briefing.includes(`CTL ${f1(dash.fitness.ctl)} · ATL ${f1(dash.fitness.atl)} · TSB ${f1(dash.fitness.tsb)}`),
+      "CTL/ATL/TSB con un decimal");
+    assert.ok(briefing.includes(`frescura: ${dash.fitness.freshness}`), "frescura");
+    assert.ok(briefing.includes(`${dash.week_km.toFixed(1)} km en ${dash.week_runs} sesiones`),
+      "km de la semana");
+    assert.ok(briefing.includes(
+      `Preparación estimada (app, sin Garmin): ${dash.readiness.ring_estimate}`),
+      "anillo preparación estimada");
+
+    // Mejores marcas: misma ventana y mismos tiempos que la tarjeta.
+    const best = await toolX("get_best_efforts");
+    assert.match(best, /últimos 180 días/);
+    assert.doesNotMatch(best, /PREDICCIÓN MARATÓN \(Riegel/);
+    const fmt = (s) => s >= 3600
+      ? `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`
+      : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    for (const b of insights.best_efforts)
+      assert.ok(best.includes(fmt(b.secs)), `marca ${b.distance_m} m en herramienta`);
+
+    // Adherencia y zonas: consistencia = tarjetas de Gráficas.
+    const consistency = jsonOf(await toolX("get_consistency_report"));
+    assert.deepEqual(consistency.adherence, insights.adherence.summary);
+    const zWeeks = insights.charts.zone_weeks.slice(-8);
+    const zSecs = [0, 0, 0, 0, 0];
+    zWeeks.forEach(w => w.zones_h.forEach((h, i) => { zSecs[i] += h * 3600; }));
+    const zTot = zSecs.reduce((a, b) => a + b, 0);
+    const zPct = Object.fromEntries(["Z1", "Z2", "Z3", "Z4", "Z5+"]
+      .map((n, i) => [n, Math.round(zSecs[i] / zTot * 100)]));
+    assert.deepEqual(consistency.intensity_pct, zPct, "zonas 8 semanas");
+
+    // Carga y riesgo: mismo nivel, puntuación y motivos que la tarjeta.
+    const risk = jsonOf(await toolX("get_injury_risk"));
+    assert.equal(risk.risk, insights.risk_panel.level);
+    assert.equal(risk.score, insights.risk_panel.score);
+    assert.deepEqual(risk.reasons, insights.risk_panel.reasons);
+    assert.deepEqual(risk.metrics, insights.risk_panel.metrics);
+
+    // VO2máx: Garmin reciente con fecha en ambos, o estimado idéntico.
+    assert.ok(insights.vo2max != null);
+    if (insights.vo2_source === "Garmin") {
+      assert.ok(briefing.includes(`VO2max (Garmin): ${insights.vo2max}`), "VO2 Garmin");
+      assert.ok(insights.vo2_date, "VO2 con fecha");
+    } else {
+      const pred5 = jsonOf(await toolX("get_race_prediction", { distance_km: 5 }));
+      assert.equal(pred5.vo2max_estimated, insights.vo2max, "VO2 estimado");
+    }
+
+    // Detalle de sesión: deriva, zonas y nutrición = informe post-entreno.
+    const detail = await (await fetch(`${baseX}/api/activity/long3`, auth)).json();
+    const report = await toolX("get_post_workout_report", { activity_id: "long3" });
+    assert.ok(detail.long_run?.decoupling, "detalle con deriva");
+    assert.ok(report.includes(
+      `Desacoplamiento global (GAP): ${detail.long_run.decoupling.pct.toFixed(1)}%`),
+      "misma deriva en informe");
+    assert.equal(detail.long_run.fueling.carbs_g, 120);
+    assert.match(report, /Nutrición registrada: 3 geles × 40 g HC · 120 g HC total/);
+    const zoneTot = detail.zones.reduce((a, z) => a + z.secs, 0);
+    const zoneTxt = detail.zones
+      .map(z => [`Z${z.zone}`, Math.round(z.secs / zoneTot * 100)])
+      .filter(([, p]) => p > 0).map(([n, p]) => `${n} ${p}%`).join(" · ");
+    assert.ok(report.includes(`Zonas: ${zoneTxt}`), "mismas zonas de sesión");
+
+    // Histórico de preparación: herramienta = tarjeta.
+    const prep = await (await fetch(`${baseX}/api/race-prep`, auth)).json();
+    if (prep.summary) {
+      const prepTool = jsonOf(await toolX("get_race_prep_history"));
+      assert.deepEqual(prepTool.totals, prep.summary.totals);
+      assert.equal(prepTool.race_date, prep.summary.race_date);
+    }
+
+    // Cuenta atrás: la app la da con días ya calculados.
+    for (const g of dash.goals)
+      assert.ok(Number.isInteger(g.days) && g.days >= 0, "días de cuenta atrás");
+  } finally {
+    childX.kill(); await mockX.close();
+  }
+});
+
+test("v7.67: sin datos suficientes, tarjeta y herramienta dicen lo mismo", async () => {
+  const state = createState();
+  state.activities = [];
+  state.sportSettings = [{ id: 1, types: ["Run"], lthr: 170, max_hr: 190, hr_zones: [130, 145, 158, 172, 190] }];
+  const mockX = await startMock(state);
+  const port = await freePort();
+  const baseX = `http://127.0.0.1:${port}`;
+  const childX = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+INTERVALS_API_KEY: "test" + "-key",
+      INTERVALS_ATHLETE_ID: "athlete-test", INTERVALS_BASE_URL: mockX.url,
+      INTERVALS_TIMEOUT_MS: "2000", INTERVALS_MIN_GAP_MS: "0",
+      INTERVALS_SOFT_START_MS: "0", MCP_AUTH_TOKEN: TOKEN,
+      TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "", GARMIN_API_KEY: "" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  let sid = null, rid = 0;
+  const rpcX = async (method, params = {}) => {
+    const res = await fetch(`${baseX}/mcp/${TOKEN}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...(sid ? { "mcp-session-id": sid } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rid, method, params }),
+    });
+    sid = res.headers.get("mcp-session-id") || sid;
+    const text = await res.text();
+    const line = text.split("\n").find(l => l.startsWith("data:"));
+    return line ? JSON.parse(line.slice(5)) : JSON.parse(text);
+  };
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    await rpcX("initialize", { protocolVersion: "2025-03-26", capabilities: {},
+      clientInfo: { name: "v767-empty", version: "1.0.0" } });
+    const insights = await (await fetch(`${baseX}/api/insights`, auth)).json();
+    for (const p of insights.predictions) {
+      assert.equal(p.secs, null);
+      assert.equal(p.low, null);
+      assert.equal(p.high, null);
+    }
+    const body = await rpcX("tools/call",
+      { name: "get_race_prediction", arguments: { distance_km: 10 } });
+    const text = body.result.content.map(c => c.text || "").join("\n");
+    assert.match(text, /Sin datos suficientes/);
+    const page = await (await fetch(`${baseX}/app`)).text();
+    assert.ok(page.includes("Sin datos suficientes"), "tarjeta con el mismo texto");
+  } finally {
+    childX.kill(); await mockX.close();
   }
 });
