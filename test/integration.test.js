@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.67.0");
+  assert.equal(h.version, "7.68.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1763,7 +1763,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.67.0");
+  assert.equal(health.version, "7.68.0");
   mock.state.fail.length = 0;
 });
 
@@ -1946,7 +1946,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.67.0");
+    assert.equal(health.version, "7.68.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2223,7 +2223,13 @@ test("v7.66: saludo con briefing inyectado, guarda de ID inventado y escritura v
     const last = json.messages[json.messages.length - 1];
     const hasToolResult = Array.isArray(last?.content) && last.content.some(b => b.type === "tool_result");
     if (msgs.includes("Corrección interna del servidor"))
-      return send({ content: [{ type: "text", text: "No lo tengo comprobado; lo consulto ahora." }],
+      return send({ content: [{ type: "text", text: msgs.includes("semana extra no pedido")
+        ? "Esta semana: fuerza y natación hechas; hoy fuerza y mañana bici suave."
+        : "No lo tengo comprobado; lo consulto ahora." }],
+        stop_reason: "end_turn", usage });
+    if (!hasToolResult && msgs.includes("semana extra no pedido"))
+      return send({ content: [{ type: "text", text:
+        "Esta semana: fuerza y natación hechas.\n\nHoy\nSemáforo verde, HRV 70, Body Battery 80 %.\n\nPredicciones (forma actual)\n| 5K | 20:00 |" }],
         stop_reason: "end_turn", usage });
     if (!hasToolResult && msgs.includes("prueba inventada"))
       return send({ content: [{ type: "text", text: "He creado el evento de prueba [ID:999999999]." }],
@@ -2295,6 +2301,24 @@ test("v7.66: saludo con briefing inyectado, guarda de ID inventado y escritura v
     const getsPred = gets();
     await say("Repíteme las predicciones");
     assert.equal(gets(), getsPred, "predicciones en caché: sin peticiones duplicadas");
+    // v7.68: pregunta de entrenos de la semana no inyecta briefing ni
+    // predicciones, y el prompt ordena responder solo a lo preguntado.
+    const dWeek = await say("¿Qué entrenamientos he tenido y tengo esta semana?");
+    assert.ok(!dWeek.tools_used.includes("get_daily_briefing"),
+      "la semana no inyecta briefing");
+    assert.ok(!dWeek.tools_used.includes("get_race_prediction"),
+      "la semana no inyecta predicciones");
+    const sysWeek = JSON.stringify(anthropicRequests.at(-1).system);
+    assert.doesNotMatch(sysWeek, /# Datos consultados por el servidor en este turno/);
+    assert.match(sysWeek, /responde solo a lo que el atleta pregunta en este mensaje/);
+    assert.match(sysWeek, /No corrijas cifras anteriores salvo error real/);
+    // Guarda de alcance: informe y predicciones no pedidos no se entregan.
+    const beforeScope = anthropicRequests.length;
+    const dScope = await say("¿Qué entrenamientos tengo esta semana? semana extra no pedido");
+    assert.equal(anthropicRequests.length, beforeScope + 2,
+      "una corrección interna por el extra no pedido");
+    assert.doesNotMatch(dScope.reply, /Predicciones|Semáforo|Body Battery/);
+    assert.match(dScope.reply, /Esta semana/);
     // Guarda: escritura afirmada con ID inventado no se entrega; el
     // servidor pide corrección y la respuesta final no lleva el invento.
     const beforeGuard = anthropicRequests.length;
@@ -2382,6 +2406,16 @@ INTERVALS_API_KEY: "test" + "-key",
       assert.equal(tool.confidence, card.confidence, `confianza ${km} km`);
       assert.equal(tool.scenarios[1].pace_secs_km, card.pace_secs, `ritmo ${km} km`);
     }
+    // v7.68: repetir la predicción el mismo día da exactamente las
+    // mismas cifras (snapshot diario de entradas), sin peticiones nuevas.
+    const reqRepeat = mockX.requests.length;
+    const predA = jsonOf(await toolX("get_race_prediction", { distance_km: 42.195 }));
+    const predB = jsonOf(await toolX("get_race_prediction", { distance_km: 42.195 }));
+    assert.equal(predB.central_secs, predA.central_secs, "central repetido idéntico");
+    assert.deepEqual(predB.range_secs, predA.range_secs, "rango repetido idéntico");
+    assert.deepEqual(predB.scenarios, predA.scenarios, "escenarios repetidos idénticos");
+    assert.equal(mockX.requests.length, reqRepeat,
+      "predicción repetida desde el snapshot diario: cero peticiones");
     const predReqs = mockX.requests.length - reqPred;
     t.diagnostic(`insights en frío: ${coldInsights} peticiones; 4 predicciones después: ${predReqs} extra`);
     assert.ok(predReqs <= 6,
