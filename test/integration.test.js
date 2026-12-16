@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.68.0");
+  assert.equal(h.version, "7.69.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -96,10 +96,10 @@ test("health y autenticación", async () => {
   await probe.text();
 });
 
-test("tools/list expone 34 herramientas y el conteo anunciado coincide", async () => {
+test("tools/list expone 35 herramientas y el conteo anunciado coincide", async () => {
   const { body } = await rpc("tools/list");
   const names = body.result.tools.map(t => t.name);
-  assert.equal(names.length, 34);
+  assert.equal(names.length, 35);
   // El log de arranque y /health anuncian el conteo dinámico: debe coincidir
   // con tools/list para que no vuelva a desincronizarse al añadir herramientas.
   for (let i = 0; i < 20 && !/herramientas/.test(startupLog); i++)
@@ -111,7 +111,7 @@ test("tools/list expone 34 herramientas y el conteo anunciado coincide", async (
   assert.equal(h.tools, names.length);
   for (const n of ["get_macrocycle", "analyze_threshold_test", "get_adaptation_proposal", "log_pain", "get_injury_risk", "get_long_run_analysis", "get_consistency_report",
     "get_race_prediction", "get_strength_review", "get_fueling_plan", "log_fueling",
-    "get_taper_check", "get_race_day_plan", "get_garmin_health"])
+    "get_taper_check", "get_race_day_plan", "get_garmin_health", "update_app_profile"])
     assert.ok(names.includes(n), `falta ${n}`);
 });
 
@@ -848,12 +848,13 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
     // = 2 x (0.002 + 0.002 + 0.0005) = 0.009 USD
     assert.ok(Math.abs(d1.spend.usd - 0.009) < 0.0005, `gasto inesperado: ${d1.spend.usd}`);
     assert.equal(d1.spend.paused, false);
-    // La petición llevaba las 34 herramientas + web_search, contexto y caché
+    // La petición llevaba las 35 herramientas + web_search, contexto y caché
     const first = anthropicRequests[0];
-    assert.equal(first.tools.length, 35);
+    assert.equal(first.tools.length, 36);
     assert.ok(first.tools.some(t => t.name === "web_search" && t.type.startsWith("web_search_")));
     assert.ok(first.tools.some(t => t.name === "create_events" && t.input_schema.properties.events));
     assert.match(JSON.stringify(first.system), /Regla genérica/);
+    assert.ok(JSON.stringify(first.system).includes("update_app_profile"), "el prompt manda editar el perfil con la herramienta");
     assert.ok(JSON.stringify(first.system).includes("cache_control"));
     // El sistema lleva el perfil de la app y la regla de fuente de verdad:
     // el peso del perfil (70) manda sobre el de las instrucciones (80).
@@ -1763,7 +1764,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.68.0");
+  assert.equal(health.version, "7.69.0");
   mock.state.fail.length = 0;
 });
 
@@ -1946,7 +1947,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.68.0");
+    assert.equal(health.version, "7.69.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2565,4 +2566,44 @@ INTERVALS_API_KEY: "test" + "-key",
   } finally {
     childX.kill(); await mockX.close();
   }
+});
+
+test("v7.69: el entrenador edita el perfil y las notas se ven en el detalle", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  // Editar una frase dentro de un campo sin tocar el resto.
+  const before = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
+  const upd = await callTool("update_app_profile", { fields: {
+    lesiones: "Molestia de ejemplo en recuperación.\nProtocolo de ejemplo vigente." } });
+  assert.match(upd.text, /Perfil actualizado y verificado/);
+  assert.match(upd.text, /Lesiones, historial y molestias a vigilar/);
+  const after = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
+  assert.equal(after.profile.lesiones,
+    "Molestia de ejemplo en recuperación.\nProtocolo de ejemplo vigente.");
+  assert.equal(after.profile.objetivos_temporada, before.profile.objetivos_temporada,
+    "editar un campo conserva los demás");
+  const tool = await callTool("get_app_profile");
+  assert.ok(tool.text.includes("Protocolo de ejemplo vigente."),
+    "get_app_profile lee el campo editado");
+  // Clave desconocida rechazada sin guardar nada.
+  const bad = await callTool("update_app_profile", { fields: { campo_inventado: "x" } });
+  assert.match(bad.text, /Campos no reconocidos/);
+  const still = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
+  assert.equal(still.profile.lesiones, after.profile.lesiones);
+
+  // Notas: la descripción (donde escribe update_activity) y el diario
+  // post-entreno salen separados en el detalle; sin notas, null.
+  const acts = await (await fetch(`${base}/api/calendar?year=${new Date().getFullYear()}`, { headers: auth })).json();
+  const target = acts.activities[0];
+  await callTool("update_activity", { activity_id: target.id,
+    append_note: "Nota de ejemplo del entrenador." });
+  const det = await (await fetch(`${base}/api/activity/${target.id}`, { headers: auth })).json();
+  assert.ok(det.notes?.notes?.includes("Nota de ejemplo del entrenador."),
+    `nota visible en el detalle: ${JSON.stringify(det.notes)}`);
+  const noNotes = acts.activities.find(a => a.id !== target.id);
+  const det2 = await (await fetch(`${base}/api/activity/${noNotes.id}`, { headers: auth })).json();
+  assert.ok(det2.notes === null || det2.notes.notes || det2.notes.diary,
+    "sin notas no rompe el detalle");
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ["function notesHtml", "Diario post-entreno", "detail-notes"])
+    assert.ok(page.includes(needle), `falta ${needle} en la app`);
 });
