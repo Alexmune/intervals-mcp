@@ -250,6 +250,21 @@ check(html.includes("data-pain-edit") && html.includes("Editar molestia")
   && html.includes("¿Borrar el registro de"),
   "Falta edición/borrado de registros de molestias con confirmación");
 
+// v7.73: registro de molestias compacto. Por defecto solo el último
+// registro por zona; los anteriores van ocultos tras «Ver histórico»
+// y se recogen con «Ocultar», sin listar todos los días.
+check(html.includes("const older=recList.slice(1)")
+  && html.includes("recList[0]")
+  && html.includes("data-pain-history")
+  && html.includes("data-pain-toggle")
+  && html.includes("Ver histórico (")
+  && html.includes("?'Ocultar'")
+  && html.includes(".pain-history[hidden]{display:none}")
+  && html.includes(".pain-history-btn{display:block;min-height:36px"),
+  "El registro de molestias debe mostrar solo el último registro y desplegar el histórico con «Ver histórico»/«Ocultar»");
+check(!html.includes("+(recs?'<div class=\"pain-records\">'+recs+'</div>':'')"),
+  "El histórico de molestias no debe volver a listarse entero por defecto");
+
 // v7.48: configuración de tarjetas en Hoy (mostrar/ocultar y reordenar
 // bloques y métricas, hero siempre visible) y perfil por secciones sin
 // datos leídos de Intervals.
