@@ -699,6 +699,14 @@ body.detail-on{overflow:hidden}
 .pain-intensity button.on.mid{color:#fbbf24;border-color:#f59e0b66;background:#f59e0b1f}
 .pain-intensity button.on.high{color:#fb7185;border-color:#f43f5e66;background:#f43f5e1f}
 .pain-intensity-label{margin:7px 0 0;color:var(--mut);font-size:12.5px;font-weight:700}
+/* v7.71.0: histórico editable por molestia, una fila por registro */
+.pain-records{margin-top:9px;border-top:1px solid var(--line)}
+.pain-record{display:flex;align-items:center;gap:8px;padding:7px 0;min-width:0}
+.pain-record+.pain-record{border-top:1px solid var(--line)}
+.pain-record-main{flex:1;min-width:0;color:var(--mut);font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
+.pain-record-main b{color:var(--txt);font-variant-numeric:tabular-nums}
+.pain-edit-btn{min-height:36px;height:36px;padding:5px 10px;border-radius:10px;font-size:12.5px;flex:0 0 auto;white-space:nowrap}
+.pain-delete-btn{color:#fb7185}
 /* v7.50.0: engranaje siempre en Hoy/Gráficas, cuenta atrás compacta,
    predicciones en Hoy e histórico de preparación */
 .goal-row{display:flex;align-items:center;gap:10px;padding:7px 0}
@@ -1661,11 +1669,25 @@ function renderRisk(rp){
   cards.push(riskMetric('Tirada larga',numEs(m.longest_km,1)+' km',s[0],s[1],
    share!=null?'Es el '+share+' % de tu volumen semanal':'Tirada más larga de la semana'));
  }
+ painRecordsById={};
  const pain=(rp.pain_zones||[]).map(z=>{
   const s=z.max>=7?['high','Alto']:z.max>=5?['mid','Atención']:z.max>=3?['mid','Leve']:['good','Bien'];
   const trend={empeora:'va a peor',mejora:'va a mejor',estable:'estable'}[z.trend]||z.trend;
-  return riskMetric(cap(z.zone.replace(/_/g,' ')),'Máx '+z.max+'/10',s[0],s[1],
-   'Molestia máxima en 28 días · '+trend,'risk-pain-row');
+  const recs=(z.records||[]).slice().reverse().map(r=>{
+   painRecordsById[r.id]=r;
+   const when=new Date(r.date+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short'});
+   const moment=(PAIN_MOMENT_OPTIONS.find(([v])=>v===r.moment)||[])[1];
+   return '<div class="pain-record"><span class="pain-record-main"><b>'+esc(when)+' · '+esc(r.intensity)+'/10</b>'
+    +(moment?' · '+esc(moment):'')+(r.note?' · '+esc(cap(r.note)):'')+'</span>'
+    +'<button type="button" class="ghost pain-edit-btn" data-pain-edit="'+esc(r.id)+'">Editar</button></div>';
+  }).join('');
+  return '<div class="risk-metric risk-pain-row"><div class="risk-metric-head">'
+   +'<span class="risk-metric-name">'+esc(cap(z.zone.replace(/_/g,' ')))+'</span>'
+   +'<span class="risk-metric-value">Máx '+esc(z.max)+'/10</span></div>'
+   +'<span class="risk-state '+s[0]+'">'+esc(s[1])+'</span>'
+   +'<p class="risk-meaning">Molestia máxima en 28 días · '+esc(trend)
+   +' · Último '+esc(z.last)+'/10</p>'
+   +(recs?'<div class="pain-records">'+recs+'</div>':'')+'</div>';
  }).join('');
  box.innerHTML='<div class="risk-top"><span class="risk-level '+rp.level+'">Riesgo '+lvl+'</span>'
   +'<span class="risk-score">'+esc(scoreTxt)+' <b>('+numEs(rp.score,1)+' pts)</b></span></div>'
@@ -1678,7 +1700,10 @@ function renderRisk(rp){
   +(pain?'<div class="risk-pain-list">'+pain+'</div>'
     :'<p class="risk-pain-empty">Sin molestias registradas en 28 días.</p>')
   +'<p class="risk-pain-msg" id="painMsg" hidden></p></div>';
- const add=$('painAdd');if(add)add.onclick=openPainSheet;
+ const add=$('painAdd');if(add)add.onclick=()=>openPainSheet();
+ box.querySelectorAll('[data-pain-edit]').forEach(btn=>{
+  btn.onclick=()=>openPainSheet(painRecordsById[btn.dataset.painEdit]);
+ });
 }
 const PAIN_ZONE_OPTIONS=[['pie','Pie'],['tobillo','Tobillo'],['pantorrilla','Pantorrilla'],
  ['rodilla','Rodilla'],['muslo','Muslo'],['cadera','Cadera'],['gluteo','Glúteo'],
@@ -1688,6 +1713,8 @@ const PAIN_ZONE_OPTIONS=[['pie','Pie'],['tobillo','Tobillo'],['pantorrilla','Pan
 const PAIN_MOMENT_OPTIONS=[['al_levantarse','Al levantarme'],['antes','Antes de entrenar'],
  ['durante','Durante'],['despues','Después'],['en_reposo','En reposo'],['noche','Noche'],['otro','Otro']];
 let painIntensity=0;
+let painRecordsById={};
+let painEditing=null;
 function painIntensityText(v){
  return v===0?'0 · Sin molestia':v<=2?v+' · Leve':v<=4?v+' · Molestia leve'
   :v<=6?v+' · Molestia clara':v+' · Molestia alta';
@@ -1696,30 +1723,44 @@ function showPainSheet(on){
  $('painBackdrop').classList.toggle('on',on);
  $('painSheet').classList.toggle('on',on);
 }
-function openPainSheet(){
- painIntensity=0;
+function openPainSheet(record){
+ painEditing=record||null;
+ painIntensity=record?Number(record.intensity)||0:0;
  const zoneOpts=PAIN_ZONE_OPTIONS.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('');
  const momentOpts=PAIN_MOMENT_OPTIONS.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('');
  const dots=Array.from({length:11},(_,i)=>{
   const cls=i>=7?'high':i>=5?'mid':'good';
-  return '<button type="button" data-pain-intensity="'+i+'" class="'+cls+(i===0?' on':'')
-   +'" aria-pressed="'+(i===0)+'" aria-label="Intensidad '+i+'">'+i+'</button>'}).join('');
+  return '<button type="button" data-pain-intensity="'+i+'" class="'+cls+(i===painIntensity?' on':'')
+   +'" aria-pressed="'+(i===painIntensity)+'" aria-label="Intensidad '+i+'">'+i+'</button>'}).join('');
+ const todayStr=new Date().toLocaleDateString('en-CA');
  $('painSheet').innerHTML='<div class="ev-grab"></div>'
-  +'<div class="ev-head"><h2 id="painTitle">Registrar molestia</h2>'
+  +'<div class="ev-head"><h2 id="painTitle">'+(record?'Editar molestia':'Registrar molestia')+'</h2>'
   +'<button type="button" class="ghost mini-btn" id="painClose">Cerrar</button></div>'
   +'<p class="sub" style="margin:0 0 12px">Se guarda en Intervals y lo leen el panel y tu entrenador.</p>'
   +'<div class="ev-grid">'
-  +'<div class="ev-field"><label for="painZone">Zona</label><select id="painZone">'+zoneOpts+'</select></div>'
+  +'<div class="ev-field"><label for="painDate">Fecha</label>'
+  +'<input id="painDate" type="date" value="'+esc(record?record.date:todayStr)+'"></div>'
   +'<div class="ev-field"><label for="painMoment">Momento</label><select id="painMoment">'+momentOpts+'</select></div>'
+  +'<div class="ev-field full"><label for="painZone">Zona</label><select id="painZone">'+zoneOpts+'</select></div>'
   +'<div class="ev-field full" id="painFreeWrap" hidden><label for="painFreeZone">Otra zona</label>'
   +'<input id="painFreeZone" maxlength="40" placeholder="Escribe la zona"></div>'
   +'<div class="ev-field full"><label>Intensidad</label><div class="pain-intensity" id="painIntensity">'+dots+'</div>'
-  +'<p class="pain-intensity-label" id="painIntensityLabel">'+painIntensityText(0)+'</p></div>'
+  +'<p class="pain-intensity-label" id="painIntensityLabel">'+painIntensityText(painIntensity)+'</p></div>'
   +'<div class="ev-field full"><label for="painNote">Nota (opcional)</label>'
   +'<input id="painNote" maxlength="120" placeholder="Nota breve"></div>'
   +'</div><p class="ev-err" id="painErr"></p>'
-  +'<div class="ev-actions"><button type="button" class="ghost" id="painCancel">Cancelar</button>'
-  +'<button type="button" class="save" id="painSave">Guardar molestia</button></div>';
+  +'<div class="ev-actions">'
+  +(record?'<button type="button" class="ghost pain-delete-btn" id="painDelete">Borrar</button>':'')
+  +'<button type="button" class="ghost" id="painCancel">Cancelar</button>'
+  +'<button type="button" class="save" id="painSave">'+(record?'Guardar cambios':'Guardar molestia')+'</button></div>';
+ if(record){
+  const known=PAIN_ZONE_OPTIONS.some(([v])=>v===record.zone);
+  $('painZone').value=known?record.zone:'__otra';
+  $('painFreeWrap').hidden=known;
+  if(!known)$('painFreeZone').value=cap(String(record.zone_raw||record.zone).replace(/_/g,' '));
+  if(record.moment)$('painMoment').value=record.moment;
+  $('painNote').value=record.note||'';
+ }
  showPainSheet(true);
  $('painClose').onclick=()=>showPainSheet(false);
  $('painCancel').onclick=()=>showPainSheet(false);
@@ -1738,6 +1779,21 @@ function openPainSheet(){
   };
  });
  $('painSave').onclick=savePain;
+ const del=$('painDelete');if(del)del.onclick=deletePain;
+}
+async function painRequest(method,body){
+ const r=await fetch('/api/pain',{method,
+  headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},
+  body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(d.error||'No se pudo guardar la molestia.');
+ return d;
+}
+async function refreshPain(msgText){
+ showPainSheet(false);painEditing=null;
+ await loadInsights();loadRacePrep();
+ const msg=$('painMsg');
+ if(msg){msg.hidden=false;msg.textContent=msgText;}
 }
 async function savePain(){
  const err=$('painErr'),btn=$('painSave');
@@ -1746,22 +1802,34 @@ async function savePain(){
  if(zone.replace(/[^a-záéíóúñü0-9]/gi,'').length<2){
   err.textContent='Elige una zona o escribe una zona válida.';return;
  }
+ if(!$('painDate').value){err.textContent='Elige una fecha.';return;}
  err.textContent='';btn.disabled=true;btn.textContent='Guardando…';
  try{
-  const r=await fetch('/api/pain',{method:'POST',
-   headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},
-   body:JSON.stringify({zone,intensity:painIntensity,moment:$('painMoment').value,
-    note:$('painNote').value.trim()})});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(d.error||'No se pudo guardar la molestia.');
-  showPainSheet(false);
-  await loadInsights();loadRacePrep();
-  const msg=$('painMsg');
-  if(msg){msg.hidden=false;
-   msg.textContent=d.duplicate?'Ese registro ya existía hoy.':'Molestia registrada.';}
+  const body={date:$('painDate').value,zone,intensity:painIntensity,
+   moment:$('painMoment').value,note:$('painNote').value.trim()};
+  if(painEditing)body.original=painEditing;
+  const d=await painRequest(painEditing?'PUT':'POST',body);
+  await refreshPain(d.duplicate?'Ese registro ya existía.':
+   painEditing?'Molestia actualizada.':'Molestia registrada.');
  }catch(e){
   err.textContent=cap(e.message||'No se pudo guardar la molestia.');
-  btn.disabled=false;btn.textContent='Guardar molestia';
+  btn.disabled=false;btn.textContent=painEditing?'Guardar cambios':'Guardar molestia';
+ }
+}
+async function deletePain(){
+ if(!painEditing)return;
+ const when=new Date(painEditing.date+'T12:00:00')
+  .toLocaleDateString('es-ES',{day:'numeric',month:'long'});
+ if(!confirm('¿Borrar el registro de '+cap(String(painEditing.zone).replace(/_/g,' '))
+   +' del '+when+' ('+painEditing.intensity+'/10)?'))return;
+ const err=$('painErr'),btn=$('painDelete');
+ err.textContent='';btn.disabled=true;btn.textContent='Borrando…';
+ try{
+  await painRequest('DELETE',{original:painEditing});
+  await refreshPain('Registro borrado.');
+ }catch(e){
+  err.textContent=cap(e.message||'No se pudo borrar el registro.');
+  btn.disabled=false;btn.textContent='Borrar';
  }
 }
 $('painBackdrop').onclick=()=>showPainSheet(false);

@@ -239,6 +239,17 @@ check(html.includes('id="painSheet"') && html.includes("function openPainSheet")
 check(html.includes("'/api/pain'") && html.includes("Otra zona (escribir)"),
   "La hoja debe guardar vía /api/pain y permitir zona libre acotada");
 
+// v7.71: histórico editable por molestia (una fila por registro, botón
+// Editar compacto que no empuja el texto fuera de la tarjeta).
+check(html.includes(".pain-record{display:flex;align-items:center;gap:8px")
+  && html.includes(".pain-record-main{flex:1;min-width:0")
+  && html.includes(".pain-edit-btn{min-height:36px"),
+  "Cada registro de molestia debe ser una fila flexible con botón Editar");
+check(html.includes("data-pain-edit") && html.includes("Editar molestia")
+  && html.includes("Guardar cambios") && html.includes("painDelete")
+  && html.includes("¿Borrar el registro de"),
+  "Falta edición/borrado de registros de molestias con confirmación");
+
 // v7.48: configuración de tarjetas en Hoy (mostrar/ocultar y reordenar
 // bloques y métricas, hero siempre visible) y perfil por secciones sin
 // datos leídos de Intervals.

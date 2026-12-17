@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.70.0");
+  assert.equal(h.version, "7.71.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1764,7 +1764,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.70.0");
+  assert.equal(health.version, "7.71.0");
   mock.state.fail.length = 0;
 });
 
@@ -1947,7 +1947,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.70.0");
+    assert.equal(health.version, "7.71.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2667,4 +2667,68 @@ test("v7.70: la foto [pred] de hoy se corrige y la gráfica iguala la tarjeta", 
       ins2.predictions.map(p => p.secs), "segunda carga: gráfica = tarjeta");
     assert.equal(predPuts(), 1, "segunda carga sin reescribir la foto");
   } finally { await mockP.close(); }
+});
+
+test("v7.71: alias de molestia fusionados, edición/borrado y notas del entrenador", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  // Dos formas de nombrar lo mismo en días distintos + una nota previa que
+  // debe conservarse al editar/borrar.
+  const wOld = mock.state.wellness.find(w => w.id === day(-3));
+  wOld.comments = [wOld.comments, "[pain] zone=tibial intensity=4 moment=despues note=\"Primera forma\""]
+    .filter(Boolean).join("\n");
+  const wNew = mock.state.wellness.find(w => w.id === day(-1));
+  wNew.comments = [wNew.comments,
+    "[pain] zone=tibial_anterior_izquierdo intensity=2 moment=al_levantarse note=\"Segunda forma\""]
+    .filter(Boolean).join("\n");
+
+  const ins = await (await fetch(`${base}/api/insights`, { headers: auth })).json();
+  const tibial = ins.risk_panel.pain_zones.filter(z => z.zone.includes("tibial"));
+  assert.equal(tibial.length, 1, "una sola molestia tibial, no dos filas");
+  assert.equal(tibial[0].zone, "tibial_anterior");
+  assert.equal(tibial[0].count, 2, "histórico completo conservado");
+  assert.deepEqual(tibial[0].records.map(r => r.intensity), [4, 2]);
+  assert.ok(tibial[0].aliases.includes("tibial_anterior_izquierdo"));
+
+  // Editar el registro antiguo: cambia intensidad/nota y se mueve de fecha.
+  const original = tibial[0].records[0];
+  const editRes = await fetch(`${base}/api/pain`, { method: "PUT", headers: auth,
+    body: JSON.stringify({ original, date: day(-2), zone: "Tibial anterior",
+      intensity: 1, moment: "en_reposo", note: "Editado desde la app" }) });
+  assert.equal(editRes.status, 200, await editRes.clone().text());
+  assert.ok(!wOld.comments.includes("zone=tibial intensity=4"), "línea antigua retirada");
+  const wMoved = mock.state.wellness.find(w => w.id === day(-2));
+  assert.match(wMoved.comments,
+    /\[pain\] zone=tibial_anterior intensity=1 moment=en_reposo note="Editado desde la app"/);
+  const ins2 = await (await fetch(`${base}/api/insights`, { headers: auth })).json();
+  const tibial2 = ins2.risk_panel.pain_zones.filter(z => z.zone.includes("tibial"));
+  assert.equal(tibial2.length, 1);
+  assert.deepEqual(tibial2[0].records.map(r => [r.date, r.intensity]),
+    [[day(-2), 1], [day(-1), 2]], "lectura tras editar");
+
+  // Borrar el otro registro; el resto de comentarios del día se conserva.
+  const toDelete = tibial2[0].records.find(r => r.date === day(-1));
+  const delRes = await fetch(`${base}/api/pain`, { method: "DELETE", headers: auth,
+    body: JSON.stringify({ original: toDelete }) });
+  assert.equal(delRes.status, 200, await delRes.clone().text());
+  assert.ok(!wNew.comments.includes("tibial_anterior_izquierdo"), "registro borrado");
+  assert.ok(wNew.comments.includes("Nota previa de ejemplo"), "resto conservado");
+  const staleRes = await fetch(`${base}/api/pain`, { method: "DELETE", headers: auth,
+    body: JSON.stringify({ original: toDelete }) });
+  assert.equal(staleRes.status, 404, "borrar dos veces no toca nada más");
+
+  // Nota de entreno con molestia: visible para el entrenador en
+  // get_injury_risk junto al registro, sin peticiones nuevas de detalle.
+  const upd = await callTool("update_activity",
+    { activity_id: "swim1", append_note: "Tibial sin molestia al salir" });
+  assert.match(upd.text, /✅|actualizada/i);
+  const risk = await callTool("get_injury_risk", { days: 28 });
+  assert.match(risk.text, /NOTAS DE ENTRENOS RECIENTES SOBRE MOLESTIAS/);
+  assert.match(risk.text, /Tibial sin molestia al salir/);
+  assert.match(risk.text, /tibial_anterior: 1 registro/);
+  assert.match(risk.text, /Editado desde la app/);
+
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ["data-pain-edit", "Editar molestia", "Guardar cambios",
+    "painDelete", "¿Borrar el registro de", "painRequest(painEditing?'PUT':'POST'"])
+    assert.ok(page.includes(needle), `falta ${needle} en la app`);
 });
