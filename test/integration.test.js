@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.73.0");
+  assert.equal(h.version, "7.74.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1769,7 +1769,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.73.0");
+  assert.equal(health.version, "7.74.0");
   mock.state.fail.length = 0;
 });
 
@@ -1952,7 +1952,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.73.0");
+    assert.equal(health.version, "7.74.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2786,4 +2786,108 @@ test("v7.72: lesiones fuera del perfil, solo registro de molestias", async () =>
   assert.ok(page.includes("Protocolos y límites"), "sección renombrada en Perfil");
   assert.ok(!page.includes("Lesiones, historial y molestias a vigilar"),
     "sin campo de lesiones en la pestaña Perfil");
+});
+
+test("v7.74: sesión movida al día siguiente cuenta modificada sin robar actividades", async () => {
+  const state = createState();
+  state.activities = []; state.events = [];
+  const monday = (ds) => { const d = new Date(`${ds}T12:00:00Z`);
+    const dow = d.getUTCDay(); d.setUTCDate(d.getUTCDate() + (dow === 0 ? -6 : 1 - dow));
+    return d.toISOString().split("T")[0]; };
+  const add = (ds, n) => { const d = new Date(`${ds}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n); return d.toISOString().split("T")[0]; };
+  const mon = monday(day(0));
+  const act = (id, date) => state.activities.push({
+    id, name: "Fuerza de ejemplo", type: "WeightTraining",
+    start_date_local: `${date}T18:00:00`, distance: 0,
+    moving_time: 2700, elapsed_time: 2700, average_speed: 0,
+    average_heartrate: 110, icu_training_load: 40, _segments: [] });
+  const ev = (id, date) => state.events.push({
+    id, name: "Fuerza de ejemplo", type: "WeightTraining", category: "WORKOUT",
+    start_date_local: `${date}T19:00:00`, description: "",
+    moving_time: 2700, distance: null, load: 40, icu_training_load: 40 });
+  // Movida: planificada el martes pasado, hecha el miércoles sin evento.
+  ev("mov-p1", add(mon, -6)); act("mov-a1", add(mon, -5));
+  // Sin robo: la actividad del día siguiente cubre su propia sesión y la
+  // del día anterior queda saltada.
+  ev("mov-p2", add(mon, -13)); ev("mov-p3", add(mon, -12)); act("mov-a2", add(mon, -12));
+  // Dos días de desplazamiento no vale: saltada.
+  ev("mov-p4", add(mon, -20)); act("mov-a3", add(mon, -18));
+  const mockX = await startMock(state);
+  const port = await freePort();
+  const childX = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+      INTERVALS_API_KEY: "test-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mockX.url, INTERVALS_TIMEOUT_MS: "400",
+      INTERVALS_MIN_GAP_MS: "0", INTERVALS_SOFT_START_MS: "0",
+      MCP_AUTH_TOKEN: TOKEN },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  try {
+    const baseX = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+    const ins = await (await fetch(`${baseX}/api/insights`, auth)).json();
+    const ad = ins.adherence;
+    const sessions = ad.weeks.flatMap(w => w.sessions);
+    const byDate = (ds) => sessions.find(s => s.date === ds);
+    const moved = byDate(add(mon, -6));
+    assert.equal(moved.status, "modificada", "movida al día siguiente = modificada");
+    assert.equal(moved.moved, true);
+    assert.equal(moved.done_date, add(mon, -5));
+    assert.equal(moved.note, "Movida al día siguiente");
+    assert.equal(byDate(add(mon, -13)).status, "saltada",
+      "la actividad de mañana no se roba de su propia sesión");
+    assert.equal(byDate(add(mon, -12)).status, "cumplida");
+    assert.equal(byDate(add(mon, -20)).status, "saltada",
+      "dos días de desplazamiento no empareja");
+    assert.equal(ad.summary.planned, 4);
+    assert.equal(ad.summary.done, 1);
+    assert.equal(ad.summary.modified, 1);
+    assert.equal(ad.summary.missed, 2);
+    assert.equal(ad.summary.moved, 1);
+    assert.equal(ad.summary.adherence_pct, 50,
+      "la movida suma como modificada en el porcentaje");
+
+    // La herramienta del entrenador dice lo mismo, con la nota visible.
+    let sid = null, rid = 0;
+    const rpcX = async (method, params = {}) => {
+      const res = await fetch(`${baseX}/mcp/${TOKEN}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          ...(sid ? { "mcp-session-id": sid } : {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++rid, method, params }),
+      });
+      sid = res.headers.get("mcp-session-id") || sid;
+      const text = await res.text();
+      const line = text.split("\n").find(l => l.startsWith("data:"));
+      return line ? JSON.parse(line.slice(5)) : JSON.parse(text);
+    };
+    await rpcX("initialize", { protocolVersion: "2025-03-26", capabilities: {},
+      clientInfo: { name: "integration-test", version: "1.0.0" } });
+    await fetch(`${baseX}/mcp/${TOKEN}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream", "mcp-session-id": sid },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    });
+    const body = await rpcX("tools/call",
+      { name: "get_consistency_report", arguments: { weeks: 8 } });
+    const text = body.result.content.map(c => c.text || "").join("\n");
+    assert.match(text, /Movidas al día siguiente: 1/);
+    assert.match(text, new RegExp(`hecha el ${add(mon, -5)}`));
+    assert.match(text, /"moved":1/);
+    assert.match(text, /"note":"Movida al día siguiente"/);
+  } finally { childX.kill(); await mockX.close(); }
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  assert.ok(html.includes("x.note") && html.includes("adh-name"),
+    "la tarjeta muestra la nota de la sesión movida");
+  assert.ok(html.includes("hecha al día siguiente (movida)"),
+    "la ayuda de adherencia explica la sesión movida");
 });
