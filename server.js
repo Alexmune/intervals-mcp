@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.71.0";
+const VERSION    = "7.72.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -4455,7 +4455,7 @@ function createServer() {
 
 
   srv.tool("get_app_profile",
-    "Read the complete athlete profile the user maintains in the training app, classified by sections (basic data, physiology and thresholds, goals and races, availability and typical week, injuries and protocols, nutrition and hydration, sleep and recovery, gear, preferences and coach notes). This profile is the source of truth for athlete data and is maintained only as app inputs, never read from Intervals: if it contradicts coach instructions or memory files, the app profile wins. Call it whenever you need athlete data instead of relying on older instructions; empty fields come back marked as not filled in, so never invent them.",
+    "Read the complete athlete profile the user maintains in the training app, classified by sections (basic data, physiology and thresholds, goals and races, availability and typical week, protocols and limits, nutrition and hydration, sleep and recovery, gear, preferences and coach notes). This profile is the source of truth for athlete data and is maintained only as app inputs, never read from Intervals: if it contradicts coach instructions or memory files, the app profile wins. Call it whenever you need athlete data instead of relying on older instructions; empty fields come back marked as not filled in, so never invent them. Injuries and discomfort are not profile data: they live only in the editable discomfort registry, read with get_injury_risk and written with log_pain.",
     {},
     async () => {
       try {
@@ -4469,7 +4469,7 @@ function createServer() {
   );
 
   srv.tool("update_app_profile",
-    "Update specific fields of the athlete profile maintained in the training app (the source of truth for athlete data). Pass only the fields to change in `fields`, keyed by profile field key (nombre, peso_kg, fc_max, lthr, cs, objetivos_temporada, marcas_personales, semana_tipo, lesiones, protocolos, limites, nutricion_carrera, nutricion_diaria, objetivo_sueno, protocolos_sueno, zapatillas, material_carrera, preferencias_entrenamiento, notas, etc.; call get_app_profile first to see current values and labels). Each value replaces that field's complete text, so to edit one sentence, read the field, send the full new text of that field without the sentence, and leave every other field untouched. Fields not passed are preserved. Empty text clears a field. Unknown keys are rejected. Use this whenever the athlete asks to add, change or remove something in his profile; never tell him to edit it by hand in the app. The result is read back and confirmed field by field.",
+    "Update specific fields of the athlete profile maintained in the training app (the source of truth for athlete data). Pass only the fields to change in `fields`, keyed by profile field key (nombre, peso_kg, fc_max, lthr, cs, objetivos_temporada, marcas_personales, semana_tipo, protocolos, limites, nutricion_carrera, nutricion_diaria, objetivo_sueno, protocolos_sueno, zapatillas, material_carrera, preferencias_entrenamiento, notas, etc.; call get_app_profile first to see current values and labels). Each value replaces that field's complete text, so to edit one sentence, read the field, send the full new text of that field without the sentence, and leave every other field untouched. Fields not passed are preserved. Empty text clears a field. Unknown keys are rejected. Injuries/discomfort are not profile fields: never write them here, register them with log_pain instead. Use this whenever the athlete asks to add, change or remove something in his profile; never tell him to edit it by hand in the app. The result is read back and confirmed field by field.",
     {
       fields: z.record(z.string(), z.string()).describe("Campos del perfil a actualizar: clave del campo -> texto nuevo completo de ese campo. Solo los campos que cambian; el resto se conserva."),
     },
@@ -5169,8 +5169,9 @@ const PROFILE_SECTIONS = [
     ["semana_tipo", "Disponibilidad y semana tipo", "textarea"],
     ["entorno", "Entorno e instalaciones", "textarea"],
   ]],
-  ["lesiones", "Lesiones y protocolos", [
-    ["lesiones", "Lesiones, historial y molestias a vigilar", "textarea"],
+  // v7.72.0: sin campo de lesiones. Las lesiones/molestias viven solo en
+  // el registro editable ([pain]); el id de sección se conserva estable.
+  ["lesiones", "Protocolos y límites", [
     ["protocolos", "Protocolos y prevención", "textarea"],
     ["limites", "Límites, señales de aviso y precauciones", "textarea"],
   ]],
@@ -5201,7 +5202,9 @@ const PROFILE_LEGACY_MERGE = {
   prioridades: "objetivos_temporada", marcas_objetivo: "marcas_personales",
   disponibilidad: "semana_tipo", horas_semanales: "semana_tipo",
   dias_entreno: "semana_tipo", horarios: "semana_tipo",
-  historial_salud: "lesiones", molestias_habituales: "lesiones",
+  // v7.72.0: lesiones y sus claves antiguas se retiran sin migrar al
+  // perfil; el registro de molestias es la única fuente.
+  lesiones: null, historial_salud: null, molestias_habituales: null,
   prevencion_fuerza: "protocolos",
   geles: "nutricion_carrera", sal_electrolitos: "nutricion_carrera",
   hidratacion: "nutricion_carrera", cafeina: "nutricion_carrera",
@@ -5274,10 +5277,11 @@ function validateProfileInput(input) {
       clean[k] = value && clean[k] ? mergeProfileText(value, clean[k]) : value;
     else if (PROFILE_LEGACY_MERGE[k] && value)
       clean[PROFILE_LEGACY_MERGE[k]] = mergeProfileText(clean[PROFILE_LEGACY_MERGE[k]], value);
-    // vo2max/hrv_baseline antiguos se descartan: vienen de Garmin.
+    // vo2max/hrv_baseline antiguos se descartan (vienen de Garmin) y
+    // lesiones también: vive en el registro de molestias, no en el perfil.
   }
   if (!Object.keys(clean).length)
-    return { error: "No hay ningún campo que guardar. VO2máx y HRV basal se obtienen de Garmin, no se teclean." };
+    return { error: "No hay ningún campo que guardar. VO2máx y HRV basal se obtienen de Garmin y las lesiones/molestias viven en el registro de molestias, no en el perfil." };
   if (total > PROFILE_MAX_TOTAL_CHARS)
     return { error: `El perfil supera los ${PROFILE_MAX_TOTAL_CHARS} caracteres en total; resume los campos más largos.` };
   return { clean };
@@ -6844,11 +6848,11 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     "6. Consistencia con la app: las cifras de la app y las de tus herramientas salen del mismo cálculo. Predicciones solo de get_race_prediction; semáforo, Body Battery, sueño, HRV, FC en reposo, CTL/ATL/TSB, frescura y km de la semana, de get_daily_briefing; mejores marcas de get_best_efforts; adherencia y zonas de get_consistency_report; carga y riesgo de get_injury_risk; histórico de get_race_prep_history; detalle de sesión de get_post_workout_report. Si el atleta cita una cifra de la app distinta de la tuya, consulta la herramienta en este turno y quédate con su valor, sin discutir de memoria.",
     "7. Cifras de la app sin herramienta directa: la deuda de sueño usa un objetivo editable guardado en el dispositivo (defecto 8 h/noche) que no ves; no la inventes ni la calcules con otro objetivo sin decirlo: pide el objetivo o calcula desde get_wellness declarando el objetivo usado. La cuenta atrás sale del bloque «Cuenta atrás de objetivos» si está; si no está, consúltala con get_events y el perfil antes de dar días. El anillo «Preparación» sin Garmin es una puntuación propia de la app que el briefing te da; nunca la llames Body Battery ni readiness de Garmin. HRV de hoy y su media de 30 días son de intervals; el baseline y estado de Garmin son otra cifra y se etiquetan como Garmin. La puntuación de sueño de la app es la de Garmin; el score de get_wellness es el de intervals.",
     "8. Alcance estricto: responde solo a lo que el atleta pregunta en este mensaje. No añadas el informe de hoy, predicciones ni secciones ya dichas en la conversación si no las pide ahora, aunque el contexto inyectado (perfil, histórico, adherencia, cuenta atrás) las contenga: ese contexto es referencia, no el guion de la respuesta. No llames get_daily_briefing ni get_race_prediction salvo petición expresa de informe/predicciones o que sea imprescindible para responder lo preguntado. Un saludo a secas sí es petición del informe del día; saludo con pregunta concreta, solo la pregunta. No corrijas cifras anteriores salvo error real comprobado con la herramienta en este turno.",
-    "9. Lesiones y molestias, una sola verdad: el estado sale de get_injury_risk, que cruza el registro editable de molestias de la app ([pain], zonas canónicas: tibial = tibial anterior, una sola molestia con su histórico), las notas y el diario de los entrenos recientes y el perfil. Si el atleta te cuenta en el chat una molestia nueva o un cambio (incluido que está a 0), regístralo en ese mismo turno con log_pain usando la zona e intensidad que él dé; si no da intensidad, pregúntasela en una frase y no la inventes ni registres sin ella. Si una nota de entreno y el registro difieren, manda la fecha más reciente y dilo con su fecha y fuente. Nunca des por resuelta una molestia solo porque no haya registro reciente.",
+    "9. Lesiones y molestias, una sola verdad: el estado sale de get_injury_risk, que cruza el registro editable de molestias de la app ([pain], zonas canónicas: tibial = tibial anterior, una sola molestia con su histórico), las notas y el diario de los entrenos recientes y lo que el atleta te cuenta en el chat, nunca del perfil: el perfil no tiene campo de lesiones y no debes buscarlo ni escribirlo ahí con update_app_profile. Si el atleta te cuenta en el chat una molestia nueva o un cambio (incluido que está a 0), regístralo en ese mismo turno con log_pain usando la zona e intensidad que él dé; si no da intensidad, pregúntasela en una frase y no la inventes ni registres sin ella. Si pide cambiar algo de lesiones o molestias, se registra en el registro con log_pain, no en el perfil. Si una nota de entreno y el registro difieren, manda la fecha más reciente y dilo con su fecha y fuente. Nunca des por resuelta una molestia solo porque no haya registro reciente.",
     "10. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
-    "El perfil del atleta de la app, que recibes en cada conversación clasificado por secciones, es la fuente de verdad para todos sus datos (datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, lesiones y protocolos, nutrición e hidratación, sueño y recuperación, material y preferencias). Esos datos se mantienen solo como inputs de la app, nunca desde Intervals. Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
+    "El perfil del atleta de la app, que recibes en cada conversación clasificado por secciones, es la fuente de verdad para todos sus datos (datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, protocolos y límites, nutrición e hidratación, sueño y recuperación, material y preferencias). Esos datos se mantienen solo como inputs de la app, nunca desde Intervals. Las lesiones y molestias no están en el perfil: su única fuente es el registro editable de molestias, cruzado con notas de entrenos y feedback del chat. Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
     "Si el perfil está vacío o le faltan datos que necesitas, dilo y sugiere rellenarlo en la pestaña Perfil de la app; no inventes esos datos.",
-    "Puedes editar el perfil tú mismo con update_app_profile: si el atleta pide añadir, cambiar o borrar algo del perfil (una frase, un objetivo, un protocolo), lee el campo actual, manda el texto nuevo completo de ese campo y confirma el cambio verificado. Nunca le digas que no puedes editar el perfil ni le mandes a hacerlo a mano en la pestaña Perfil; esa pestaña es para cuando él quiera editarlo directamente.",
+    "Puedes editar el perfil tú mismo con update_app_profile: si el atleta pide añadir, cambiar o borrar algo del perfil (una frase, un objetivo, un protocolo), lee el campo actual, manda el texto nuevo completo de ese campo y confirma el cambio verificado. Nunca le digas que no puedes editar el perfil ni le mandes a hacerlo a mano en la pestaña Perfil; esa pestaña es para cuando él quiera editarlo directamente. Excepción: lesiones y molestias no van al perfil; se registran con log_pain.",
     "Si los archivos de contexto del atleta fijan reglas (formato de entrenos, protocolos, objetivos), síguelas al pie de la letra salvo que contradigan el perfil de la app.",
     "Si el atleta adjunta fotos (comida, material, una molestia, una captura), analízalas y responde sobre lo que se ve en ellas.",
     "Tienes el histórico de preparación de su carrera pasada principal (volumen semanal, tiradas largas, semana pico, taper, resultado y sus notas) en el contexto y la herramienta get_race_prep_history para el detalle. Tenlo en cuenta al planificar el running, especialmente en preparación de maratón: compara la progresión actual con aquella antes de proponer cargas.",
@@ -6862,7 +6866,7 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
   const { lines, filled } = formatAppProfile(profile, garmin);
   const profileText = filled
     ? `\n# Perfil del atleta (app, fuente de verdad)\n${lines.join("\n")}`
-    : "\n# Perfil del atleta (app, fuente de verdad)\nVacío todavía: no inventes peso, umbrales, objetivos ni lesiones; sugiere rellenarlo en la pestaña Perfil.";
+    : "\n# Perfil del atleta (app, fuente de verdad)\nVacío todavía: no inventes peso, umbrales ni objetivos; sugiere rellenarlo en la pestaña Perfil. Las lesiones se consultan en el registro de molestias, no en el perfil.";
   const prefetchText = (prefetched || []).map(p => {
     const hora = new Intl.DateTimeFormat("es-ES", { timeZone: TZ, hour: "2-digit", minute: "2-digit" })
       .format(new Date(p.at));
