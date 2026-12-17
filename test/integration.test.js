@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.71.0");
+  assert.equal(h.version, "7.72.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -540,7 +540,9 @@ test("perfil editable: se guarda, se lee por API y por la herramienta MCP", asyn
   assert.match(tool.text, /FC máxima \(ppm\): 190/);
   assert.match(tool.text, /LTHR \(ppm\): 170/);
   assert.match(tool.text, /Velocidad crítica \(ritmo\): 4:10\/km/);
-  assert.match(tool.text, /Lesiones, historial y molestias a vigilar: \(sin rellenar\)/);
+  assert.doesNotMatch(tool.text, /Lesiones, historial y molestias a vigilar/,
+    "sin campo de lesiones en el perfil: vive en el registro de molestias");
+  assert.match(tool.text, /Protocolos y prevención: \(sin rellenar\)/);
 });
 
 test("insights: predicciones 5K/10K/media/maratón y marcas", async () => {
@@ -862,7 +864,9 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
     assert.match(systemText, /Perfil del atleta \(app, fuente de verdad\)/);
     assert.match(systemText, /Peso \(kg\) y rango habitual: 70/);
     assert.match(systemText, /FC máxima \(ppm\): 190/);
-    assert.match(systemText, /Molestia genérica de ejemplo/);
+    assert.doesNotMatch(systemText, /Molestia genérica de ejemplo/,
+      "el campo lesiones antiguo no entra en el contexto del entrenador");
+    assert.match(systemText, /nunca del perfil: el perfil no tiene campo de lesiones/);
     assert.match(systemText, /manda el perfil de la app/);
     // El resultado de la herramienta llegó de vuelta al modelo
     assert.match(JSON.stringify(anthropicRequests[1].messages), /SEMÁFORO/);
@@ -1323,7 +1327,8 @@ test("v7.48: perfil por secciones, importación en bloque y tarjetas de Hoy", as
   const before = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
   assert.ok(Array.isArray(before.sections) && before.sections.length >= 8);
   const keys = before.sections.flatMap(sec => sec.fields.map(f => f.key));
-  for (const k of ["peso_kg", "fc_max", "objetivos_temporada", "lesiones",
+  assert.ok(!keys.includes("lesiones"), "lesiones ya no es campo del perfil");
+  for (const k of ["peso_kg", "fc_max", "objetivos_temporada", "protocolos",
     "notas", "zonas_ritmo", "nutricion_carrera",
     "objetivo_sueno", "zapatillas", "semana_tipo"])
     assert.ok(keys.includes(k), `falta el campo ${k} en las secciones del perfil`);
@@ -1764,7 +1769,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.71.0");
+  assert.equal(health.version, "7.72.0");
   mock.state.fail.length = 0;
 });
 
@@ -1947,7 +1952,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.71.0");
+    assert.equal(health.version, "7.72.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2573,12 +2578,12 @@ test("v7.69: el entrenador edita el perfil y las notas se ven en el detalle", as
   // Editar una frase dentro de un campo sin tocar el resto.
   const before = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
   const upd = await callTool("update_app_profile", { fields: {
-    lesiones: "Molestia de ejemplo en recuperación.\nProtocolo de ejemplo vigente." } });
+    protocolos: "Trabajo de ejemplo en curso.\nProtocolo de ejemplo vigente." } });
   assert.match(upd.text, /Perfil actualizado y verificado/);
-  assert.match(upd.text, /Lesiones, historial y molestias a vigilar/);
+  assert.match(upd.text, /Protocolos y prevención/);
   const after = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
-  assert.equal(after.profile.lesiones,
-    "Molestia de ejemplo en recuperación.\nProtocolo de ejemplo vigente.");
+  assert.equal(after.profile.protocolos,
+    "Trabajo de ejemplo en curso.\nProtocolo de ejemplo vigente.");
   assert.equal(after.profile.objetivos_temporada, before.profile.objetivos_temporada,
     "editar un campo conserva los demás");
   const tool = await callTool("get_app_profile");
@@ -2588,7 +2593,7 @@ test("v7.69: el entrenador edita el perfil y las notas se ven en el detalle", as
   const bad = await callTool("update_app_profile", { fields: { campo_inventado: "x" } });
   assert.match(bad.text, /Campos no reconocidos/);
   const still = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
-  assert.equal(still.profile.lesiones, after.profile.lesiones);
+  assert.equal(still.profile.protocolos, after.profile.protocolos);
 
   // Notas: la descripción (donde escribe update_activity) y el diario
   // post-entreno salen separados en el detalle; sin notas, null.
@@ -2731,4 +2736,51 @@ test("v7.71: alias de molestia fusionados, edición/borrado y notas del entrenad
   for (const needle of ["data-pain-edit", "Editar molestia", "Guardar cambios",
     "painDelete", "¿Borrar el registro de", "painRequest(painEditing?'PUT':'POST'"])
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
+});
+
+test("v7.72: lesiones fuera del perfil, solo registro de molestias", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  // Perfil antiguo guardado con el campo lesiones y claves viejas: se
+  // ignora sin romper y no se vuelve a guardar al escribir otro campo.
+  let w = mock.state.wellness.find(x => x.id === "2000-01-01");
+  if (!w) { w = { id: "2000-01-01" }; mock.state.wellness.push(w); }
+  w.comments = "[profile] " + JSON.stringify({ peso_kg: "70",
+    lesiones: "Historial genérico de ejemplo",
+    historial_salud: "Otro historial genérico",
+    protocolos: "Protocolo genérico" });
+  const upd = await callTool("update_app_profile",
+    { fields: { protocolos: "Protocolo genérico actualizado" } });
+  assert.match(upd.text, /Perfil actualizado y verificado/);
+  assert.ok(!w.comments.includes("Historial genérico"),
+    "el contenido antiguo de lesiones no se vuelve a guardar");
+  assert.ok(!w.comments.includes("lesiones"), "sin clave lesiones guardada");
+  const prof = await (await fetch(`${base}/api/profile`, { headers: auth })).json();
+  assert.equal(prof.profile.lesiones, undefined);
+  assert.equal(prof.profile.peso_kg, "70", "el resto del perfil se conserva");
+  assert.ok(!prof.sections.flatMap(sec => sec.fields.map(f => f.key)).includes("lesiones"),
+    "las secciones ya no traen el campo lesiones");
+
+  // Importar lesiones o sus claves antiguas se descarta sin romper; el
+  // resto de la importación sí entra.
+  const imp = await fetch(`${base}/api/profile/import`, { method: "POST", headers: auth,
+    body: JSON.stringify({ profile: { lesiones: "Historial genérico importado",
+      molestias_habituales: "Molestia genérica importada",
+      limites: "Límite genérico de ejemplo" } }) });
+  assert.equal(imp.status, 200);
+  const impData = await imp.json();
+  assert.deepEqual(impData.updated, ["limites"]);
+  assert.equal(impData.profile.lesiones, undefined);
+
+  // El entrenador no puede escribir lesiones en el perfil: al registro.
+  const bad = await callTool("update_app_profile",
+    { fields: { lesiones: "Historial genérico nuevo" } });
+  assert.match(bad.text, /registro de molestias/);
+  const tool = await callTool("get_app_profile");
+  assert.doesNotMatch(tool.text, /Lesiones, historial|Historial genérico/);
+  assert.match(tool.text, /Protocolos y prevención: Protocolo genérico actualizado/);
+
+  const page = await (await fetch(`${base}/app`)).text();
+  assert.ok(page.includes("Protocolos y límites"), "sección renombrada en Perfil");
+  assert.ok(!page.includes("Lesiones, historial y molestias a vigilar"),
+    "sin campo de lesiones en la pestaña Perfil");
 });

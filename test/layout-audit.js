@@ -268,7 +268,7 @@ check(html.includes("PROFILE_SECTIONS") && html.includes("profile-section")
   && html.includes("profile-form-section"),
   "El perfil debe presentarse y editarse por secciones");
 for (const title of ["Datos básicos", "Fisiología y umbrales", "Objetivos y carreras",
-  "Disponibilidad y semana tipo", "Lesiones y protocolos", "Nutrición e hidratación",
+  "Disponibilidad y semana tipo", "Protocolos y límites", "Nutrición e hidratación",
   "Sueño y recuperación", "Material", "Preferencias y entrenador"])
   check(html.includes(title), `Falta la sección del perfil: ${title}`);
 check(!html.includes("intervalsProfile") && !html.includes("(Intervals)"),
