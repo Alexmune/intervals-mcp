@@ -74,6 +74,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.71.0
+
+- **Una molestia, una fila**: las zonas se guardan y agrupan con nombre canónico, así «tibial», «tibial anterior», «tibial anterior izquierdo» y «espinilla» son la misma molestia con su histórico completo, no filas duplicadas en el panel. Alias genéricos equivalentes para aquiles, fascia plantar, pantorrilla, isquiotibiales, cuádriceps, glúteo y espalda baja; el lado se conserva en cada registro.
+- **Registros de molestias editables en la app**: cada molestia muestra su histórico (fecha, intensidad, momento y nota) con botón «Editar» por registro. La hoja permite cambiar fecha, zona, intensidad, momento y nota, y borrar con confirmación. Todo se guarda en la misma línea `[pain]` del comentario wellness, conservando el resto de comentarios del día, y lo leen igual panel, briefing y entrenador.
+- **El entrenador cruza registro, notas y chat**: `get_injury_risk` devuelve además las menciones de molestias en notas y diario (`[diario]`) de los entrenos recientes, sin peticiones extra, con fecha y fuente; manda la fuente más reciente si difieren. Ante un mensaje sobre molestias/lesiones el servidor inyecta esa consulta, y el prompt ordena registrar con `log_pain` cualquier cambio que el atleta cuente en el chat (con la intensidad que él dé, sin inventarla), para que quede una sola verdad editable en la app.
+
 ## Novedades v7.70.0
 
 - **La gráfica de predicciones coincide con la tarjeta**: el punto del día actual en «Evolución de predicciones» es siempre la predicción unificada de la tarjeta de Hoy y del entrenador. Si la foto diaria `[pred]` de hoy se escribió con valores distintos (p. ej. antes de un cambio de modelo), se reescribe esa línea una sola vez conservando el resto de comentarios; si ya coincide no se escribe nada, y los días pasados quedan como histórico sin tocar. Sin señal no se pisa una foto buena con huecos.
