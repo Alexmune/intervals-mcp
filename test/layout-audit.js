@@ -379,8 +379,13 @@ check(html.includes('data-chart-id="adherencia"') && html.includes("'adherencia'
   "Adherencia debe ser tarjeta configurable de Gráficas con ayuda y render");
 check(/\.adh-bar\{[^}]*gap:0/.test(html),
   "Las barras de adherencia no deben llevar gap entre segmentos");
-check(/\.adh-sess span:first-child\{[^}]*text-overflow:ellipsis/.test(html),
+check(/\.adh-name i\{[^}]*text-overflow:ellipsis/.test(html)
+  && /\.adh-name\{[^}]*min-width:0/.test(html),
   "El detalle de adherencia debe truncar nombres largos sin desbordar");
+// v7.74: nota de sesión movida visible bajo el nombre, sin solapar estado.
+check(html.includes("x.note") && html.includes("adh-name")
+  && html.includes("hecha al día siguiente (movida)"),
+  "La sesión movida al día siguiente debe mostrar su nota en la tarjeta");
 check(!html.includes('data-chart-id="sueno"') && !html.includes('id="sleepCh"')
   && html.includes('data-chart-id="hrv-sueno"')
   && html.includes('data-chart-id="deuda-sueno"')

@@ -189,8 +189,10 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 .adh-x span{flex:1;text-align:center;font-size:10.5px;color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap}
 .adh-detail{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:16px;background:#ffffff05}
 .adh-detail h4{margin:0 0 8px;font-size:14px}
-.adh-sess{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:13px;min-width:0}
-.adh-sess span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adh-sess{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:4px 0;font-size:13px;min-width:0}
+.adh-name{display:flex;flex-direction:column;min-width:0}
+.adh-name i{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adh-name small{color:var(--mut);font-size:11px}
 .adh-sess b{white-space:nowrap;font-variant-numeric:tabular-nums}
 .metric{border-top:3px solid var(--line2)}
 @media(max-width:640px){
@@ -923,7 +925,7 @@ const HELP={
  'historico':['Histórico de preparación','<p>Cómo preparaste una carrera pasada: volumen semanal, tiradas largas, sesiones de calidad, semana pico, taper y resultado, calculado desde tus entrenamientos.</p><ul><li><b>Qué mirar:</b> la progresión de km por semana y la semana pico frente a tu preparación actual.</li><li><b>Notas:</b> apunta qué funcionó; tu entrenador las lee y las tiene en cuenta al planificar, sobre todo en bloque de maratón.</li></ul>'],
  'objetivos':['Cuenta atrás de objetivos','<p>Solo el nombre de cada carrera u objetivo y cuánto falta, desde tu perfil y las carreras del calendario.</p><ul><li><b>Qué mirar:</b> si un objetivo no aparece, añade su fecha en tu perfil o crea la carrera en el calendario.</li></ul>'],
  'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza carga, descanso y molestias registradas. No diagnostica: sirve para decidir si conviene vigilar o suavizar.</p><ul><li><b>Puntos de factores:</b> suma de señales; 0 sin factores, menos de 1,5 factores leves, de 1,5 a menos de 3 ámbar y 3 o más rojo.</li><li><b>Monotonía:</b> variedad de la carga diaria. Hasta 1,5 bien; 1,5–2 atención; más de 2 alto, faltan días fáciles reales.</li><li><b>Tensión:</b> carga de 7 días × monotonía. No tiene un límite universal: se interpreta frente a tu semana anterior; subir más del 30 % suma riesgo.</li><li><b>Carga 7 días:</b> suma de carga de la semana. Tampoco hay un máximo universal; importa el salto frente a la semana anterior.</li><li><b>Sin descanso:</b> días seguidos con actividad. Hasta 6 bien; 7–9 atención; 10 o más alto.</li><li><b>Tirada larga:</b> su peso en el volumen semanal. Hasta el 30 % bien; 30–40 % atención; más del 40 % alto.</li><li><b>Molestias:</b> máximo registrado en 28 días. 0–2 bien; 3–4 leve; 5–6 atención; 7–10 alto.</li></ul>'],
- 'adherencia':['Adherencia al plan','<p>Cuánto del plan se cumple, semana a semana. Solo cuentan las sesiones ya vencidas.</p><ul><li><b>Cumplida:</b> hecha y parecida a lo planificado.</li><li><b>Modificada:</b> hecha, pero con más de un 25 % de desvío en distancia o duración, o sustituida por otra sesión ese día.</li><li><b>Saltada:</b> vencida sin actividad que la cubra.</li><li><b>Hoy y futuras:</b> pendientes, no penalizan. Los días de descanso tampoco.</li><li><b>Porcentaje:</b> sesiones hechas (cumplidas y modificadas) entre planificadas vencidas. La carga real incluye también lo no planificado.</li></ul>'],
+ 'adherencia':['Adherencia al plan','<p>Cuánto del plan se cumple, semana a semana. Solo cuentan las sesiones ya vencidas.</p><ul><li><b>Cumplida:</b> hecha y parecida a lo planificado.</li><li><b>Modificada:</b> hecha, pero con más de un 25 % de desvío en distancia o duración, sustituida por otra sesión ese día o hecha al día siguiente (movida).</li><li><b>Saltada:</b> vencida sin actividad que la cubra.</li><li><b>Hoy y futuras:</b> pendientes, no penalizan. Los días de descanso tampoco.</li><li><b>Porcentaje:</b> sesiones hechas (cumplidas y modificadas) entre planificadas vencidas. La carga real incluye también lo no planificado.</li></ul>'],
  'deuda-sueno':['Deuda de sueño','<p>Diferencia acumulada entre lo dormido y tu objetivo en los últimos 7 días con registro. Dormir de más un día compensa solo en parte.</p><ul><li><b>Deuda pequeña:</b> semana razonable.</li><li><b>Deuda creciente:</b> adelanta la hora de acostarte unos días.</li><li><b>Qué mirar:</b> la media y la regularidad, no una noche.</li></ul>'],
  'modo-carrera':['Modo carrera','<p>Guarda el evento como carrera en Intervals y genera parciales por tramo, puntos de gel y checklist del día D.</p><ul><li><b>Salida controlada:</b> primer tramo algo más lento que el objetivo.</li><li><b>Geles:</b> repartidos según hidratos por hora.</li><li><b>Qué mirar:</b> el objetivo manda sobre el parcial si las sensaciones dicen otra cosa.</li></ul>'],
 };
@@ -1899,8 +1901,10 @@ function renderAdherence(ad){
    +'<span class="lr-fuel">Saltadas <b>'+w.missed+'</b></span>'
    +(w.upcoming?'<span class="lr-fuel">Pendientes <b>'+w.upcoming+'</b></span>':'')
    +'<span class="lr-fuel">Carga <b>'+w.actual_load+' / '+w.planned_load+'</b></span></div>'
-   +(w.sessions&&w.sessions.length?w.sessions.map(x=>'<div class="adh-sess"><span>'
-      +esc(x.date.slice(5))+' · '+esc(cap(x.name))+'</span><b>'+esc(statusTxt[x.status]||x.status)+'</b></div>').join('')
+   +(w.sessions&&w.sessions.length?w.sessions.map(x=>'<div class="adh-sess"><span class="adh-name"><i>'
+      +esc(x.date.slice(5))+' · '+esc(cap(x.name))+'</i>'
+      +(x.note?'<small>'+esc(cap(x.note))+'</small>':'')
+      +'</span><b>'+esc(statusTxt[x.status]||x.status)+'</b></div>').join('')
      :'<p class="sub" style="margin:8px 0 0">Sin sesiones planificadas esta semana.</p>');
  };
  document.querySelectorAll('[data-adh-week]').forEach(el=>

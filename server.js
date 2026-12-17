@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.73.0";
+const VERSION    = "7.74.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -1680,6 +1680,13 @@ function pairedEvent(a, events) {
 // como pendientes. Los días de descanso (sin sesión planificada o evento
 // de descanso) no cuentan ni penalizan. El % es sesiones hechas
 // (cumplidas + modificadas) sobre planificadas ya vencidas.
+// v7.74.0: una sesión hecha al día siguiente cuenta como modificada con
+// nota «Movida al día siguiente», aunque no se mueva el evento en el
+// calendario ni se avise. Solo un día de desplazamiento y sin robar
+// actividades: primero se empareja todo lo del mismo día y solo después
+// se busca el desplazamiento con actividades que queden libres, así que
+// si al día siguiente había otra sesión del mismo deporte, manda la de
+// ese día y la anterior queda saltada.
 function planAdherence(events, acts, refDate, nWeeks = 8) {
   const evDay = (e) => (e.start_date_local || "").split("T")[0];
   const isRestEvent = (e) => /^\s*(descanso|rest( day)?|día libre|dia libre)\s*$/i.test(e.name || "");
@@ -1690,17 +1697,31 @@ function planAdherence(events, acts, refDate, nWeeks = 8) {
   const evLoad = (e) => firstDefined(e.icu_training_load, e.load)
     ?? (e.moving_time ? Math.round(e.moving_time / 3600 * 60) : 0);
   const usedActs = new Set();
-  const outcomes = planned.map(e => {
-    const day = evDay(e);
-    const match = (acts || []).find(a => !usedActs.has(String(a.id)) && actDate(a) === day
-        && pairedEvent(a, [e]) === e)
-      || (acts || []).find(a => !usedActs.has(String(a.id)) && actDate(a) === day
-        && sportFamily(a.type) != null
-        && sportFamily(a.type) === sportFamily(e.type || "Run"));
+  const freeAct = (e, day) => (acts || []).find(a => !usedActs.has(String(a.id))
+      && actDate(a) === day && pairedEvent(a, [e]) === e)
+    || (acts || []).find(a => !usedActs.has(String(a.id)) && actDate(a) === day
+      && sportFamily(a.type) != null
+      && sportFamily(a.type) === sportFamily(e.type || "Run"));
+  // Primera pasada: emparejado del mismo día, como siempre.
+  const matches = planned.map(e => {
+    const match = freeAct(e, evDay(e));
     if (match) usedActs.add(String(match.id));
+    return match ? { act: match, moved: false } : null;
+  });
+  // Segunda pasada: desplazamiento de un día con actividades libres.
+  planned.forEach((e, i) => {
+    if (matches[i]) return;
+    const day = evDay(e), next = addDays(day, 1);
+    if (!(day < refDate) || next > refDate) return;
+    const match = freeAct(e, next);
+    if (match) { usedActs.add(String(match.id)); matches[i] = { act: match, moved: true }; }
+  });
+  const outcomes = planned.map((e, i) => {
+    const day = evDay(e);
+    const match = matches[i]?.act || null, moved = !!matches[i]?.moved;
     let status;
     if (match) {
-      status = "cumplida";
+      status = moved ? "modificada" : "cumplida";
       const pKm = plannedKm(e), aKm = (match.distance || 0) / 1000;
       const pMin = e.moving_time ? e.moving_time / 60 : null, aMin = (match.moving_time || 0) / 60;
       if ((pKm > 0 && aKm > 0 && Math.abs(aKm - pKm) / pKm > 0.25)
@@ -1708,7 +1729,9 @@ function planAdherence(events, acts, refDate, nWeeks = 8) {
     } else status = day < refDate ? "saltada" : "pendiente";
     return { date: day, name: e.name || e.type || "Sesión", type: e.type || null,
       session_type: classifySession(e),
-      status, planned_load: Math.round(evLoad(e) || 0),
+      status, moved, done_date: match ? actDate(match) : null,
+      note: moved ? "Movida al día siguiente" : null,
+      planned_load: Math.round(evLoad(e) || 0),
       actual_load: match ? Math.round(loadOf(match)) : null };
   });
   const weeks = [];
@@ -1721,6 +1744,7 @@ function planAdherence(events, acts, refDate, nWeeks = 8) {
     const missed = due.filter(o => o.status === "saltada").length;
     const wa = (acts || []).filter(a => { const d = actDate(a); return d >= mon && d <= sun && d <= refDate; });
     weeks.push({ week: mon, planned: due.length, done, modified, missed,
+      moved: due.filter(o => o.moved).length,
       upcoming: ws.length - due.length,
       adherence_pct: due.length ? Math.round((done + modified) / due.length * 100) : null,
       planned_load: due.reduce((sum, o) => sum + o.planned_load, 0),
@@ -1733,6 +1757,7 @@ function planAdherence(events, acts, refDate, nWeeks = 8) {
   const modified = due.filter(o => o.status === "modificada").length;
   const missed = due.filter(o => o.status === "saltada").length;
   return { weeks, summary: { planned: due.length, done, modified, missed,
+    moved: due.filter(o => o.moved).length,
     adherence_pct: due.length ? Math.round((done + modified) / due.length * 100) : null,
     planned_load: weeks.reduce((sum, w) => sum + w.planned_load, 0),
     actual_load: weeks.reduce((sum, w) => sum + w.actual_load, 0) } };
@@ -1744,7 +1769,7 @@ function adherenceContext() {
   if (!a?.summary?.planned) return null;
   const s = a.summary;
   return `Adherencia al plan, últimas 8 semanas: ${s.adherence_pct} % `
-    + `(${s.done} cumplidas, ${s.modified} modificadas, ${s.missed} saltadas de ${s.planned} planificadas vencidas; `
+    + `(${s.done} cumplidas, ${s.modified} modificadas${s.moved ? ` (${s.moved} movidas al día siguiente)` : ""}, ${s.missed} saltadas de ${s.planned} planificadas vencidas; `
     + `carga real ${s.actual_load} frente a ${s.planned_load} planificada). `
     + "Tenla en cuenta al planificar: si se salta o modifica mucho, ajusta el plan a su disponibilidad real en vez de acumular sesiones.";
 }
@@ -3879,7 +3904,7 @@ function createServer() {
   );
 
   srv.tool("get_consistency_report",
-    "Consistency and intensity-distribution report over N weeks. Adherence uses the same planAdherence calculation as the app's adherence card (default 8 weeks: done/modified/missed, today's pending session does not count as missed, rest days do not count), broken down by session type, with streaks and the type dropped most. HR-zone distribution uses the same zoneWeeksFromActs aggregation as the app's zone chart (all sports, intervals zone times, Z5+ grouped, calendar weeks), per week and total, with a generic warning if the middle ('grey', Z3) zone exceeds a parameterisable threshold; a no-races variant is reported separately and labelled. Weekly volume/load with % change.",
+    "Consistency and intensity-distribution report over N weeks. Adherence uses the same planAdherence calculation as the app's adherence card (default 8 weeks: done/modified/missed, today's pending session does not count as missed, rest days do not count; a session done the next day with a free same-family activity counts as modified, noted as moved to the next day, without stealing another session's activity), broken down by session type, with streaks and the type dropped most. HR-zone distribution uses the same zoneWeeksFromActs aggregation as the app's zone chart (all sports, intervals zone times, Z5+ grouped, calendar weeks), per week and total, with a generic warning if the middle ('grey', Z3) zone exceeds a parameterisable threshold; a no-races variant is reported separately and labelled. Weekly volume/load with % change.",
     {
       weeks:        z.number().int().min(1).max(26).optional().describe("Semanas hacia atrás, lunes-domingo (default: 8, como la app)"),
       date:         dateStr.optional().describe("Fecha de referencia YYYY-MM-DD (default: hoy)"),
@@ -3949,6 +3974,10 @@ function createServer() {
           const done = st.completada + st.modificada;
           L.push(`   ${SESSION_NAME[t]}: ${done}/${st.planned} hechas (${Math.round(done / st.planned * 100)}%) · ${st.completada} completadas · ${st.modificada} modificadas · ${st.perdida} perdidas`);
         });
+        const movedSessions = outcomes.filter(o => o.moved);
+        if (movedSessions.length) L.push(`   Movidas al día siguiente: ${movedSessions.length} · `
+          + movedSessions.slice(0, 10).map(o => `${o.date} «${o.name}» hecha el ${o.done_date}`).join(" · ")
+          + (movedSessions.length > 10 ? " · …" : ""));
         L.push(`   descanso: ${restKept}/${restDays} días sin plan realmente descansados`);
         if (outcomes.length) L.push(`   Racha actual de sesiones cumplidas: ${runStreak} · racha más larga: ${longestStreak}`);
         if (dropped) L.push(`   ⚠️ Lo que más se cae: ${SESSION_NAME[dropped[0]]} (${dropped[1].perdida}/${dropped[1].planned} perdidas)`);
@@ -3973,7 +4002,10 @@ function createServer() {
           L.push(`   sem ${w.mon}: ${w.km.toFixed(1)} km · carga ${fmt0(w.load)} · ${w.runs} carreras${chg}${i === wkTotals.length - 1 ? " (en curso)" : ""}`);
         });
         L.push(``, JSON.stringify({ weeks, from: start, reference_date: ref,
-          adherence: sum, adherence_by_type: byType, rest: { days: restDays, kept: restKept },
+          adherence: sum, adherence_by_type: byType,
+          moved_sessions: movedSessions.map(o => ({ date: o.date, name: o.name,
+            done_date: o.done_date, note: o.note })),
+          rest: { days: restDays, kept: restKept },
           streak: { current: runStreak, longest: longestStreak },
           intensity_pct: totalZone ? Object.fromEntries(names.map((n, i) => [n, Math.round(pct(zoneSecs, i))])) : null,
           grey_pct: greyPct != null ? Math.round(greyPct) : null, grey_pct_no_races: greyPctNoRace != null ? Math.round(greyPctNoRace) : null, race_runs_excluded: raceActs.length }));
