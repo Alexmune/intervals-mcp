@@ -74,6 +74,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.74.0
+
+- **Sesión movida al día siguiente**: en la adherencia al plan, una sesión hecha al día siguiente cuenta como modificada con la nota «Movida al día siguiente», aunque no se mueva el evento en el calendario ni se avise. Solo vale un día de desplazamiento y la actividad tiene que quedar libre tras emparejar todo lo del mismo día: si al día siguiente había otra sesión del mismo deporte, manda la de ese día y la anterior queda saltada. La tarjeta de adherencia y `get_consistency_report` salen del mismo cálculo (`planAdherence`) y muestran la nota donde listan sesiones.
+
 ## Novedades v7.73.0
 
 - **Registro de molestias compacto**: cada molestia muestra por defecto solo su último registro; el resto del histórico se despliega con «Ver histórico» y se recoge con «Ocultar», sin listar todos los días en el panel. Editar sigue disponible en cada registro, también en los desplegados, y el estado desplegado se conserva al refrescar la vista.
