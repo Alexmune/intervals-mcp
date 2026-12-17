@@ -706,6 +706,9 @@ body.detail-on{overflow:hidden}
 .pain-record-main{flex:1;min-width:0;color:var(--mut);font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
 .pain-record-main b{color:var(--txt);font-variant-numeric:tabular-nums}
 .pain-edit-btn{min-height:36px;height:36px;padding:5px 10px;border-radius:10px;font-size:12.5px;flex:0 0 auto;white-space:nowrap}
+/* v7.73.0: solo el último registro visible; el resto tras «Ver histórico» */
+.pain-history[hidden]{display:none}
+.pain-history-btn{display:block;min-height:36px;height:36px;margin:7px 0 1px;padding:5px 11px;border-radius:10px;font-size:12.5px;white-space:nowrap}
 .pain-delete-btn{color:#fb7185}
 /* v7.50.0: engranaje siempre en Hoy/Gráficas, cuenta atrás compacta,
    predicciones en Hoy e histórico de preparación */
@@ -1672,21 +1675,31 @@ function renderRisk(rp){
  const pain=(rp.pain_zones||[]).map(z=>{
   const s=z.max>=7?['high','Alto']:z.max>=5?['mid','Atención']:z.max>=3?['mid','Leve']:['good','Bien'];
   const trend={empeora:'va a peor',mejora:'va a mejor',estable:'estable'}[z.trend]||z.trend;
-  const recs=(z.records||[]).slice().reverse().map(r=>{
+  const recList=(z.records||[]).slice().reverse().map(r=>{
    painRecordsById[r.id]=r;
    const when=new Date(r.date+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short'});
    const moment=(PAIN_MOMENT_OPTIONS.find(([v])=>v===r.moment)||[])[1];
    return '<div class="pain-record"><span class="pain-record-main"><b>'+esc(when)+' · '+esc(r.intensity)+'/10</b>'
     +(moment?' · '+esc(moment):'')+(r.note?' · '+esc(cap(r.note)):'')+'</span>'
     +'<button type="button" class="ghost pain-edit-btn" data-pain-edit="'+esc(r.id)+'">Editar</button></div>';
-  }).join('');
+  });
+  // Solo el último registro por defecto; el histórico completo se
+  // despliega con «Ver histórico» para no listar todos los días.
+  const open=painHistoryOpen.has(z.zone);
+  const older=recList.slice(1);
+  const recs=recList.length?'<div class="pain-records">'+recList[0]
+   +(older.length?'<div class="pain-history" data-pain-history="'+esc(z.zone)+'"'+(open?'':' hidden')+'>'
+     +older.join('')+'</div>'
+     +'<button type="button" class="ghost pain-history-btn" data-pain-toggle="'+esc(z.zone)
+     +'" aria-expanded="'+open+'">'+(open?'Ocultar':'Ver histórico ('+older.length+')')+'</button>':'')
+   +'</div>':'';
   return '<div class="risk-metric risk-pain-row"><div class="risk-metric-head">'
    +'<span class="risk-metric-name">'+esc(cap(z.zone.replace(/_/g,' ')))+'</span>'
    +'<span class="risk-metric-value">Máx '+esc(z.max)+'/10</span></div>'
    +'<span class="risk-state '+s[0]+'">'+esc(s[1])+'</span>'
    +'<p class="risk-meaning">Molestia máxima en 28 días · '+esc(trend)
    +' · Último '+esc(z.last)+'/10</p>'
-   +(recs?'<div class="pain-records">'+recs+'</div>':'')+'</div>';
+   +recs+'</div>';
  }).join('');
  box.innerHTML='<div class="risk-top"><span class="risk-level '+rp.level+'">Riesgo '+lvl+'</span>'
   +'<span class="risk-score">'+esc(scoreTxt)+' <b>('+numEs(rp.score,1)+' pts)</b></span></div>'
@@ -1703,6 +1716,17 @@ function renderRisk(rp){
  box.querySelectorAll('[data-pain-edit]').forEach(btn=>{
   btn.onclick=()=>openPainSheet(painRecordsById[btn.dataset.painEdit]);
  });
+ box.querySelectorAll('[data-pain-toggle]').forEach(btn=>{
+  btn.onclick=()=>{
+   const zone=btn.dataset.painToggle;
+   const hist=box.querySelector('[data-pain-history="'+zone+'"]');
+   const open=!painHistoryOpen.has(zone);
+   if(open)painHistoryOpen.add(zone);else painHistoryOpen.delete(zone);
+   if(hist)hist.hidden=!open;
+   btn.setAttribute('aria-expanded',String(open));
+   btn.textContent=open?'Ocultar':'Ver histórico ('+(hist?hist.children.length:0)+')';
+  };
+ });
 }
 const PAIN_ZONE_OPTIONS=[['pie','Pie'],['tobillo','Tobillo'],['pantorrilla','Pantorrilla'],
  ['rodilla','Rodilla'],['muslo','Muslo'],['cadera','Cadera'],['gluteo','Glúteo'],
@@ -1713,6 +1737,7 @@ const PAIN_MOMENT_OPTIONS=[['al_levantarse','Al levantarme'],['antes','Antes de 
  ['durante','Durante'],['despues','Después'],['en_reposo','En reposo'],['noche','Noche'],['otro','Otro']];
 let painIntensity=0;
 let painRecordsById={};
+let painHistoryOpen=new Set();
 let painEditing=null;
 function painIntensityText(v){
  return v===0?'0 · Sin molestia':v<=2?v+' · Leve':v<=4?v+' · Molestia leve'

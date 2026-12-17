@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.72.0");
+  assert.equal(h.version, "7.73.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1769,7 +1769,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.72.0");
+  assert.equal(health.version, "7.73.0");
   mock.state.fail.length = 0;
 });
 
@@ -1952,7 +1952,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.72.0");
+    assert.equal(health.version, "7.73.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2734,7 +2734,10 @@ test("v7.71: alias de molestia fusionados, edición/borrado y notas del entrenad
 
   const page = await (await fetch(`${base}/app`)).text();
   for (const needle of ["data-pain-edit", "Editar molestia", "Guardar cambios",
-    "painDelete", "¿Borrar el registro de", "painRequest(painEditing?'PUT':'POST'"])
+    "painDelete", "¿Borrar el registro de", "painRequest(painEditing?'PUT':'POST'",
+    // v7.73: solo el último registro visible, histórico desplegable
+    "const older=recList.slice(1)", "data-pain-history", "data-pain-toggle",
+    "Ver histórico (", "?'Ocultar'", ".pain-history[hidden]{display:none}"])
     assert.ok(page.includes(needle), `falta ${needle} en la app`);
 });
 

@@ -74,6 +74,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.73.0
+
+- **Registro de molestias compacto**: cada molestia muestra por defecto solo su último registro; el resto del histórico se despliega con «Ver histórico» y se recoge con «Ocultar», sin listar todos los días en el panel. Editar sigue disponible en cada registro, también en los desplegados, y el estado desplegado se conserva al refrescar la vista.
+
 ## Novedades v7.72.0
 
 - **Lesiones fuera del perfil**: el perfil del atleta ya no tiene campo de lesiones/molestias (la sección pasa a «Protocolos y límites», con protocolos y límites como hasta ahora). La única fuente sobre lesiones es el registro editable de molestias (`[pain]`), cruzado por el entrenador con las notas y el diario de los entrenos y con el feedback del chat; el prompt le prohíbe buscarlas o escribirlas en el perfil y le manda registrar cualquier cambio con `log_pain`. Un perfil guardado que aún traiga el campo (o sus claves antiguas `historial_salud`/`molestias_habituales`) se ignora sin romper nada: no se muestra, no entra en el contexto del entrenador y no se vuelve a guardar en la siguiente escritura del perfil. La importación y `update_app_profile` descartan esas claves; si solo traen eso, devuelven un error que apunta al registro de molestias. El texto histórico que hubiera en el campo no se migra automáticamente al registro, porque convertirlo en registros exigiría inventar zona, fecha e intensidad: queda en el perfil guardado hasta la siguiente escritura del perfil y entonces desaparece, así que conviene copiar antes a mano lo que se quiera conservar como nota de un registro.
