@@ -30,7 +30,8 @@ function makeActivity(id, offset, name, segments, extra = {}) {
     distance: Math.round(dist), moving_time: secs, elapsed_time: secs,
     average_speed: dist / secs, average_heartrate: Math.round(hrAvg),
     max_heartrate: Math.max(...segments.map(x => x.hr)) + 4,
-    average_cadence: 172, total_elevation_gain: extra.elevation_gain ?? 60,
+    // Cadencia como la da Intervals: rpm de una pierna (86 = 172 pasos/min).
+    average_cadence: extra.cadence ?? 86, total_elevation_gain: extra.elevation_gain ?? 60,
     ...(extra.elevation_loss != null ? { total_elevation_loss: extra.elevation_loss } : {}),
     average_temp: 16,
     icu_training_load: extra.load ?? Math.round(secs / 60 * 1.1),
@@ -160,7 +161,7 @@ function streamsFor(a) {
       const baseAlt = seg.altFrom != null
         ? seg.altFrom + ((seg.altTo ?? seg.altFrom) - seg.altFrom) * (seg.secs > 1 ? i / (seg.secs - 1) : 0)
         : 600;
-      cad.push(172); alt.push(baseAlt + (seg.altNoise ? (i % 2 ? seg.altNoise : -seg.altNoise) : 0));
+      cad.push(seg.cad ?? a.average_cadence ?? 86); alt.push(baseAlt + (seg.altNoise ? (i % 2 ? seg.altNoise : -seg.altNoise) : 0));
       watts.push(250);
       t++; d += seg.speed;
     }
@@ -178,7 +179,7 @@ function intervalsFor(a) {
         type: seg.type, distance: Math.round(seg.secs * seg.speed),
         moving_time: seg.secs, elapsed_time: seg.secs,
         average_speed: seg.speed, average_heartrate: seg.hr, max_heartrate: seg.hr + 4,
-        average_cadence: 172, start_index: idx, end_index: idx + seg.secs,
+        average_cadence: seg.cad ?? a.average_cadence ?? 86, start_index: idx, end_index: idx + seg.secs,
       };
       idx += seg.secs; return iv;
     }),
