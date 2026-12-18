@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.77.0");
+  assert.equal(h.version, "7.77.1");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1777,7 +1777,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.77.0");
+  assert.equal(health.version, "7.77.1");
   mock.state.fail.length = 0;
 });
 
@@ -1960,7 +1960,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.77.0");
+    assert.equal(health.version, "7.77.1");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -3075,4 +3075,46 @@ test("v7.77: cadencia por deporte, misma cifra en app y chat", async () => {
       "pedaladas por minuto (rpm)"])
     assert.ok(html.includes(needle), `falta en la app: ${needle}`);
   assert.ok(!html.includes("p.cad*2"), "la gráfica ya no duplica siempre");
+});
+
+test("v7.77.1: el panel parsea y una tarjeta rota no deja la app en negro", async () => {
+  // Regresión del incidente v7.77.0: faltaba un «+» al concatenar la nota
+  // de la banda HRV ('...de la banda</b></span>':'')<span>Media 30 días)
+  // y el SyntaxError dejaba /app en negro con el servidor sano. Este test
+  // parsea el script entero: con el código de v7.77.0 falla aquí.
+  const { readFileSync } = await import("node:fs");
+  const { Script, createContext, runInContext } = await import("node:vm");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  assert.ok(scripts.length >= 1, "dashboard.html lleva su script");
+  for (const code of scripts) new Script(code); // lanza si no parsea
+  assert.ok(!html.includes(":'')<span>Media 30 días"),
+    "la concatenación de la nota HRV lleva su «+»");
+  // Defensa de render: safeCard aísla el fallo en su tarjeta y validBand
+  // degrada bandas con forma inesperada a «sin banda» (media de 30 días).
+  const from = html.indexOf("// Defensa de render");
+  const to = html.indexOf("function renderDashboard");
+  assert.ok(from > 0 && to > from, "bloque de defensa presente");
+  const ctx = createContext({
+    console, esc: v => String(v ?? ""),
+  });
+  runInContext(html.slice(from, to)
+    + "\n;globalThis.__t={safeCard,validBand,hrvBandHtml};", ctx);
+  const { safeCard, validBand, hrvBandHtml } = ctx.__t;
+  const el = { innerHTML: "antes" };
+  safeCard(el, () => { throw new Error("dato roto"); });
+  assert.match(el.innerHTML, /Sin datos ahora mismo/,
+    "la tarjeta que falla degrada, no mata el panel");
+  let painted = false;
+  safeCard({ innerHTML: "" }, () => { painted = true; });
+  assert.ok(painted, "la siguiente tarjeta se pinta igual");
+  for (const bad of [null, {}, { low: "70", high: 90, today: 80 },
+      { low: 90, high: 70, today: 80 }, { low: 70, high: 90 },
+      { low: 70, high: 90, today: null }])
+    assert.equal(hrvBandHtml(bad), null,
+      `banda inválida degrada a sin banda: ${JSON.stringify(bad)}`);
+  assert.equal(validBand({ low: 70, high: 90 }).low, 70);
+  const okHtml = hrvBandHtml({ low: 70, high: 90, today: 65, label: "Banda de prueba" });
+  assert.match(okHtml, /5 ms por debajo/, "banda válida: estado interpretable");
+  assert.match(okHtml, /hrv-band-mark/, "banda válida: marcador pintado");
 });

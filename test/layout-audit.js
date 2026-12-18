@@ -477,6 +477,19 @@ for (const needle of ["hrvBandHtml", "hrv-band-track", "hrv-band-mark",
 check(html.includes(".iv-table td:nth-child(n+2){white-space:nowrap"),
   "v7.77: distancia/tiempo/ritmo/FC de la tabla sin partirse en dos líneas");
 
+// v7.77.1: el script del panel debe parsear entero. En v7.77.0 faltaba
+// un «+» en la nota de la banda HRV y la app salía en negro con el
+// servidor sano: las comprobaciones de texto no lo vieron.
+import { Script } from "node:vm";
+const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+check(scripts.length >= 1, "dashboard.html debe llevar su script");
+for (const [i, code] of scripts.entries()) {
+  try { new Script(code); }
+  catch (e) { check(false, `script ${i} de dashboard.html no parsea: ${e.message}`); }
+}
+for (const needle of ["function safeCard", "function validBand", "safeCard($('ch1')", "safeCard($('cards')"])
+  check(html.includes(needle), `v7.77.1: falta la defensa ${needle}`);
+
 if (problems.length) {
   console.error("Auditoría de solapes: " + problems.length + " problema(s)");
   for (const p of problems) console.error(" - " + p);
