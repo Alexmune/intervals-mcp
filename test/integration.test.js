@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.76.0");
+  assert.equal(h.version, "7.77.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1777,7 +1777,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.76.0");
+  assert.equal(health.version, "7.77.0");
   mock.state.fail.length = 0;
 });
 
@@ -1960,7 +1960,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.76.0");
+    assert.equal(health.version, "7.77.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2442,9 +2442,11 @@ INTERVALS_API_KEY: "test" + "-key",
     for (const reason of dash.readiness.reasons)
       assert.ok(briefing.includes(reason), `motivo del semáforo en briefing: ${reason}`);
     assert.ok(briefing.includes(`HRV: ${dash.today.hrv}`), "HRV hoy");
+    assert.ok(dash.hrv_band && dash.hrv_band.low < dash.hrv_band.high,
+      "banda HRV en el dashboard");
     assert.ok(briefing.includes(
-      `Baseline 30d: ${Math.round(dash.hrv_baseline.mean)} ± ${Math.round(dash.hrv_baseline.sd)}`),
-      "baseline HRV 30d");
+      `Banda HRV: ${dash.hrv_band.low}–${dash.hrv_band.high} ms`),
+      "misma banda HRV en briefing y dashboard");
     assert.ok(briefing.includes(`FC reposo: ${dash.today.restingHR} bpm`), "FC reposo");
     const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
     assert.ok(briefing.includes(`CTL ${f1(dash.fitness.ctl)} · ATL ${f1(dash.fitness.atl)} · TSB ${f1(dash.fitness.tsb)}`),
@@ -2966,4 +2968,111 @@ test("v7.76: bici en km/h y resto final tras parar fuera de los intervalos", asy
   const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
   for (const needle of ["'Velocidad'", "kmhFmt", "iv-table", "ivTypeEs", "ivDurFmt"])
     assert.ok(html.includes(needle), `falta en la app: ${needle}`);
+});
+
+test("v7.77: ritmo medio único y banda HRV estilo reloj", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  // Natación con average_speed de Intervals que excluye paradas: la cifra
+  // canónica es distancia/tiempo en movimiento en todas las superficies.
+  mock.state.activities.push({
+    id: "swim-pace", name: "Natación ritmo único", type: "Swim", trainer: false,
+    start_date_local: `${day(-1)}T12:00:00`, distance: 1475,
+    moving_time: 1860, elapsed_time: 1891, average_speed: 1475 / 1740,
+    average_heartrate: 122, max_heartrate: 152, icu_training_load: 16,
+    _segments: [
+      { secs: 570, speed: 475 / 570, hr: 105, type: "WORK" },
+      { secs: 16, speed: 0, hr: 111, type: "RECOVERY" },
+      { secs: 990, speed: 750 / 990, hr: 127, type: "WORK" },
+      { secs: 15, speed: 0, hr: 137, type: "RECOVERY" },
+      { secs: 269, speed: 250 / 269, hr: 137, type: "WORK" },
+    ] });
+  const det = await (await fetch(`${base}/api/activity/swim-pace`, auth)).json();
+  assert.ok(Math.abs(det.fields.average_speed - 1475 / 1860) < 1e-9,
+    "tarjeta: velocidad canónica distancia/tiempo en movimiento");
+  for (const iv of det.intervals.filter(x => x.distance > 0))
+    assert.ok(Math.abs(iv.average_speed - iv.distance / iv.moving_time) < 1e-9,
+      "cada fila: ritmo = su distancia / su tiempo");
+  // Rango distinto al del test anterior: la lista se cachea 120 s por rango
+  // y swim-pace se acaba de inyectar en el mock.
+  const acts = await callTool("get_activities",
+    { oldest: day(-2), newest: day(0), limit: 50 });
+  assert.match(acts.text, /Natación ritmo único.*2:06 min\/100m/,
+    "chat: mismo ritmo medio canónico (1860 s / 1475 m = 2:06/100m)");
+  // Banda HRV: sin Garmin en este entorno, rango propio 30 días etiquetado,
+  // misma en dashboard y briefing; hoy (45) queda por debajo.
+  const dash = await (await fetch(`${base}/api/dashboard`, auth)).json();
+  assert.equal(dash.hrv_band.source, "propio30");
+  assert.equal(dash.hrv_band.state, "debajo");
+  assert.ok(dash.hrv_band.diff > 0 && dash.hrv_band.today === dash.today.hrv);
+  const briefing = await callTool("get_daily_briefing", {});
+  assert.ok(briefing.text.includes(
+    `Banda HRV: ${dash.hrv_band.low}–${dash.hrv_band.high} ms (rango propio 30 días`),
+    "briefing: misma banda y misma fuente que la app");
+  assert.ok(briefing.text.includes("por debajo de la banda"),
+    "briefing: estado interpretable con los ms de diferencia");
+  // Cliente: banda en gráfica, barra en Hoy y media canónica en el detalle.
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  for (const needle of ["hrvBandHtml", "hrv-band-track", "band:d.hrv_band",
+      "paceAvg", "avgValue", "ivDurFmt"])
+    assert.ok(html.includes(needle), `falta en la app: ${needle}`);
+});
+
+test("v7.77: cadencia por deporte, misma cifra en app y chat", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  // Intervals da rpm de una pierna/pedal: carrera 86 -> 172 pasos/min,
+  // bici 85 -> 85 rpm (sin duplicar).
+  const add = (id, type, cadence, secs, speed) => mock.state.activities.push({
+    id, name: `Sesión ${id}`, type, trainer: false,
+    start_date_local: `${day(-1)}T09:00:00`, distance: Math.round(secs * speed),
+    moving_time: secs, elapsed_time: secs, average_speed: speed,
+    average_heartrate: 130, max_heartrate: 160, average_cadence: cadence,
+    icu_training_load: 50,
+    _segments: [{ secs, speed, hr: 130, type: "WORK" }] });
+  add("cad-bike", "Ride", 85, 3600, 7.5);
+  add("cad-run", "Run", 86, 1800, 1000 / 300);
+  // Intervalos del chat: bici en rpm sin duplicar, carrera en pasos/min.
+  const bikeIv = await callTool("get_activity_data",
+    { activity_id: "cad-bike", view: "intervals" });
+  assert.match(bikeIv.text, /85 rpm/, "intervalos bici: 85 rpm");
+  assert.doesNotMatch(bikeIv.text, /170|spm/, "intervalos bici: ni duplicado ni spm");
+  const runIv = await callTool("get_activity_data",
+    { activity_id: "cad-run", view: "intervals" });
+  assert.match(runIv.text, /172 pasos\/min/, "intervalos carrera: 172 pasos/min");
+  // Splits del chat: cabecera con unidad y valores convertidos.
+  const bikeSp = await callTool("get_activity_data",
+    { activity_id: "cad-bike", view: "splits" });
+  assert.match(bikeSp.text, /cad\(rpm\)/);
+  assert.match(bikeSp.text, /\n1 .* 85(\n|$)/, "split bici: 85");
+  assert.doesNotMatch(bikeSp.text, /170/, "splits bici: sin duplicar");
+  const runSp = await callTool("get_activity_data",
+    { activity_id: "cad-run", view: "splits" });
+  assert.match(runSp.text, /cad\(pasos\/min\)/);
+  assert.match(runSp.text, /\n1 .* 172(\n|$)/, "split carrera: 172");
+  // Informe post-entreno: misma cifra y unidad que la app.
+  const bikePost = await callTool("get_post_workout_report", { activity_id: "cad-bike" });
+  assert.match(bikePost.text, /cad 85 rpm/);
+  const runPost = await callTool("get_post_workout_report", { activity_id: "cad-run" });
+  assert.match(runPost.text, /cad 172 pasos\/min/);
+  // Durabilidad (carrera): tercios y caída en pasos/min.
+  const dur = await callTool("get_long_run_analysis",
+    { activity_id: "long3", compare: false });
+  assert.match(dur.text, /cadencia \(pasos\/min\)/);
+  assert.match(dur.text, /Cadencia: 172 pasos\/min → 172 pasos\/min/);
+  // Eficiencia (solo carreras): 86 rpm -> 172, nunca 344.
+  const ins = await (await fetch(`${base}/api/insights`, auth)).json();
+  const effCad = ins.charts.efficiency.map(x => x.cadence).filter(v => v != null);
+  assert.ok(effCad.length && effCad.every(v => v === 172),
+    `eficiencia en pasos/min: ${effCad.slice(0, 3)}`);
+  // App: el detalle recibe la cadencia cruda (85) y el cliente convierte por
+  // deporte; la gráfica ya no duplica siempre ni etiqueta pasos/min en bici.
+  const det = await (await fetch(`${base}/api/activity/cad-bike`, auth)).json();
+  assert.equal(det.fields.average_cadence, 85);
+  assert.ok(det.streams.points.some(p => p.cad === 85), "stream crudo en rpm");
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  for (const needle of ["cadFactor(f.type)", "cadUnit(f.type)", "cadValue(f.average_cadence,f.type)",
+      "pedaladas por minuto (rpm)"])
+    assert.ok(html.includes(needle), `falta en la app: ${needle}`);
+  assert.ok(!html.includes("p.cad*2"), "la gráfica ya no duplica siempre");
 });

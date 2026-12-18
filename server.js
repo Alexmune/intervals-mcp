@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.76.0";
+const VERSION    = "7.77.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -634,6 +634,30 @@ function fmtPace(mps, type = "") {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")} ${swim ? "min/100m" : "min/km"}`;
 }
 const isSwimType = (type = "") => /swim/i.test(type || "");
+// Cadencia de Intervals.icu: rpm de UNA pierna/pedal. En carrera (y al
+// caminar) cada ciclo son dos pasos: pasos/min = 2 x rpm. En bici la cifra
+// ya es la cadencia de pedaleo: rpm, sin duplicar. En el resto de deportes
+// con cadencia (remo, eliptica...) el valor es ciclos completos por minuto,
+// asi que tampoco se duplica. Una sola conversion para app y chat: la
+// grafica del detalle usa el equivalente en dashboard.html (cadFactor/
+// cadUnit/cadValue) y debe dar la misma cifra y unidad que fmtCadence.
+const isStepType = (type = "") => /(run|walk|hike)/i.test(type || "");
+const cadenceValue = (v, type = "") =>
+  (v != null && Number(v) > 0) ? Math.round(Number(v) * (isStepType(type) ? 2 : 1)) : null;
+const cadenceUnit = (type = "") =>
+  isStepType(type) ? "pasos/min" : isRideType(type) ? "rpm" : "ciclos/min";
+const fmtCadence = (v, type = "") => {
+  const n = cadenceValue(v, type);
+  return n == null ? null : `${n} ${cadenceUnit(type)}`;
+};
+// Velocidad media canónica de una actividad: distancia / tiempo en
+// movimiento, la misma cifra en tarjeta, gráfica, tabla y chat. El
+// average_speed de Intervals no siempre es eso (en piscina puede excluir
+// paradas dentro del bloque), y la media aritmética de los puntos del
+// stream tampoco: ritmo medio es tiempo/distancia, no media de ritmos.
+const avgSpeedOf = (a) => (a?.distance > 0 && a?.moving_time > 0)
+  ? a.distance / a.moving_time
+  : (a?.average_speed > 0 ? a.average_speed : null);
 
 function fmtDuration(secs) {
   if (!secs) return "0min";
@@ -1610,7 +1634,13 @@ function displayIntervals(arr, activityType = "") {
         || tail + secs > tailCap) break;
     tail += secs; ivs.pop();
   }
-  return ivs;
+  // Ritmo de cada fila = su distancia / su tiempo, para que la fila cuadre
+  // a ojo; el average_speed crudo de Intervals puede excluir paradas
+  // dentro del bloque y dar un ritmo que no sale de distancia y tiempo.
+  return ivs.map(iv => {
+    const secs = ivSecs(iv), dist = iv.distance || 0;
+    return dist > 0 && secs > 0 ? { ...iv, average_speed: dist / secs } : iv;
+  });
 }
 const plannedKm = (e) => {
   if (e.distance > 0) return e.distance / 1000;
@@ -2054,6 +2084,32 @@ const READINESS_ACTIONS = {
 };
 const LEVEL = { green: "🟢 VERDE", amber: "🟠 ÁMBAR", red: "🔴 ROJO" };
 
+// Banda HRV única, estilo Garmin: línea con su rango equilibrado de fondo
+// y barra de zona verde/naranja en Hoy. Manda el baseline equilibrado de
+// Garmin (balancedLow–balancedUpper) si la lectura lo trae; si no, el
+// rango propio de 30 días previos (media ± DE de Intervals), etiquetado
+// como propio. La misma banda en gráfica, Hoy y briefing del chat.
+function hrvBand({ d, wl, garmin }) {
+  const todayHrv = wl.find(x => x.id === d)?.hrv ?? null;
+  const g = garmin?.hrv?.find(x => x.fecha === d && x.baseline_low > 0 && x.baseline_high > x.baseline_low)
+    || [...(garmin?.hrv || [])].reverse()
+      .find(x => x.fecha <= d && x.baseline_low > 0 && x.baseline_high > x.baseline_low);
+  let low = null, high = null, source = null;
+  if (g) { low = Math.round(g.baseline_low); high = Math.round(g.baseline_high); source = "garmin"; }
+  else {
+    const hist = wl.filter(x => x.id < d && x.id >= addDays(d, -30))
+      .map(x => x.hrv).filter(v => v > 0);
+    const mu = mean(hist), sd = stdev(hist);
+    if (mu != null && sd) { low = Math.round(mu - sd); high = Math.round(mu + sd); source = "propio30"; }
+  }
+  if (low == null || high == null || high <= low) return null;
+  const state = todayHrv == null ? null
+    : todayHrv < low ? "debajo" : todayHrv > high ? "encima" : "dentro";
+  const diff = todayHrv == null || state === "dentro" ? 0
+    : Math.round(state === "debajo" ? low - todayHrv : todayHrv - high);
+  return { low, high, source, today: todayHrv, state, diff,
+    label: source === "garmin" ? "Banda equilibrada Garmin" : "Rango propio 30 días" };
+}
 function assessReadiness({ d, wl, sessionType, yRpe, garmin }) {
   const w = wl.find(x => x.id === d) || {};
   // Ventana canónica: 30 días previos, igual en app, briefing y adaptación
@@ -2397,7 +2453,8 @@ async function fetchGarminSummaryRaw(days, to) {
         ?? x.vo2MaxRunning?.value ?? x.vo2MaxRunning ?? x.vo2MaxCycling?.value ?? null })),
     hrv: arr(hrv).map(x => ({ fecha: x.calendarDate, media_semanal: x.weeklyAvg ?? null,
       anoche: x.lastNightAvg ?? null, pico_5min: x.lastNight5MinHigh ?? null,
-      estado: x.status ?? null, baseline: x.baseline ? `${x.baseline.balancedLow}-${x.baseline.balancedUpper}` : null })),
+      estado: x.status ?? null, baseline: x.baseline ? `${x.baseline.balancedLow}-${x.baseline.balancedUpper}` : null,
+      baseline_low: x.baseline?.balancedLow ?? null, baseline_high: x.baseline?.balancedUpper ?? null })),
   };
   // Body Battery al despertar: cruza fin del sueño con la serie intradía del
   // mismo día (y del anterior por si el despertar cae antes de medianoche local).
@@ -2451,8 +2508,6 @@ function createServer() {
         const rhrHist = prev.map(x => x.restingHR).filter(v => v > 0);
         const hrvMu = mean(hrvHist), hrvSd = stdev(hrvHist);
         const rhrMu = mean(rhrHist);
-        const lo = hrvMu != null && hrvSd != null ? hrvMu - hrvSd : null;
-        const hi = hrvMu != null && hrvSd != null ? hrvMu + hrvSd : null;
 
         const loadEntry = [...wl].reverse().find(x => x.ctl != null && x.id >= addDays(d, -30)) || {};
         const tsb = loadEntry.ctl != null && loadEntry.atl != null ? loadEntry.ctl - loadEntry.atl : null;
@@ -2473,12 +2528,15 @@ function createServer() {
           `   Sesión: ${SESSION_NAME[sessionType]}${main ? ` (${main.e.name})` : ""}`,
           `   ${rd.reasons.length ? `Motivos: ${rd.reasons.join(" · ")}` : "Todo dentro de rango"}`,
           ``, `💓 RECUPERACIÓN`];
+        const band = hrvBand({ d, wl, garmin });
         if (w.hrv) {
-          const status = lo == null ? "" : w.hrv < lo ? " 🔴 POR DEBAJO del baseline" : w.hrv > hi ? " 🟢 por encima del baseline" : " 🟢 dentro del baseline";
-          L.push(`   HRV: ${w.hrv}${status}`);
-          if (lo != null && w.hrv < lo) alerts.push(`HRV ${w.hrv} por debajo del límite inferior (${Math.round(lo)})`);
+          const status = !band ? "" : band.state === "debajo" ? ` 🟠 ${band.diff} ms por debajo de la banda`
+            : band.state === "encima" ? ` 🟢 ${band.diff} ms por encima de la banda` : " 🟢 dentro de la banda";
+          L.push(`   HRV: ${w.hrv} ms${status}`);
+          if (band?.state === "debajo") alerts.push(`HRV ${w.hrv} ms por debajo de la banda (${band.low}–${band.high} ms)`);
         } else L.push(`   HRV: sin dato todavía (¿reloj sincronizado?)`);
-        if (hrvMu != null) L.push(`   Baseline 30d: ${Math.round(hrvMu)} ± ${Math.round(hrvSd || 0)} (intervalo ${Math.round(lo)}–${Math.round(hi)}, n=${hrvHist.length})`);
+        if (band) L.push(`   Banda HRV: ${band.low}–${band.high} ms (${band.label.toLowerCase()}${band.source === "propio30" ? `, media ± DE, n=${hrvHist.length}` : ""})`);
+        else if (hrvMu != null) L.push(`   Baseline 30d: ${Math.round(hrvMu)} ± ${Math.round(hrvSd || 0)} (n=${hrvHist.length})`);
         if (w.restingHR) {
           L.push(`   FC reposo: ${w.restingHR} bpm${rhrMu ? ` (media 30d ${Math.round(rhrMu)})` : ""}`);
           if (rhrMu && w.restingHR >= rhrMu + 5) alerts.push(`FC reposo ${w.restingHR} bpm, +${Math.round(w.restingHR - rhrMu)} sobre su media`);
@@ -2552,7 +2610,7 @@ function createServer() {
           const lastDate = (last.start_date_local||"").split("T")[0];
           const gap = Math.round((new Date(`${d}T12:00:00Z`) - new Date(`${lastDate}T12:00:00Z`)) / 86400000);
           L.push(``, `🏃 ÚLTIMA ACTIVIDAD — ${lastDate}${gap >= 3 ? ` (hace ${gap} días — ¿falta sincronizar?)` : ""} [ID:${last.id}]`);
-          L.push(`   ${last.name || last.type}: ${last.distance ? (last.distance/1000).toFixed(2) + " km · " : ""}${fmtDuration(last.moving_time)}${last.average_speed ? " · " + fmtPace(last.average_speed, last.type) : ""}${last.average_heartrate ? " · " + fmt0(last.average_heartrate) + " bpm" : ""}`);
+          L.push(`   ${last.name || last.type}: ${last.distance ? (last.distance/1000).toFixed(2) + " km · " : ""}${fmtDuration(last.moving_time)}${avgSpeedOf(last) ? " · " + fmtPace(avgSpeedOf(last), last.type) : ""}${last.average_heartrate ? " · " + fmt0(last.average_heartrate) + " bpm" : ""}`);
           const extra = [
             firstDefined(last.icu_training_load, last.tss) != null ? `carga ${fmt0(firstDefined(last.icu_training_load, last.tss))}` : null,
             dec != null ? `desacoplamiento ${fmt1(dec)}%` : null,
@@ -2600,7 +2658,7 @@ function createServer() {
           fetchIntervals(a.id).catch(() => null),
           getHrZoneUpper(),
         ]);
-        const sp = firstDefined(a.average_speed, a.averageSpeed);
+        const sp = avgSpeedOf(a) ?? firstDefined(a.average_speed, a.averageSpeed);
         const gap = firstDefined(a.gap, a.icu_gap);
         const load = firstDefined(a.icu_training_load, a.tss);
         const rpe = firstDefined(a.icu_rpe, a.perceived_exertion);
@@ -2609,7 +2667,7 @@ function createServer() {
 
         const L = [`🏃 ${dayLabel(day)} (${day}) — ${a.name || a.type} [ID:${a.id}]`];
         L.push(`   ${((a.distance || 0) / 1000).toFixed(2)} km · ${fmtDuration(a.moving_time)}${sp ? ` · ${pS(sp)}/km` : ""}${gap ? ` (GAP ${pS(gap)})` : ""}` +
-          `${a.average_heartrate ? ` · FC ${fmt0(a.average_heartrate)}/${fmt0(a.max_heartrate)}` : ""}${a.average_cadence ? ` · cad ${fmt0(a.average_cadence)}` : ""}` +
+          `${a.average_heartrate ? ` · FC ${fmt0(a.average_heartrate)}/${fmt0(a.max_heartrate)}` : ""}${a.average_cadence ? ` · cad ${fmtCadence(a.average_cadence, a.type)}` : ""}` +
           `${load != null ? ` · carga ${fmt0(load)}` : ""}${temp != null ? ` · ${fmt0(temp)}°C` : ""}`);
 
         // Plan vs hecho
@@ -2748,10 +2806,10 @@ function createServer() {
             if (!a) return `${e.name}${pk ? ` (${pk.toFixed(0)} km)` : ""} → ${day < d ? "❌ no hecho" : "pendiente"}`;
             const r = pk && isRun(a) ? (a.distance || 0) / 1000 / pk : null;
             const mark = r == null ? "✅" : r >= 0.9 ? "✅" : r >= 0.7 ? "🟡" : "🟠";
-            return `${e.name}${pk ? ` (${pk.toFixed(0)})` : ""} → ${isRun(a) ? `${((a.distance || 0) / 1000).toFixed(1)} km ${pS(a.average_speed)} FC ${fmt0(a.average_heartrate)}` : fmtDuration(a.moving_time)}` +
+            return `${e.name}${pk ? ` (${pk.toFixed(0)})` : ""} → ${isRun(a) ? `${((a.distance || 0) / 1000).toFixed(1)} km ${pS(avgSpeedOf(a))} FC ${fmt0(a.average_heartrate)}` : fmtDuration(a.moving_time)}` +
               `${firstDefined(a.icu_rpe, a.perceived_exertion) != null ? ` RPE ${firstDefined(a.icu_rpe, a.perceived_exertion)}` : ""} ${mark}`;
           });
-          dn.filter(a => !used.has(a.id)).forEach(a => parts.push(`➕ ${a.name || a.type} ${isRun(a) ? `${((a.distance || 0) / 1000).toFixed(1)} km ${pS(a.average_speed)}` : fmtDuration(a.moving_time)}`));
+          dn.filter(a => !used.has(a.id)).forEach(a => parts.push(`➕ ${a.name || a.type} ${isRun(a) ? `${((a.distance || 0) / 1000).toFixed(1)} km ${pS(avgSpeedOf(a))}` : fmtDuration(a.moving_time)}`));
           L.push(`   ${dayLabel(day)} · ${parts.join(" | ")}`);
         }
         if (plKm > 0) L.push(`   Planificado: ${plKm.toFixed(1)} km${noKm ? ` + ${noKm} sesión(es) por tiempo` : ""} · hecho: ${cw.km.toFixed(1)} km`);
@@ -2893,7 +2951,7 @@ function createServer() {
         const acts = (await listActivities(range.oldest, range.newest)).slice().reverse().slice(0, limit);
         if (!acts.length) return { content: [{ type: "text", text: `No hay actividades (${range.oldest} → ${range.newest}).` }] };
         const L = acts.map(a => `${actDate(a)} ${a.name || a.type} (${a.type}) [ID:${a.id}] · ${a.distance > 0 ? `${(a.distance / 1000).toFixed(2)} km · ` : ""}${fmtDuration(a.moving_time)}` +
-          `${a.average_speed && (isRun(a) || isRideType(a.type) || isSwimType(a.type)) ? ` · ${fmtPace(a.average_speed, a.type)}` : ""}${a.average_heartrate ? ` · ${fmt0(a.average_heartrate)} bpm` : ""}` +
+          `${avgSpeedOf(a) && (isRun(a) || isRideType(a.type) || isSwimType(a.type)) ? ` · ${fmtPace(avgSpeedOf(a), a.type)}` : ""}${a.average_heartrate ? ` · ${fmt0(a.average_heartrate)} bpm` : ""}` +
           `${firstDefined(a.icu_training_load, a.tss) != null ? ` · carga ${fmt0(firstDefined(a.icu_training_load, a.tss))}` : ""}${firstDefined(a.icu_rpe, a.perceived_exertion) != null ? ` · RPE ${firstDefined(a.icu_rpe, a.perceived_exertion)}` : ""}`);
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
@@ -2920,7 +2978,7 @@ function createServer() {
           if (!ivs.length) return { content: [{ type: "text", text: "No hay intervalos para esta actividad." }] };
           const L = [`🔁 INTERVALOS (${ivs.length})`];
           ivs.forEach((iv, i) => L.push(`${String(i + 1).padStart(2)} ${iv.type || ""} ${((iv.distance || 0) / 1000).toFixed(2)} km · ${fmtSecs(iv.moving_time || iv.elapsed_time)} · ${fmtPace(iv.average_speed, act?.type) || "-"}` +
-            `${iv.average_heartrate ? ` · FC ${fmt0(iv.average_heartrate)}/${fmt0(iv.max_heartrate)}` : ""}${iv.average_cadence ? ` · ${fmt0(iv.average_cadence)} spm` : ""}`));
+            `${iv.average_heartrate ? ` · FC ${fmt0(iv.average_heartrate)}/${fmt0(iv.max_heartrate)}` : ""}${iv.average_cadence ? ` · ${fmtCadence(iv.average_cadence, act?.type)}` : ""}`));
           return { content: [{ type: "text", text: L.join("\n") }] };
         }
         const [st, act] = await Promise.all([
@@ -2950,11 +3008,11 @@ function createServer() {
           L.push(`❤️ ${zoneLabels(u).map((lab, i) => `${lab} ${Math.round(z[i] / tot * 100)}%`).join(" · ")}`);
         }
         const paceHead = isRideType(act?.type) ? "km/h" : isSwimType(act?.type) ? "ritmo/100m" : "ritmo";
-        L.push(view === "zones" ? `km ${paceHead} FC cad desnivel(GPS)` : `km ${paceHead} FC cad`);
+        L.push(view === "zones" ? `km ${paceHead} FC cad(${cadenceUnit(act?.type)}) desnivel(GPS)` : `km ${paceHead} FC cad(${cadenceUnit(act?.type)})`);
         b.forEach((x, k) => {
           if (!x.v.length && !x.h.length) return;
           const el = view === "zones" && x.a0 != null ? ` ${x.a1 - x.a0 >= 0 ? "+" : ""}${Math.round(x.a1 - x.a0)}m` : "";
-          L.push(`${k + 1} ${x.v.length ? (isRideType(act?.type) ? (mean(x.v) * 3.6).toFixed(1).replace(".", ",") : pS(isSwimType(act?.type) ? mean(x.v) * 10 : mean(x.v))) : "-"} ${x.h.length ? Math.round(mean(x.h)) : "-"} ${x.c.length ? Math.round(mean(x.c)) : "-"}${el}`);
+          L.push(`${k + 1} ${x.v.length ? (isRideType(act?.type) ? (mean(x.v) * 3.6).toFixed(1).replace(".", ",") : pS(isSwimType(act?.type) ? mean(x.v) * 10 : mean(x.v))) : "-"} ${x.h.length ? Math.round(mean(x.h)) : "-"} ${x.c.length ? cadenceValue(mean(x.c), act?.type) : "-"}${el}`);
         });
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
@@ -3924,16 +3982,16 @@ function createServer() {
         if (!d) return { content: [{ type: "text", text: `⚠️ Streams insuficientes para analizar la durabilidad de ${a.name || a.id}.` }] };
         const wholeDec = wholeRunDecoupling(a, await fetchStreams(a.id).catch(() => null));
         const L = [`🏃 DURABILIDAD — ${actDate(a)} · ${a.name || a.type} [ID:${a.id}]`,
-          `   ${(a.distance / 1000).toFixed(1)} km · ${fmtDuration(a.moving_time)} · ${a.average_speed ? fmtPace(a.average_speed, a.type) : ""}` +
+          `   ${(a.distance / 1000).toFixed(1)} km · ${fmtDuration(a.moving_time)} · ${avgSpeedOf(a) ? fmtPace(avgSpeedOf(a), a.type) : ""}` +
           `${a.average_heartrate ? ` · FC ${fmt0(a.average_heartrate)}` : ""}${firstDefined(a.average_temp, a.temp) != null ? ` · ${fmt0(firstDefined(a.average_temp, a.temp))}°C` : ""}` +
           `${(a.trainer || a.type === "VirtualRun") ? " · ⚠️ cinta: ritmo/cadencia no comparables con calle" : ""}`, ``,
-          `   tercio | km   | ritmo | GAP  | FC  | cadencia`];
+          `   tercio | km   | ritmo | GAP  | FC  | cadencia (${cadenceUnit(a.type)})`];
         d.thirds.forEach((t, i) => L.push(
-          `   ${i + 1}º     | ${t.km != null ? t.km.toFixed(1).padStart(4) : "  - "} | ${t.pace ? fmtSecs(t.pace) : "  -  "} | ${t.gap ? fmtSecs(t.gap) : "  -  "} | ${t.hr ? Math.round(t.hr) : " - "} | ${t.cad ? Math.round(t.cad) : "-"}`));
+          `   ${i + 1}º     | ${t.km != null ? t.km.toFixed(1).padStart(4) : "  - "} | ${t.pace ? fmtSecs(t.pace) : "  -  "} | ${t.gap ? fmtSecs(t.gap) : "  -  "} | ${t.hr ? Math.round(t.hr) : " - "} | ${t.cad ? cadenceValue(t.cad, a.type) : "-"}`));
         L.push(``, `📉 DERIVA (1º → 3º tercio)`);
         if (wholeDec.dec) L.push(`   Desacoplamiento (GAP): ${fmt1(wholeDec.dec.decoupling)}% ${wholeDec.dec.decoupling < 5 ? "🟢 acoplado" : wholeDec.dec.decoupling < 8 ? "🟡 deriva moderada" : "🔴 deriva alta"}`);
         else if (wholeDec.reason) L.push(`   Desacoplamiento: ${wholeDec.reason}`);
-        if (d.cadDrop != null) L.push(`   Cadencia: ${Math.round(d.thirds[0].cad)} → ${Math.round(d.thirds[2].cad)} (${d.cadDrop >= 0 ? "caída" : "subida"} ${fmt1(Math.abs(d.cadDrop))}%)`);
+        if (d.cadDrop != null) L.push(`   Cadencia: ${fmtCadence(d.thirds[0].cad, a.type)} → ${fmtCadence(d.thirds[2].cad, a.type)} (${d.cadDrop >= 0 ? "caída" : "subida"} ${fmt1(Math.abs(d.cadDrop))}%)`);
         if (d.hrDrift != null) L.push(`   FC: ${Math.round(d.thirds[0].hr)} → ${Math.round(d.thirds[2].hr)} (${d.hrDrift >= 0 ? "+" : ""}${Math.round(d.hrDrift)} bpm)`);
         if (d.paceDrift != null) L.push(`   Ritmo: ${fmtSecs(d.thirds[0].pace)} → ${fmtSecs(d.thirds[2].pace)} (${d.paceDrift >= 0 ? "+" : ""}${Math.round(d.paceDrift)} s/km)`);
 
@@ -5627,6 +5685,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
       },
       today: { hrv: todayW.hrv ?? null, restingHR: todayW.restingHR ?? null, sleepSecs: todayW.sleepSecs ?? null, weight: todayW.weight ?? null },
       hrv_baseline: hrvHist.length ? { mean: mean(hrvHist), sd: stdev(hrvHist) || 0 } : null,
+      hrv_band: hrvBand({ d, wl, garmin }),
       fitness: { ctl: fit.ctl ?? null, atl: fit.atl ?? null, tsb: fit.ctl != null && fit.atl != null ? fit.ctl - fit.atl : null,
         freshness: fit.ctl != null && fit.atl != null ? freshnessLabel(fit.ctl - fit.atl) : null },
       week_km: cur.km, week_runs: cur.runs, weekly: weeks,
@@ -5642,7 +5701,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
       events,
       activities: acts.slice().sort((a, b) => actDate(b).localeCompare(actDate(a))).slice(0, 15).map(a => ({
         id: a.id, date: actDate(a), name: a.name || a.type || "Actividad", type: a.type || "",
-        km: a.distance ? a.distance / 1000 : null, pace: fmtPace(a.average_speed, a.type),
+        km: a.distance ? a.distance / 1000 : null, pace: fmtPace(avgSpeedOf(a), a.type),
         hr: a.average_heartrate ?? null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null, moving_time: a.moving_time ?? null,
       })),
       goals: goalsCountdown(appProfile,
@@ -5760,6 +5819,9 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
     const upper = await getHrZoneUpper().catch(() => null);
     const zoneSecs = upper ? sessionZoneSecs(a, st, upper) : null;
     const zones = zoneSecs ? zoneSecs.map((v, i) => ({ zone: i + 1, secs: v, upper: upper[i] })) : null;
+    // La tarjeta de ritmo/velocidad media usa la cifra canónica
+    // (distancia/tiempo en movimiento), la misma que gráfica y chat.
+    if (avgSpeedOf(a)) fields.average_speed = avgSpeedOf(a);
     res.json({ id, fields, streams, zones, long_run: longRun, notes: activityNotes(a),
       elevation: elevationTotals(a, st?.alt),
       intervals: displayIntervals(ivList, a.type).map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (v == null || typeof v !== "object") o[k] = v; return o; }) });
@@ -6436,7 +6498,7 @@ async function computeInsights() {
           hrv: wl.filter(w => w.hrv > 0).map(w => ({ date: w.id, v: w.hrv })),
           efficiency: runs.filter(a => a.average_heartrate > 0 && a.average_speed > 0 && (a.distance || 0) > 5000)
             .map(a => ({ date: actDate(a), ef: +(a.average_speed * 60 / a.average_heartrate).toFixed(3),
-              decoupling: a.decoupling ?? a.pw_hr_decoupling ?? null, cadence: a.average_cadence ? Math.round(a.average_cadence * 2) : null })),
+              decoupling: a.decoupling ?? a.pw_hr_decoupling ?? null, cadence: cadenceValue(a.average_cadence, a.type) })),
           year: { km: +(runs.filter(a => actDate(a).startsWith(d.slice(0, 4))).reduce((s2, a) => s2 + (a.distance || 0), 0) / 1000).toFixed(0),
             runs: runs.filter(a => actDate(a).startsWith(d.slice(0, 4))).length,
             hours: +(acts.filter(a => actDate(a).startsWith(d.slice(0, 4))).reduce((s2, a) => s2 + (a.moving_time || 0), 0) / 3600).toFixed(0),
@@ -6957,7 +7019,7 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     "4. Nunca inventes IDs, cifras, registros ni fechas. Si no lo sabes, dilo en una frase («No lo tengo comprobado; lo consulto ahora») y llama la herramienta. Si una herramienta falla o Intervals limita, dilo en una frase y no rellenes el hueco con datos de memoria.",
     "5. Saludo o petición del día («buenos días», «cómo estoy hoy», «qué toca hoy»): consulta get_daily_briefing antes de responder con datos, salvo que el servidor ya lo haya inyectado en este turno.",
     "6. Consistencia con la app: las cifras de la app y las de tus herramientas salen del mismo cálculo. Predicciones solo de get_race_prediction; semáforo, Body Battery, sueño, HRV, FC en reposo, CTL/ATL/TSB, frescura y km de la semana, de get_daily_briefing; mejores marcas de get_best_efforts; adherencia y zonas de get_consistency_report; carga y riesgo de get_injury_risk; histórico de get_race_prep_history; detalle de sesión de get_post_workout_report. Si el atleta cita una cifra de la app distinta de la tuya, consulta la herramienta en este turno y quédate con su valor, sin discutir de memoria.",
-    "7. Cifras de la app sin herramienta directa: la deuda de sueño usa un objetivo editable guardado en el dispositivo (defecto 8 h/noche) que no ves; no la inventes ni la calcules con otro objetivo sin decirlo: pide el objetivo o calcula desde get_wellness declarando el objetivo usado. La cuenta atrás sale del bloque «Cuenta atrás de objetivos» si está; si no está, consúltala con get_events y el perfil antes de dar días. El anillo «Preparación» sin Garmin es una puntuación propia de la app que el briefing te da; nunca la llames Body Battery ni readiness de Garmin. HRV de hoy y su media de 30 días son de intervals; el baseline y estado de Garmin son otra cifra y se etiquetan como Garmin. La puntuación de sueño de la app es la de Garmin; el score de get_wellness es el de intervals.",
+    "7. Cifras de la app sin herramienta directa: la deuda de sueño usa un objetivo editable guardado en el dispositivo (defecto 8 h/noche) que no ves; no la inventes ni la calcules con otro objetivo sin decirlo: pide el objetivo o calcula desde get_wellness declarando el objetivo usado. La cuenta atrás sale del bloque «Cuenta atrás de objetivos» si está; si no está, consúltala con get_events y el perfil antes de dar días. El anillo «Preparación» sin Garmin es una puntuación propia de la app que el briefing te da; nunca la llames Body Battery ni readiness de Garmin. La banda HRV es una sola en app y chat: la equilibrada de Garmin si el briefing la da como tal, si no el rango propio de 30 días (media ± DE) etiquetado como propio; di siempre de cuál hablas y si hoy cae dentro, por debajo o por encima y por cuántos ms. La puntuación de sueño de la app es la de Garmin; el score de get_wellness es el de intervals.",
     "8. Alcance estricto: responde solo a lo que el atleta pregunta en este mensaje. No añadas el informe de hoy, predicciones ni secciones ya dichas en la conversación si no las pide ahora, aunque el contexto inyectado (perfil, histórico, adherencia, cuenta atrás) las contenga: ese contexto es referencia, no el guion de la respuesta. No llames get_daily_briefing ni get_race_prediction salvo petición expresa de informe/predicciones o que sea imprescindible para responder lo preguntado. Un saludo a secas sí es petición del informe del día; saludo con pregunta concreta, solo la pregunta. No corrijas cifras anteriores salvo error real comprobado con la herramienta en este turno.",
     "9. Lesiones y molestias, una sola verdad: el estado sale de get_injury_risk, que cruza el registro editable de molestias de la app ([pain], zonas canónicas: tibial = tibial anterior, una sola molestia con su histórico), las notas y el diario de los entrenos recientes y lo que el atleta te cuenta en el chat, nunca del perfil: el perfil no tiene campo de lesiones y no debes buscarlo ni escribirlo ahí con update_app_profile. Si el atleta te cuenta en el chat una molestia nueva o un cambio (incluido que está a 0), regístralo en ese mismo turno con log_pain usando la zona e intensidad que él dé; si no da intensidad, pregúntasela en una frase y no la inventes ni registres sin ella. Si pide cambiar algo de lesiones o molestias, se registra en el registro con log_pain, no en el perfil. Si una nota de entreno y el registro difieren, manda la fecha más reciente y dilo con su fecha y fuente. Nunca des por resuelta una molestia solo porque no haya registro reciente.",
     "10. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",

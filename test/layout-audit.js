@@ -470,6 +470,13 @@ check(/\.iv-table\{table-layout:fixed\}/.test(html)
 check(html.includes("'iv-table'") && html.includes("ivTypeEs"),
   "El detalle debe pintar la tabla de intervalos con su clase y tipos en español");
 
+// v7.77: banda HRV (franja en gráfica y barra en Hoy) y ritmo medio único.
+for (const needle of ["hrvBandHtml", "hrv-band-track", "hrv-band-mark",
+    "band:d.hrv_band", "paceAvg", "avgValue"])
+  check(html.includes(needle), `v7.77: falta ${needle}`);
+check(html.includes(".iv-table td:nth-child(n+2){white-space:nowrap"),
+  "v7.77: distancia/tiempo/ritmo/FC de la tabla sin partirse en dos líneas");
+
 if (problems.length) {
   console.error("Auditoría de solapes: " + problems.length + " problema(s)");
   for (const p of problems) console.error(" - " + p);
