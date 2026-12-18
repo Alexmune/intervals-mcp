@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.75.0";
+const VERSION    = "7.76.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -621,8 +621,13 @@ function toArray(data, key) {
   return [];
 }
 
+const isRideType = (type = "") => /(ride|bike|cycling)/i.test(type || "");
+// Velocidad de bici en km/h con un decimal, igual en app y chat.
+const fmtKmh = (mps) => (mps > 0 ? `${(mps * 3.6).toFixed(1).replace(".", ",")} km/h` : null);
 function fmtPace(mps, type = "") {
   if (!mps || mps <= 0) return null;
+  // Bici: velocidad en km/h, nunca ritmo por km.
+  if (isRideType(type)) return fmtKmh(mps);
   // Natación: ritmo por 100 m, nunca por km.
   const swim = /swim/i.test(type || "");
   const total = Math.round((swim ? 100 : 1000) / mps);
@@ -1549,6 +1554,64 @@ const ivSecs = (iv) => iv.moving_time || iv.elapsed_time || 0;
 // Intervalos útiles: con distancia y ≥10 s (Garmin mete fragmentos de 1 s al pulsar vuelta)
 const usefulIntervals = (arr) => (arr || []).filter(iv => (iv.distance || 0) > 0 && ivSecs(iv) >= 10)
   .sort((x, y) => (x.start_index ?? 0) - (y.start_index ?? 0));
+// Intervalos para mostrar (detalle de la app y get_activity_data, misma
+// lista en las dos superficies): fuera los fragmentos ínfimos en cualquier
+// posición (<10 s y <25 m) y el resto final tras parar el entreno antes de
+// finalizarlo en el reloj. El resto final es la cola de intervalos tras el
+// último real que suma ≤180 s parado o casi parado (cada uno ≤25 m y
+// ≤1 m/s), sin tocar un enfriamiento etiquetado como tal. Si la sesión no
+// trae distancia ni velocidad (rodillo sin sensor), no se puede distinguir
+// pedalear suave de estar parado: la cola oculta se limita a ≤60 s.
+// Un intervalo real corto marcado a propósito (p. ej. 25 s a tope) lleva
+// distancia y velocidad, así que nunca entra en la cola oculta.
+function displayIntervals(arr, activityType = "") {
+  let ivs = (arr || []).slice()
+    .sort((x, y) => (x.start_index ?? 0) - (y.start_index ?? 0))
+    .filter(iv => !(ivSecs(iv) < 10 && (iv.distance || 0) < 25));
+  // Natación: un bloque continuo entre dos pausas es un solo intervalo.
+  // Los WORK seguidos sin descanso entre medias son cortes de la detección
+  // automática de Intervals.icu al cambiar el ritmo (p. ej. un largo lento
+  // en la pared), no series marcadas: en piscina marcar vuelta crea un
+  // descanso. Se fusionan sumando distancia y tiempo; las series separadas
+  // por una pausa real (RECOVERY) nunca se fusionan.
+  if (isSwimType(activityType)) {
+    const merged = [];
+    for (const iv of ivs) {
+      const prev = merged[merged.length - 1];
+      const isWork = String(iv.type || "").toUpperCase() === "WORK";
+      if (isWork && prev && String(prev.type || "").toUpperCase() === "WORK") {
+        const prevSecs = ivSecs(prev), secs = prevSecs + ivSecs(iv);
+        const dist = (prev.distance || 0) + (iv.distance || 0);
+        const hrSecs = (prev.average_heartrate ? prevSecs : 0)
+          + (iv.average_heartrate ? ivSecs(iv) : 0);
+        if (hrSecs > 0) prev.average_heartrate =
+          ((prev.average_heartrate || 0) * (prev.average_heartrate ? prevSecs : 0)
+            + (iv.average_heartrate || 0) * (iv.average_heartrate ? ivSecs(iv) : 0)) / hrSecs;
+        prev.distance = dist;
+        prev.moving_time = (prev.moving_time || 0) + (iv.moving_time || 0);
+        prev.elapsed_time = (prev.elapsed_time || 0) + (iv.elapsed_time || 0);
+        prev.average_speed = secs > 0 ? dist / secs : 0;
+        prev.max_heartrate = Math.max(prev.max_heartrate || 0, iv.max_heartrate || 0) || null;
+        prev.end_index = iv.end_index ?? prev.end_index;
+      } else merged.push({ ...iv });
+    }
+    ivs = merged;
+  }
+  const hasMotion = ivs.some(iv => (iv.distance || 0) > 25 || (iv.average_speed || 0) > 1);
+  const tailCap = hasMotion ? 180 : 60;
+  let tail = 0;
+  while (ivs.length > 1) {
+    const iv = ivs[ivs.length - 1];
+    const secs = ivSecs(iv), dist = iv.distance || 0;
+    const speed = iv.average_speed || (secs > 0 ? dist / secs : 0);
+    const labelled = /cooldown|warmup/i.test(iv.type || "");
+    const realBefore = ivs.slice(0, -1).some(x => ivSecs(x) >= 60 || (x.distance || 0) >= 100);
+    if (labelled || !realBefore || secs > tailCap || dist > 25 || speed > 1
+        || tail + secs > tailCap) break;
+    tail += secs; ivs.pop();
+  }
+  return ivs;
+}
 const plannedKm = (e) => {
   if (e.distance > 0) return e.distance / 1000;
   const st = parseWorkoutText(e.description);
@@ -2489,7 +2552,7 @@ function createServer() {
           const lastDate = (last.start_date_local||"").split("T")[0];
           const gap = Math.round((new Date(`${d}T12:00:00Z`) - new Date(`${lastDate}T12:00:00Z`)) / 86400000);
           L.push(``, `🏃 ÚLTIMA ACTIVIDAD — ${lastDate}${gap >= 3 ? ` (hace ${gap} días — ¿falta sincronizar?)` : ""} [ID:${last.id}]`);
-          L.push(`   ${last.name || last.type}: ${last.distance ? (last.distance/1000).toFixed(2) + " km · " : ""}${fmtDuration(last.moving_time)}${last.average_speed ? " · " + fmtPace(last.average_speed) : ""}${last.average_heartrate ? " · " + fmt0(last.average_heartrate) + " bpm" : ""}`);
+          L.push(`   ${last.name || last.type}: ${last.distance ? (last.distance/1000).toFixed(2) + " km · " : ""}${fmtDuration(last.moving_time)}${last.average_speed ? " · " + fmtPace(last.average_speed, last.type) : ""}${last.average_heartrate ? " · " + fmt0(last.average_heartrate) + " bpm" : ""}`);
           const extra = [
             firstDefined(last.icu_training_load, last.tss) != null ? `carga ${fmt0(firstDefined(last.icu_training_load, last.tss))}` : null,
             dec != null ? `desacoplamiento ${fmt1(dec)}%` : null,
@@ -2830,7 +2893,7 @@ function createServer() {
         const acts = (await listActivities(range.oldest, range.newest)).slice().reverse().slice(0, limit);
         if (!acts.length) return { content: [{ type: "text", text: `No hay actividades (${range.oldest} → ${range.newest}).` }] };
         const L = acts.map(a => `${actDate(a)} ${a.name || a.type} (${a.type}) [ID:${a.id}] · ${a.distance > 0 ? `${(a.distance / 1000).toFixed(2)} km · ` : ""}${fmtDuration(a.moving_time)}` +
-          `${a.average_speed && isRun(a) ? ` · ${pS(a.average_speed)}` : ""}${a.average_heartrate ? ` · ${fmt0(a.average_heartrate)} bpm` : ""}` +
+          `${a.average_speed && (isRun(a) || isRideType(a.type) || isSwimType(a.type)) ? ` · ${fmtPace(a.average_speed, a.type)}` : ""}${a.average_heartrate ? ` · ${fmt0(a.average_heartrate)} bpm` : ""}` +
           `${firstDefined(a.icu_training_load, a.tss) != null ? ` · carga ${fmt0(firstDefined(a.icu_training_load, a.tss))}` : ""}${firstDefined(a.icu_rpe, a.perceived_exertion) != null ? ` · RPE ${firstDefined(a.icu_rpe, a.perceived_exertion)}` : ""}`);
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
@@ -2850,15 +2913,18 @@ function createServer() {
     async ({ activity_id, view = "splits", from_km, to_km }) => {
       try {
         if (view === "intervals") {
-          const raw = await fetchIntervals(activity_id);
-          const ivs = raw?.icu_intervals || [];
+          const [raw, act] = await Promise.all([
+            fetchIntervals(activity_id), fetchActivity(activity_id).catch(() => null)]);
+          // Misma lista que la tabla del detalle: sin fragmentos ni resto final.
+          const ivs = displayIntervals(raw?.icu_intervals || [], act?.type);
           if (!ivs.length) return { content: [{ type: "text", text: "No hay intervalos para esta actividad." }] };
           const L = [`🔁 INTERVALOS (${ivs.length})`];
-          ivs.forEach((iv, i) => L.push(`${String(i + 1).padStart(2)} ${iv.type || ""} ${((iv.distance || 0) / 1000).toFixed(2)} km · ${fmtSecs(iv.moving_time || iv.elapsed_time)} · ${pS(iv.average_speed)}` +
+          ivs.forEach((iv, i) => L.push(`${String(i + 1).padStart(2)} ${iv.type || ""} ${((iv.distance || 0) / 1000).toFixed(2)} km · ${fmtSecs(iv.moving_time || iv.elapsed_time)} · ${fmtPace(iv.average_speed, act?.type) || "-"}` +
             `${iv.average_heartrate ? ` · FC ${fmt0(iv.average_heartrate)}/${fmt0(iv.max_heartrate)}` : ""}${iv.average_cadence ? ` · ${fmt0(iv.average_cadence)} spm` : ""}`));
           return { content: [{ type: "text", text: L.join("\n") }] };
         }
-        const st = await fetchStreams(activity_id);
+        const [st, act] = await Promise.all([
+          fetchStreams(activity_id), fetchActivity(activity_id).catch(() => null)]);
         if (!st.dist.length) return { content: [{ type: "text", text: "No hay streams para esta actividad." }] };
         if (view === "decoupling") {
           const r = computeDecoupling({ ...st, vel: gapVelocity(st.vel, st.dist, st.alt) }, from_km != null ? from_km * 1000 : null, to_km != null ? to_km * 1000 : null);
@@ -2883,11 +2949,12 @@ function createServer() {
           const tot = z.reduce((x, y) => x + y, 0) || 1;
           L.push(`❤️ ${zoneLabels(u).map((lab, i) => `${lab} ${Math.round(z[i] / tot * 100)}%`).join(" · ")}`);
         }
-        L.push(view === "zones" ? `km ritmo FC cad desnivel(GPS)` : `km ritmo FC cad`);
+        const paceHead = isRideType(act?.type) ? "km/h" : isSwimType(act?.type) ? "ritmo/100m" : "ritmo";
+        L.push(view === "zones" ? `km ${paceHead} FC cad desnivel(GPS)` : `km ${paceHead} FC cad`);
         b.forEach((x, k) => {
           if (!x.v.length && !x.h.length) return;
           const el = view === "zones" && x.a0 != null ? ` ${x.a1 - x.a0 >= 0 ? "+" : ""}${Math.round(x.a1 - x.a0)}m` : "";
-          L.push(`${k + 1} ${x.v.length ? pS(mean(x.v)) : "-"} ${x.h.length ? Math.round(mean(x.h)) : "-"} ${x.c.length ? Math.round(mean(x.c)) : "-"}${el}`);
+          L.push(`${k + 1} ${x.v.length ? (isRideType(act?.type) ? (mean(x.v) * 3.6).toFixed(1).replace(".", ",") : pS(isSwimType(act?.type) ? mean(x.v) * 10 : mean(x.v))) : "-"} ${x.h.length ? Math.round(mean(x.h)) : "-"} ${x.c.length ? Math.round(mean(x.c)) : "-"}${el}`);
         });
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
@@ -3857,7 +3924,7 @@ function createServer() {
         if (!d) return { content: [{ type: "text", text: `⚠️ Streams insuficientes para analizar la durabilidad de ${a.name || a.id}.` }] };
         const wholeDec = wholeRunDecoupling(a, await fetchStreams(a.id).catch(() => null));
         const L = [`🏃 DURABILIDAD — ${actDate(a)} · ${a.name || a.type} [ID:${a.id}]`,
-          `   ${(a.distance / 1000).toFixed(1)} km · ${fmtDuration(a.moving_time)} · ${a.average_speed ? fmtPace(a.average_speed) : ""}` +
+          `   ${(a.distance / 1000).toFixed(1)} km · ${fmtDuration(a.moving_time)} · ${a.average_speed ? fmtPace(a.average_speed, a.type) : ""}` +
           `${a.average_heartrate ? ` · FC ${fmt0(a.average_heartrate)}` : ""}${firstDefined(a.average_temp, a.temp) != null ? ` · ${fmt0(firstDefined(a.average_temp, a.temp))}°C` : ""}` +
           `${(a.trainer || a.type === "VirtualRun") ? " · ⚠️ cinta: ritmo/cadencia no comparables con calle" : ""}`, ``,
           `   tercio | km   | ritmo | GAP  | FC  | cadencia`];
@@ -5664,7 +5731,10 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
       const n = st.time.length, step = Math.max(1, Math.floor(n / 800)), pts = [];
       for (let i = 0; i < n; i += step) pts.push({
         t: st.time[i], km: st.dist[i] != null ? +(st.dist[i] / 1000).toFixed(3) : null,
-        pace: st.vel[i] > (isSwimType(a.type) ? 0.2 : 0.5) ? Math.round((isSwimType(a.type) ? 100 : 1000) / st.vel[i]) : null,
+        // Bici: el punto lleva velocidad en km/h; carrera seg/km; natación seg/100m.
+        pace: isRideType(a.type)
+          ? (st.vel[i] > 0.5 ? +(st.vel[i] * 3.6).toFixed(1) : null)
+          : st.vel[i] > (isSwimType(a.type) ? 0.2 : 0.5) ? Math.round((isSwimType(a.type) ? 100 : 1000) / st.vel[i]) : null,
         hr: st.hr[i] ?? null, cad: st.cad[i] ?? null, alt: st.alt[i] ?? null,
         pwr: st.pwr[i] ?? null, temp: st.temp?.[i] ?? null, grade: st.grade?.[i] ?? null,
       });
@@ -5692,7 +5762,7 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
     const zones = zoneSecs ? zoneSecs.map((v, i) => ({ zone: i + 1, secs: v, upper: upper[i] })) : null;
     res.json({ id, fields, streams, zones, long_run: longRun, notes: activityNotes(a),
       elevation: elevationTotals(a, st?.alt),
-      intervals: ivList.map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (v == null || typeof v !== "object") o[k] = v; return o; }) });
+      intervals: displayIntervals(ivList, a.type).map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (v == null || typeof v !== "object") o[k] = v; return o; }) });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
