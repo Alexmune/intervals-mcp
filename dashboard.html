@@ -52,11 +52,11 @@ table{width:100%;border-collapse:separate;border-spacing:0;font-size:13.5px;font
 .iv-table{table-layout:fixed}
 .iv-table th,.iv-table td{padding:10px 6px;overflow-wrap:break-word}
 .iv-table th{letter-spacing:.04em}
-.iv-table th:nth-child(1),.iv-table td:nth-child(1){width:24%}
+.iv-table th:nth-child(1),.iv-table td:nth-child(1){width:20%}
 .iv-table th:nth-child(2),.iv-table td:nth-child(2){width:20%}
 .iv-table th:nth-child(3),.iv-table td:nth-child(3){width:17%}
-.iv-table th:nth-child(4),.iv-table td:nth-child(4){width:21%}
-.iv-table th:nth-child(5),.iv-table td:nth-child(5){width:18%}
+.iv-table th:nth-child(4),.iv-table td:nth-child(4){width:24%}
+.iv-table th:nth-child(5),.iv-table td:nth-child(5){width:19%}
 td,th{padding:11px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{color:var(--mut2);font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.1em}
 tr:last-child td{border-bottom:0}
@@ -225,9 +225,9 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
  .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .actcard,.plancard{padding:16px;border-radius:19px}
  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap}
- table.iv-table{display:table;overflow-x:visible;white-space:normal;font-size:13px}
- .iv-table th,.iv-table td{padding:9px 3px}
- .iv-table{font-size:12.5px}.iv-table th{font-size:10.5px;letter-spacing:.03em;white-space:nowrap}
+ table.iv-table{display:table;overflow-x:visible;white-space:normal;font-size:12px}
+ .iv-table th,.iv-table td{padding:9px 2px}
+ .iv-table th{font-size:9.5px;letter-spacing:.02em;white-space:nowrap}
  .iv-table td:nth-child(n+2){white-space:nowrap;font-variant-numeric:tabular-nums}
  .kv{grid-template-columns:1fr}
  #login{margin:10vh 14px;padding:24px}
@@ -922,12 +922,17 @@ const cadFactor=t=>isStep(t)?2:1;
 const cadUnit=t=>isStep(t)?'pasos/min':isRide(t)?'rpm':'ciclos/min';
 const cadValue=(v,t)=>v>0?Math.round(v*cadFactor(t)):null;
 const kmhFmt=mps=>mps>0?(mps*3.6).toFixed(1).replace('.',',')+' km/h':'—';
-// Tiempo de intervalo: los descansos cortos se leen en segundos, no «0 min».
+// Tiempo de intervalo compacto m:ss (descansos cortos en segundos, no
+// «0 min»): «16 min 30 s» no cabía en su columna y se encimaba al ritmo.
 const ivDurFmt=s=>{if(!s)return'—';const t=Math.round(s);if(t<60)return t+' s';
- const m=Math.floor(t/60),r=t%60;
- if(m>=60)return Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')+' min';
- return r?m+' min '+String(r).padStart(2,'0')+' s':m+' min'};
-const ivTypeEs=t=>({WORK:'Trabajo',RECOVERY:'Descanso',WARMUP:'Calentamiento',COOLDOWN:'Enfriamiento',REST:'Descanso'}[String(t||'').toUpperCase()]||cap(t||'—'));
+ return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+// Distancia de intervalo compacta: natación en m; el resto en km con coma
+// decimal, 2 decimales bajo 10 km y 1 desde ahí («0,75 km», «12,3 km»).
+const ivDistFmt=(d,swim)=>!d?'—':swim?Math.round(d)+' m'
+ :(d/1000<10?(d/1000).toFixed(2):(d/1000).toFixed(1)).replace('.',',')+' km';
+// El espacio de ancho cero deja partir «Calentamiento»/«Enfriamiento» en
+// dos líneas sin guion cuando la columna Tipo es estrecha en el móvil.
+const ivTypeEs=t=>({WORK:'Trabajo',RECOVERY:'Descanso',WARMUP:'Calenta\u200bmiento',COOLDOWN:'Enfria\u200bmiento',REST:'Descanso'}[String(t||'').toUpperCase()]||cap(t||'—'));
 const distFmt=(km,type)=>km==null?null:(isSwim(type)?Math.round(km*1000)+' m':km.toFixed(1)+' km');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const durFmt=s=>{if(!s)return null;const t=Math.round(s/60);return t>=60?Math.floor(t/60)+' h '+String(t%60).padStart(2,'0')+' min':t+' min'};
@@ -1397,14 +1402,16 @@ function hrvBandHtml(band){
  const pct=v=>Math.max(0,Math.min(100,(v-min)/(max-min)*100));
  const diff=Number.isFinite(band.diff)?band.diff
   :Math.round(band.today<band.low?band.low-band.today:band.today-band.high);
- const state=band.today>=band.low&&band.today<=band.high?'<b>Dentro de la banda</b>'
-  :band.today<band.low?'<b>'+diff+' ms por debajo</b> de la banda'
-  :'<b>'+diff+' ms por encima</b> de la banda';
+ // En Hoy solo estado y valores, sin la palabra «banda» (en la gráfica
+ // la leyenda sí la conserva).
+ const state=band.today>=band.low&&band.today<=band.high?'<b>Dentro</b>'
+  :band.today<band.low?'<b>'+diff+' ms por debajo</b>'
+  :'<b>'+diff+' ms por encima</b>';
  return '<div class="hrv-band"><div class="hrv-band-track" style="--b0:'+pct(band.low).toFixed(1)+'%;--b1:'+pct(band.high).toFixed(1)+'%">'
   +'<span class="hrv-band-mark" style="left:'+pct(band.today).toFixed(1)+'%"></span></div>'
   +'<div class="hrv-band-labs"><span style="left:'+pct(band.low).toFixed(1)+'%">'+band.low+'</span>'
   +'<span style="left:'+pct(band.high).toFixed(1)+'%">'+band.high+' ms</span></div>'
-  +'<div class="hrv-band-state">'+state+' · '+esc(band.label||'Banda')+' '+band.low+'–'+band.high+' ms</div></div>';
+  +'<div class="hrv-band-state">'+state+' · '+band.low+'–'+band.high+' ms</div></div>';
 }
 function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly||[];d.events=d.events||[];d.activities=d.activities||[];
  $('login').hidden=true;$('app').hidden=false;
@@ -2281,7 +2288,7 @@ async function detail(id){
   h+='<div class="chart-block has-help">'+helpBtn('zonas-detalle')+'<div class="chart-head"><h3>Tiempo en zonas de FC</h3></div>'
    +d.zones.filter(z=>z.secs>0).map(z=>'<div class="zone-row"><div style="display:flex;justify-content:space-between;gap:14px" class="sub"><span>Z'+z.zone+' (≤'+z.upper+' ppm)</span><span>'+Math.floor(z.secs/60)+' min '+String(z.secs%60).padStart(2,'0')+' s · '+Math.round(z.secs/zt*100)+'%</span></div><div class="zone-track"><div class="zone-fill" style="width:'+Math.round(z.secs/zt*100)+'%;background:'+['#34d399','#a3e635','#facc15','#fbbf24','#fb7185','#c084fc','#38bdf8'][z.zone-1]+'"></div></div></div>').join('')+'</div>'}
  if(!strength&&d.intervals?.length>1)h+='<div class="chart-block"><div class="chart-head"><h3>Intervalos</h3></div>'+table(['Tipo','Distancia','Tiempo',ride?'Velocidad':'Ritmo','FC media'],
-  d.intervals.map(x=>[esc(ivTypeEs(x.type)),x.distance?(swim?Math.round(x.distance)+' m':(x.distance/1000).toFixed(2)+' km'):'—',ivDurFmt(x.moving_time||x.elapsed_time),
+  d.intervals.map(x=>[esc(ivTypeEs(x.type)),ivDistFmt(x.distance,swim),ivDurFmt(x.moving_time||x.elapsed_time),
    x.average_speed?(ride?kmhFmt(x.average_speed):paceFmt((swim?100:1000)/x.average_speed,swim)):'—',x.average_heartrate?Math.round(x.average_heartrate):'—']),'iv-table')+'</div>';
  $('dbody').innerHTML=h;$('detailOverlay').scrollTop=0;
  const gr=$('gotoReview');if(gr)gr.onclick=()=>{closeDetail();showView('hoy');$('review').scrollIntoView({behavior:'smooth'})};

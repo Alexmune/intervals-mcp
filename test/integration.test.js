@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.77.2");
+  assert.equal(h.version, "7.77.3");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1777,7 +1777,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.77.2");
+  assert.equal(health.version, "7.77.3");
   mock.state.fail.length = 0;
 });
 
@@ -1960,7 +1960,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.77.2");
+    assert.equal(health.version, "7.77.3");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -3126,4 +3126,48 @@ test("v7.77.1: el panel parsea y una tarjeta rota no deja la app en negro", asyn
   const okHtml = hrvBandHtml({ low: 70, high: 90, today: 65, label: "Banda de prueba" });
   assert.match(okHtml, /5 ms por debajo/, "banda válida: estado interpretable");
   assert.match(okHtml, /hrv-band-mark/, "banda válida: marcador pintado");
+});
+
+test("v7.77.3: Hoy sin «banda» y tabla de intervalos sin solape", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { createContext, runInContext } = await import("node:vm");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  // Hoy: estado y valores, sin la palabra «banda». La gráfica conserva
+  // «Banda» en la leyenda (band.label) y el chat sigue diciéndola.
+  const from = html.indexOf("// Defensa de render");
+  const to = html.indexOf("function renderDashboard");
+  const ctx = createContext({ console, esc: v => String(v ?? "") });
+  runInContext(html.slice(from, to)
+    + "\n;globalThis.__t={hrvBandHtml};", ctx);
+  const { hrvBandHtml } = ctx.__t;
+  const dentro = hrvBandHtml({ low: 78, high: 90, today: 80, label: "Banda" });
+  assert.match(dentro, /<b>Dentro<\/b> · 78–90 ms/, "Hoy: dentro, solo valores");
+  assert.ok(!/banda/i.test(dentro), "Hoy: sin la palabra «banda»");
+  const debajo = hrvBandHtml({ low: 78, high: 90, today: 73, label: "Banda" });
+  assert.match(debajo, /<b>5 ms por debajo<\/b> · 78–90 ms/,
+    "Hoy: fuera, cuántos ms y valores");
+  assert.ok(!/banda/i.test(debajo), "Hoy: sin «banda» también fuera");
+  assert.ok(html.includes("esc(band.label)"),
+    "gráfica: la leyenda conserva «Banda» con su rango");
+  // Tabla: tiempo compacto m:ss y distancia compacta, que es lo que
+  // hace que las columnas quepan sin encimarse (medido en la auditoría).
+  const slice = (a, b) => html.slice(html.indexOf(a), html.indexOf(b, html.indexOf(a)));
+  const ctx2 = createContext({});
+  runInContext([
+    slice("const cap=", "\n"),
+    slice("const ivDurFmt=", "const ivDistFmt="),
+    slice("const ivDistFmt=", "// El espacio de ancho cero"),
+    slice("const ivTypeEs=", "\n"),
+  ].join("\n") + "\n;globalThis.__f={ivDurFmt,ivDistFmt,ivTypeEs};", ctx2);
+  const { ivDurFmt, ivDistFmt, ivTypeEs } = ctx2.__f;
+  assert.equal(ivDurFmt(16), "16 s");
+  assert.equal(ivDurFmt(569), "9:29");
+  assert.equal(ivDurFmt(990), "16:30");
+  assert.equal(ivDurFmt(3930), "65:30");
+  assert.equal(ivDistFmt(475, true), "475 m");
+  assert.equal(ivDistFmt(7500, false), "7,50 km");
+  assert.equal(ivDistFmt(12300, false), "12,3 km");
+  assert.equal(ivTypeEs("WORK"), "Trabajo");
+  assert.ok(ivTypeEs("WARMUP").includes("\u200b"),
+    "Calentamiento puede partir en dos líneas sin guion");
 });

@@ -74,6 +74,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.77.3
+
+- **Hoy sin la palabra «banda»**: la tarjeta «HRV hoy» muestra solo el estado y los valores («Dentro · 78–90 ms», «5 ms por debajo · 78–90 ms»). La leyenda de la gráfica «HRV y sueño · 30 días» conserva «Banda» con su rango y el chat sigue llamándola banda; la cifra y el rango son los mismos en todas partes.
+- **Tabla de intervalos sin solape**: el tiempo de cada intervalo se lee compacto en m:ss («16:30», descansos cortos en segundos) y la distancia en km con coma decimal (2 decimales bajo 10 km, 1 desde ahí), con anchos de columna rebalanceados y fuente/padding móviles ajustados. Antes «16 min 30 s» no cabía en su columna fija y se encimaba al ritmo («16 min 30s2:12/100m»). «Calentamiento»/«Enfriamiento» pueden partir en dos líneas sin guion. La auditoría de layout ahora mide geométricamente cada columna contra el contenido máximo que producen los formateadores reales a 360 y 390px, así una regresión de formato rompe los tests antes de publicar. Sin peticiones extra.
+
 ## Novedades v7.77.2
 
 - **La banda HRV se llama «banda»**: fuera la etiqueta «Banda equilibrada Garmin» del panel de Hoy, de la leyenda de la gráfica «HRV y sueño · 30 días», de las ayudas y del chat. Ahora la gráfica pone «Banda» con su rango y Hoy «Banda 70–90 ms» junto al estado (dentro, o cuántos ms por debajo/encima); si la banda es el rango propio, sigue distinguiéndose como «Banda propia 30 días». Solo textos: el cálculo de la banda no cambia y no hay peticiones extra.
