@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.74.0");
+  assert.equal(h.version, "7.75.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -490,6 +490,14 @@ test("panel: /app sirve la página y /api/dashboard exige token y devuelve datos
   const d = await r.json();
   assert.ok(d.readiness.level);
   assert.ok(Array.isArray(d.wellness) && d.wellness.length > 0);
+  // v7.75: HRV y sueño a 30 días de calendario, terminando hoy, sin
+  // tocar la serie wellness que alimenta la gráfica de carga.
+  assert.equal(d.wellness30.length, 30);
+  assert.equal(d.wellness30[29].date, d.date);
+  assert.equal(d.wellness30[0].date, day(-29));
+  assert.ok(d.wellness30.every((x, i) => i === 0 || x.date > d.wellness30[i - 1].date),
+    "wellness30 en orden y sin duplicados");
+  assert.ok(d.wellness.length <= 28, "wellness sigue en su ventana de siempre");
   assert.ok(Array.isArray(d.activities) && d.activities.length > 0);
   assert.ok(Array.isArray(d.weekly) && d.weekly.length === 8);
   assert.ok(d.events.every(e => "description" in e && "moving_time" in e));
@@ -1769,7 +1777,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.74.0");
+  assert.equal(health.version, "7.75.0");
   mock.state.fail.length = 0;
 });
 
@@ -1952,7 +1960,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.74.0");
+    assert.equal(health.version, "7.75.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");

@@ -779,13 +779,13 @@ body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]
 <div class="view" id="view-graficas">
 <section class="card" id="cfgCard" hidden><h2>Configurar gráficas</h2>
 <p class="sub" style="margin:0 0 8px">Marca cuáles se ven y usa las flechas para cambiar su orden.</p><div id="cfgPanel"></div></section>
-<section class="card" data-chart-id="hrv-sueno" data-help="hrv-sueno"><h2>HRV y sueño · 7 días</h2><div id="ch1"></div></section>
+<section class="card" data-chart-id="hrv-sueno" data-help="hrv-sueno"><h2>HRV y sueño · 30 días</h2><div id="ch1"></div></section>
 <section class="card" data-chart-id="forma" data-help="forma"><h2>Forma · CTL / ATL / TSB</h2><div id="ch2"></div></section>
 <section class="card" data-chart-id="riesgo" data-help="riesgo"><h2>Carga y riesgo</h2><div id="riskPanel"><p class="sub">Calculando…</p></div></section>
 <section class="card" data-chart-id="adherencia" data-help="adherencia"><h2>Adherencia al plan · 8 semanas</h2><div id="adherence"><p class="sub">Calculando…</p></div></section>
 <section class="card" data-chart-id="volumen" data-help="volumen"><h2>Volumen semanal</h2><div id="ch3"></div></section>
 <section class="card" data-chart-id="zonas" data-help="zonas"><h2>Zonas de FC por semana</h2><div id="zoneWeeks"></div></section>
-<section class="card" data-chart-id="fc-reposo" data-help="fc-reposo"><h2>FC en reposo · 7 días</h2><div id="resting"></div></section>
+<section class="card" data-chart-id="fc-reposo" data-help="fc-reposo"><h2>FC en reposo · 30 días</h2><div id="resting"></div></section>
 <section class="card" data-chart-id="calorias" data-help="calorias"><h2>Calorías por semana</h2><div id="calWeeks"></div></section>
 <section class="card" data-chart-id="predicciones" data-help="predicciones"><h2>Evolución de predicciones</h2><div id="predHist"></div></section>
 <section class="card" data-chart-id="vo2" data-help="vo2"><h2>VO2máx</h2><div id="vo2"></div></section>
@@ -907,11 +907,11 @@ const HELP={
  'hrv':['HRV','<p>Variabilidad entre latidos, en milisegundos. Refleja el equilibrio entre esfuerzo y recuperación; se interpreta frente a tu propia línea base.</p><ul><li><b>En tu rango o por encima:</b> recuperación adecuada.</li><li><b>Claramente por debajo:</b> fatiga, estrés, enfermedad o mal sueño pueden influir.</li><li><b>Qué mirar:</b> la tendencia de varios días, no una mañana aislada.</li></ul>'],
  'sueno-hoy':['Sueño','<p>Duración dormida la noche anterior. La cantidad importa, pero también la regularidad y cómo te levantas.</p><ul><li><b>Más sueño:</b> suele favorecer recuperación y rendimiento.</li><li><b>Poco sueño repetido:</b> puede elevar fatiga y empeorar HRV y FC en reposo.</li><li><b>Qué mirar:</b> media semanal y noches muy cortas seguidas.</li></ul>'],
  'forma-hoy':['Forma, fatiga y frescura','<p>CTL resume la carga acumulada de semanas, ATL la fatiga reciente y TSB la diferencia entre ambas (frescura).</p><ul><li><b>CTL alto:</b> más base construida.</li><li><b>ATL alto:</b> mucha carga reciente.</li><li><b>Frescura:</b> muy fresco si TSB &gt;15; fresco de 5 a 15; neutro de −10 a 5; cargado de −25 a −10; muy cargado por debajo de −25.</li></ul>'],
- 'hrv-sueno':['HRV y sueño','<p>La línea es la HRV diaria y las barras, las horas de sueño. Juntas ayudan a ver si la recuperación acompaña a la carga.</p><ul><li><b>HRV estable o subiendo con buen sueño:</b> señal favorable.</li><li><b>HRV bajando y sueño corto:</b> posible acumulación de fatiga.</li><li><b>Qué mirar:</b> patrones de varios días frente a tu línea base.</li></ul>'],
+ 'hrv-sueno':['HRV y sueño','<p>Últimos 30 días. La línea es la HRV diaria y las barras, las horas de sueño. Juntas ayudan a ver si la recuperación acompaña a la carga.</p><ul><li><b>HRV estable o subiendo con buen sueño:</b> señal favorable.</li><li><b>HRV bajando y sueño corto:</b> posible acumulación de fatiga.</li><li><b>Qué mirar:</b> patrones de varios días frente a tu línea base.</li></ul>'],
  'forma':['Forma · CTL, ATL y TSB','<p>CTL es la forma o carga crónica, ATL la fatiga aguda y TSB la frescura resultante.</p><ul><li><b>CTL subiendo poco a poco:</b> construyes base.</li><li><b>ATL muy por encima de CTL:</b> semana exigente y TSB negativo.</li><li><b>TSB positivo:</b> llegas más fresco, útil antes de competir.</li><li><b>Qué mirar:</b> subidas graduales y descargas que devuelvan frescura.</li></ul>'],
  'volumen':['Volumen semanal','<p>Kilómetros de carrera por semana. Sirve para controlar la progresión y detectar saltos bruscos.</p><ul><li><b>Subida gradual:</b> adaptación más segura.</li><li><b>Salto grande:</b> más riesgo de sobrecarga.</li><li><b>Bajada:</b> puede ser descarga, viaje, molestias o menor disponibilidad.</li></ul>'],
  'zonas':['Zonas de FC por semana','<p>Tiempo semanal en cada zona de frecuencia cardiaca, de Z1 a Z5. Toca una barra para ver el porcentaje de cada zona esa semana.</p><ul><li><b>Mucho Z1–Z2:</b> base aeróbica y recuperación.</li><li><b>Mucho Z3:</b> intensidad media que puede acumular fatiga.</li><li><b>Z4–Z5:</b> trabajo de calidad, potente pero costoso.</li><li><b>Qué mirar:</b> el reparto completo, no solo las horas totales.</li></ul>'],
- 'fc-reposo':['FC en reposo','<p>Pulsaciones al despertar o en reposo. Se interpreta frente a tu media habitual.</p><ul><li><b>Estable o algo más baja:</b> suele acompañar buena recuperación o forma.</li><li><b>Claramente más alta varios días:</b> fatiga, estrés, calor o enfermedad pueden influir.</li><li><b>Qué mirar:</b> cambios sostenidos, no un día suelto.</li></ul>'],
+ 'fc-reposo':['FC en reposo','<p>Últimos 30 días. Pulsaciones al despertar o en reposo. Se interpreta frente a tu media habitual.</p><ul><li><b>Estable o algo más baja:</b> suele acompañar buena recuperación o forma.</li><li><b>Claramente más alta varios días:</b> fatiga, estrés, calor o enfermedad pueden influir.</li><li><b>Qué mirar:</b> cambios sostenidos, no un día suelto.</li></ul>'],
  'calorias':['Calorías por semana','<p>Energía estimada gastada en los entrenamientos de cada semana. Es una aproximación, no una medición exacta.</p><ul><li><b>Subiendo:</b> más volumen, duración o intensidad.</li><li><b>Bajando:</b> semana más ligera o de descarga.</li><li><b>Qué mirar:</b> la tendencia junto al volumen y la carga.</li></ul>'],
  'predicciones':['Predicciones','<p>Tiempos estimados con tu forma actual, con el mismo modelo que usa tu entrenador en el chat, a partir de mejores esfuerzos, velocidad crítica, durabilidad y volumen reciente. No son objetivos ni garantías.</p><ul><li><b>Tiempo bajando:</b> la estimación mejora.</li><li><b>Tiempo subiendo:</b> puede reflejar fatiga, menos datos recientes o pérdida de forma.</li><li><b>Qué mirar:</b> el rango y la evolución de semanas, no un día.</li></ul>'],
  'vo2':['VO2máx','<p>Estimación del consumo máximo de oxígeno, en ml/kg/min. Resume capacidad aeróbica máxima.</p><ul><li><b>Subiendo:</b> mejora aeróbica probable.</li><li><b>Bajando:</b> puede deberse a fatiga, calor, enfermedad o estimación imprecisa.</li><li><b>Qué mirar:</b> cambios lentos durante meses y junto a tus marcas.</li></ul>'],
@@ -1134,6 +1134,15 @@ function barChart(el,{labels,values,ylabel,unit,fmt=null,note='',tipLabel=null})
  cv.addEventListener('pointerleave',()=>tip.style.display='none');
 }
 const avgOf=a=>{const v=a.filter(x=>x!=null&&!isNaN(x));return v.length?v.reduce((x,y)=>x+y,0)/v.length:null};
+// n huecos de calendario terminando en end (o en el último registro, para
+// copias antiguas sin fecha): el día sin dato queda como hueco en la
+// gráfica, no se desplaza la serie ni se inventa el valor.
+const daySlots=(entries,end,n=30)=>{const list=entries||[];
+ const endD=end||(list.length?list[list.length-1].date:null);if(!endD)return[];
+ const by=new Map(list.map(x=>[x.date,x])),base=new Date(endD+'T12:00:00Z');
+ return Array.from({length:n},(_,i)=>{const dt=new Date(base);
+  dt.setUTCDate(dt.getUTCDate()-(n-1-i));const date=dt.toISOString().slice(0,10);
+  return {date,...(by.get(date)||{})}})};
 // Tendencia siempre con el nombre de su serie (y su color): en gráficas compuestas
 // una sola flecha sin nombre no dice a qué se refiere. Compara la media de la
 // ventana reciente con la de la ventana anterior de igual tamaño. El porcentaje
@@ -1376,11 +1385,14 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   ['Forma · Fatiga · Frescura',(f.ctl==null?'—':numEs(f.ctl,1))+' / '+(f.atl==null?'—':numEs(f.atl,1))+' / '+(f.tsb==null?'—':numEs(f.tsb,1)),'CTL · ATL · TSB','forma-hoy','forma-hoy'],
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras'),null,'km-semana'],
  ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" data-home-metric="'+c[4]+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
- const dates=d.wellness.map(x=>x.date.slice(5));const w7=d.wellness.slice(-7),w14=d.wellness.slice(-14);
- const hrv7=w7.map(x=>x.hrv),sleep7=w7.map(x=>x.sleepSecs?x.sleepSecs/3600:null);
- chart($('ch1'),{xlabels:w7.map(x=>x.date.slice(5)),ylabel:'HRV (ms)',series:[{name:'HRV',color:'#4da3ff',data:hrv7}],
-  bars:{name:'Sueño (h)',color:'#41c77d66',data:sleep7},barFormat:v=>fmtSleep(v*3600),
-  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span><span>Media 7 días <b>'+(avgOf(hrv7)!=null?Math.round(avgOf(hrv7))+' ms':'—')+'</b></span><span>Sueño medio <b>'+(avgOf(sleep7)!=null?fmtSleep(avgOf(sleep7)*3600):'—')+'</b></span>'+trendNote(w14.map(x=>x.hrv),{label:'HRV',color:'#4da3ff',window:7})+trendNote(w14.map(x=>x.sleepSecs?x.sleepSecs/3600:null),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(w14.map(x=>x.hrv),{window:7})});
+ const dates=d.wellness.map(x=>x.date.slice(5));
+ const w30=daySlots(d.wellness30||d.wellness,d.date),w14=w30.slice(-14);
+ const hrv30=w30.map(x=>x.hrv??null),sleep30=w30.map(x=>x.sleepSecs?x.sleepSecs/3600:null);
+ if(hrv30.some(v=>v!=null)||sleep30.some(v=>v!=null))
+ chart($('ch1'),{xlabels:w30.map(x=>x.date.slice(5)),ylabel:'HRV (ms)',series:[{name:'HRV',color:'#4da3ff',data:hrv30}],
+  bars:{name:'Sueño (h)',color:'#41c77d66',data:sleep30},barFormat:v=>fmtSleep(v*3600),
+  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span><span>Media 30 días <b>'+(avgOf(hrv30)!=null?Math.round(avgOf(hrv30))+' ms':'—')+'</b></span><span>Sueño medio 30 días <b>'+(avgOf(sleep30)!=null?fmtSleep(avgOf(sleep30)*3600):'—')+'</b></span>'+trendNote(w14.map(x=>x.hrv??null),{label:'HRV',color:'#4da3ff',window:7})+trendNote(w14.map(x=>x.sleepSecs?x.sleepSecs/3600:null),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(w14.map(x=>x.hrv??null),{window:7})});
+ else $('ch1').innerHTML='<p class="sub">Sin datos en los últimos 30 días.</p>';
  chart($('ch2'),{xlabels:dates,ylabel:'Carga',
   note:'<span>Forma <b>'+(f.ctl!=null?numEs(f.ctl,1):'—')+'</b></span><span>Fatiga <b>'+(f.atl!=null?numEs(f.atl,1):'—')+'</b></span><span>Frescura <b>'+(f.tsb!=null?numEs(f.tsb,1):'—')+'</b></span>'+trendNote(d.wellness.map(x=>x.ctl),{label:'Forma',color:'#4da3ff',mode:'abs',unit:'pts',window:7})+trendNote(d.wellness.map(x=>x.atl),{label:'Fatiga',color:'#f26d6d',goodUp:null,mode:'abs',unit:'pts',window:7})+trendNote(d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null),{label:'Frescura',color:'#41c77d',mode:'abs',unit:'pts',window:7})+trendPeriod(d.wellness.map(x=>x.ctl),{window:7}),
   series:[
@@ -2067,10 +2079,12 @@ function renderInsights(d){
     el.onclick=()=>showZoneWeek(Number(el.dataset.zoneWeek)));
    showZoneWeek(zLast.length-1);
   }
-  if(ch.resting?.length){const r7=ch.resting.slice(-7),r14=ch.resting.slice(-14);
-   chart($('resting'),{xlabels:r7.map(m=>m.date.slice(5)),ylabel:'ppm',
-    note:'<span>Último ('+r7[r7.length-1].date.slice(5)+') <b>'+r7[r7.length-1].hr+' ppm</b></span><span>Media 7 días <b>'+Math.round(avgOf(r7.map(m=>m.hr)))+' ppm</b></span>'+trendNote(r14.map(m=>m.hr),{label:'FC en reposo',color:'#41c77d',goodUp:false,mode:'abs',unit:'ppm',decimals:0,window:7,flatBelow:0.5})+trendPeriod(r14.map(m=>m.hr),{window:7}),
-    series:[{name:'FC en reposo',color:'#41c77d',data:r7.map(m=>m.hr)}]})}
+  if(ch.resting?.length){const r30=daySlots(ch.resting,d.date),r14=r30.slice(-14);
+   const rLast=[...r30].reverse().find(m=>m.hr!=null);
+   if(rLast)chart($('resting'),{xlabels:r30.map(m=>m.date.slice(5)),ylabel:'ppm',
+    note:'<span>Último ('+rLast.date.slice(5)+') <b>'+rLast.hr+' ppm</b></span><span>Media 30 días <b>'+Math.round(avgOf(r30.map(m=>m.hr??null)))+' ppm</b></span>'+trendNote(r14.map(m=>m.hr??null),{label:'FC en reposo',color:'#41c77d',goodUp:false,mode:'abs',unit:'ppm',decimals:0,window:7,flatBelow:0.5})+trendPeriod(r14.map(m=>m.hr??null),{window:7}),
+    series:[{name:'FC en reposo',color:'#41c77d',data:r30.map(m=>m.hr??null)}]});
+   else $('resting').innerHTML='<p class="sub">Sin datos en los últimos 30 días.</p>'}
   if(ch.cal_weeks?.length){const c8=ch.cal_weeks.slice(-8);
    barChart($('calWeeks'),{labels:c8.map(m=>m.week.slice(5)),values:c8.map(m=>m.calories),ylabel:'kcal / semana',unit:'kcal',
     note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff',window:4})+trendPeriod(c8.map(m=>m.calories),{window:4,unit:'semanas'})})}

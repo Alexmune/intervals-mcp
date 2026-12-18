@@ -74,6 +74,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.75.0
+
+- **HRV, sueño y FC en reposo a 30 días**: las tarjetas «HRV y sueño» y «FC en reposo» de Gráficas muestran los últimos 30 días de calendario (antes 7), con hueco honesto en el día sin registro y las medias de la nota recalculadas a 30 días y etiquetadas como tales. La tendencia sigue comparando los últimos 7 días con los 7 anteriores, con su periodo declarado. Sin peticiones extra a Intervals: sale de la misma descarga de wellness que ya hacía el panel, y la gráfica de carga y la deuda de sueño no cambian.
+
 ## Novedades v7.74.0
 
 - **Sesión movida al día siguiente**: en la adherencia al plan, una sesión hecha al día siguiente cuenta como modificada con la nota «Movida al día siguiente», aunque no se mueva el evento en el calendario ni se avise. Solo vale un día de desplazamiento y la actividad tiene que quedar libre tras emparejar todo lo del mismo día: si al día siguiente había otra sesión del mismo deporte, manda la de ese día y la anterior queda saltada. La tarjeta de adherencia y `get_consistency_report` salen del mismo cálculo (`planAdherence`) y muestran la nota donde listan sesiones.
