@@ -74,6 +74,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.77.2
+
+- **La banda HRV se llama «banda»**: fuera la etiqueta «Banda equilibrada Garmin» del panel de Hoy, de la leyenda de la gráfica «HRV y sueño · 30 días», de las ayudas y del chat. Ahora la gráfica pone «Banda» con su rango y Hoy «Banda 70–90 ms» junto al estado (dentro, o cuántos ms por debajo/encima); si la banda es el rango propio, sigue distinguiéndose como «Banda propia 30 días». Solo textos: el cálculo de la banda no cambia y no hay peticiones extra.
+
 ## Novedades v7.77.1
 
 - **Arreglo urgente: la app salía en negro**: en la nota de la gráfica «HRV y sueño» faltaba un `+` al concatenar el texto de la banda, un error de sintaxis que impedía ejecutar todo el script del panel (el servidor estaba sano; solo se veía el fondo). Corregido.
