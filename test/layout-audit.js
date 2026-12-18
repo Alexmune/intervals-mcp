@@ -392,6 +392,14 @@ check(!html.includes('data-chart-id="sueno"') && !html.includes('id="sleepCh"')
   && html.includes("delete cfg['sueno']"),
   "Sueño 7 días retirado y configuración podada; HRV/sueño y deuda se quedan");
 
+// v7.75: HRV/sueño y FC en reposo a 30 días; deuda de sueño intacta.
+check(html.includes("<h2>HRV y sueño · 30 días</h2>")
+  && html.includes("<h2>FC en reposo · 30 días</h2>")
+  && html.includes("<h2>Deuda de sueño · 7 días</h2>")
+  && html.includes("Media 30 días") && html.includes("Sueño medio 30 días")
+  && html.includes("const daySlots"),
+  "HRV/sueño y FC en reposo a 30 días con medias etiquetadas; deuda a 7");
+
 // v7.65: sin mapa de ruta y anillo honesto sin Garmin.
 check(!html.includes("drawMap") && !html.includes("dmap")
   && !html.includes("Mapa del recorrido"),
