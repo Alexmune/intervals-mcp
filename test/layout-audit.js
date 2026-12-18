@@ -460,6 +460,16 @@ check(html.includes("if(!rendered)box.innerHTML=isRateErr(e)?waitHtml()"),
   "Histórico: un fallo de refresco no vacía la copia pintada");
 
 
+// v7.76: la tabla de intervalos cabe en el móvil sin scroll lateral ni la
+// columna de FC cortada (anchos fijos por columna, tipos en español).
+check(html.includes("table.iv-table{display:table;overflow-x:visible"),
+  "La tabla de intervalos no debe hacer scroll lateral en móvil");
+check(/\.iv-table\{table-layout:fixed\}/.test(html)
+  && (html.match(/\.iv-table th:nth-child\(\d\)/g) || []).length >= 5,
+  "La tabla de intervalos necesita anchos fijos por columna");
+check(html.includes("'iv-table'") && html.includes("ivTypeEs"),
+  "El detalle debe pintar la tabla de intervalos con su clase y tipos en español");
+
 if (problems.length) {
   console.error("Auditoría de solapes: " + problems.length + " problema(s)");
   for (const p of problems) console.error(" - " + p);

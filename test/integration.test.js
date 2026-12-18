@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.75.0");
+  assert.equal(h.version, "7.76.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1777,7 +1777,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.75.0");
+  assert.equal(health.version, "7.76.0");
   mock.state.fail.length = 0;
 });
 
@@ -1960,7 +1960,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.75.0");
+    assert.equal(health.version, "7.76.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2898,4 +2898,72 @@ test("v7.74: sesión movida al día siguiente cuenta modificada sin robar activi
     "la tarjeta muestra la nota de la sesión movida");
   assert.ok(html.includes("hecha al día siguiente (movida)"),
     "la ayuda de adherencia explica la sesión movida");
+});
+
+test("v7.76: bici en km/h y resto final tras parar fuera de los intervalos", async () => {
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  const seg = (secs, speed, hr, type = "WORK") => ({ secs, speed, hr, type });
+  const add = (id, type, segments) => {
+    const dist = segments.reduce((n, x) => n + x.secs * x.speed, 0);
+    const secs = segments.reduce((n, x) => n + x.secs, 0);
+    mock.state.activities.push({
+      id, name: `Sesión ${id}`, type, trainer: false,
+      start_date_local: `${day(-1)}T12:00:00`, distance: Math.round(dist),
+      moving_time: secs, elapsed_time: secs, average_speed: dist / secs,
+      average_heartrate: 120, max_heartrate: 160, icu_training_load: 50,
+      _segments: segments });
+  };
+  // Bici: bloque, serie corta real de 25 s, descanso rodando y resto final
+  // parado de 70+50 s entre parar y finalizar: fuera el resto, serie dentro.
+  add("bike-kmh", "Ride", [seg(2400, 7.5, 118), seg(25, 10, 150),
+    seg(20, 5, 130, "RECOVERY"), seg(70, 0, 136), seg(50, 0, 136, "RECOVERY")]);
+  const det = await (await fetch(`${base}/api/activity/bike-kmh`, auth)).json();
+  assert.equal(det.intervals.length, 3, "resto final parado oculto, serie de 25 s visible");
+  assert.deepEqual(det.intervals.map(x => x.moving_time), [2400, 25, 20]);
+  const speeds = det.streams.points.map(x => x.pace).filter(v => v != null);
+  assert.ok(speeds.includes(27) && speeds.includes(36),
+    `stream de bici en km/h: ${speeds.slice(0, 3)}`);
+  // La misma lista y la misma unidad en el chat.
+  const tool = await callTool("get_activity_data",
+    { activity_id: "bike-kmh", view: "intervals" });
+  assert.match(tool.text, /INTERVALOS \(3\)/);
+  assert.match(tool.text, /27,0 km\/h/);
+  assert.match(tool.text, /36,0 km\/h/);
+  const acts = await callTool("get_activities", { limit: 50 });
+  assert.match(acts.text, /Sesión bike-kmh.*km\/h/, "lista de actividades en km/h");
+  // Resto final de 3 min parado: fuera. De más de 3 min: se queda.
+  add("tail-180", "Run", [seg(600, 3, 140), seg(180, 0, 120, "RECOVERY")]);
+  add("tail-200", "Run", [seg(600, 3, 140), seg(200, 0, 120, "RECOVERY")]);
+  // Enfriamiento etiquetado como tal, aunque sea parado: se queda.
+  add("tail-cooldown", "Run", [seg(600, 3, 140), seg(120, 0, 115, "COOLDOWN")]);
+  // Rodillo sin distancia ni velocidad: cola oculta solo hasta 60 s.
+  add("tail-indoor-90", "VirtualRide", [seg(2400, 0, 118), seg(90, 0, 130)]);
+  add("tail-indoor-55", "VirtualRide",
+    [seg(2400, 0, 118), seg(45, 0, 136), seg(10, 0, 136, "RECOVERY")]);
+  // Fragmento ínfimo en medio: fuera.
+  add("frag-mid", "Run", [seg(600, 3, 140), seg(3, 0, 150), seg(600, 3, 145)]);
+  const count = async (id) =>
+    (await (await fetch(`${base}/api/activity/${id}`, auth)).json()).intervals.length;
+  assert.equal(await count("tail-180"), 1, "3 min parado al final no es un intervalo");
+  assert.equal(await count("tail-200"), 2, "más de 3 min parado se muestra");
+  assert.equal(await count("tail-cooldown"), 2, "enfriamiento etiquetado se muestra");
+  assert.equal(await count("tail-indoor-90"), 2, "sin distancia, 90 s finales se muestran");
+  assert.equal(await count("tail-indoor-55"), 1, "sin distancia, resto de 55 s oculto");
+  assert.equal(await count("frag-mid"), 2, "fragmento de 3 s en medio oculto");
+  // Natación: bloque continuo partido por la detección en tres WORK entre
+  // dos pausas reales se fusiona en uno; las pausas se quedan.
+  add("swim-merge", "Swim", [seg(540, 475 / 540, 105), seg(20, 0, 110, "RECOVERY"),
+    seg(108, 25 / 108, 112), seg(720, 575 / 720, 132), seg(180, 150 / 180, 118),
+    seg(20, 0, 125, "RECOVERY"), seg(300, 250 / 300, 130)]);
+  const swimDet = await (await fetch(`${base}/api/activity/swim-merge`, auth)).json();
+  assert.deepEqual(swimDet.intervals.map(x => x.type),
+    ["WORK", "RECOVERY", "WORK", "RECOVERY", "WORK"],
+    "WORK seguidos sin pausa fusionados, pausas reales intactas");
+  assert.equal(swimDet.intervals[2].moving_time, 108 + 720 + 180);
+  assert.equal(swimDet.intervals[2].distance, 25 + 575 + 150);
+  // Cliente: velocidad etiquetada y tabla de intervalos sin scroll lateral.
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  for (const needle of ["'Velocidad'", "kmhFmt", "iv-table", "ivTypeEs", "ivDurFmt"])
+    assert.ok(html.includes(needle), `falta en la app: ${needle}`);
 });
