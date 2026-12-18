@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.77.1");
+  assert.equal(h.version, "7.77.2");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1777,7 +1777,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.77.1");
+  assert.equal(health.version, "7.77.2");
   mock.state.fail.length = 0;
 });
 
@@ -1960,7 +1960,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.77.1");
+    assert.equal(health.version, "7.77.2");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2998,7 +2998,7 @@ test("v7.77: ritmo medio único y banda HRV estilo reloj", async () => {
     { oldest: day(-2), newest: day(0), limit: 50 });
   assert.match(acts.text, /Natación ritmo único.*2:06 min\/100m/,
     "chat: mismo ritmo medio canónico (1860 s / 1475 m = 2:06/100m)");
-  // Banda HRV: sin Garmin en este entorno, rango propio 30 días etiquetado,
+  // Banda HRV: sin lectura del reloj en este entorno, banda propia 30 días,
   // misma en dashboard y briefing; hoy (45) queda por debajo.
   const dash = await (await fetch(`${base}/api/dashboard`, auth)).json();
   assert.equal(dash.hrv_band.source, "propio30");
@@ -3006,16 +3006,25 @@ test("v7.77: ritmo medio único y banda HRV estilo reloj", async () => {
   assert.ok(dash.hrv_band.diff > 0 && dash.hrv_band.today === dash.today.hrv);
   const briefing = await callTool("get_daily_briefing", {});
   assert.ok(briefing.text.includes(
-    `Banda HRV: ${dash.hrv_band.low}–${dash.hrv_band.high} ms (rango propio 30 días`),
+    `Banda HRV: ${dash.hrv_band.low}–${dash.hrv_band.high} ms (banda propia 30 días`),
     "briefing: misma banda y misma fuente que la app");
   assert.ok(briefing.text.includes("por debajo de la banda"),
     "briefing: estado interpretable con los ms de diferencia");
+  // v7.77.2: la banda se llama simplemente «banda» en app y chat, sin
+  // «equilibrada» ni «Garmin»; la propia sigue distinguiéndose.
+  assert.equal(dash.hrv_band.label, "Banda propia 30 días");
+  assert.ok(!/equilibrad/i.test(briefing.text), "briefing: sin «equilibrada»");
   // Cliente: banda en gráfica, barra en Hoy y media canónica en el detalle.
   const { readFileSync } = await import("node:fs");
   const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
   for (const needle of ["hrvBandHtml", "hrv-band-track", "band:d.hrv_band",
       "paceAvg", "avgValue", "ivDurFmt"])
     assert.ok(html.includes(needle), `falta en la app: ${needle}`);
+  assert.ok(!/equilibrad/i.test(html), "app: sin «banda equilibrada»");
+  const serverSrc = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  assert.ok(!/equilibrad/i.test(serverSrc), "servidor/chat: sin «equilibrada»");
+  assert.ok(serverSrc.includes('? "Banda" : "Banda propia 30 días"'),
+    "etiqueta de banda: «Banda» o «Banda propia 30 días»");
 });
 
 test("v7.77: cadencia por deporte, misma cifra en app y chat", async () => {
