@@ -74,6 +74,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.76.0
+
+- **Bici en km/h**: la velocidad de ciclismo se muestra en km/h en todas partes — tarjeta de la sesión, detalle (métrica «Velocidad media», gráfica «Velocidad» y columna «Velocidad» de la tabla de intervalos) y herramientas del chat (`get_activities`, intervalos y splits de `get_activity_data`, última actividad del briefing). Carrera sigue en min/km y natación en min/100m.
+- **Resto final fuera de los intervalos**: el detalle y `get_activity_data` comparten la misma lista (`displayIntervals`): fuera los fragmentos ínfimos (<10 s y <25 m) en cualquier posición y el resto final entre parar el entreno y finalizarlo en el reloj — la cola tras el último intervalo real que suma ≤180 s parado o casi parado (cada uno ≤25 m y ≤1 m/s), sin tocar un enfriamiento etiquetado como tal. Si la sesión no trae distancia ni velocidad (rodillo sin sensor), la cola oculta se limita a ≤60 s porque no se puede distinguir pedalear suave de estar parado. Una serie corta real marcada a propósito lleva distancia y velocidad, así que se sigue viendo.
+- **Bloques de natación sin partir**: en natación, los WORK seguidos sin descanso entre medias se fusionan en un solo bloque entre pausa y pausa (son cortes de la detección automática de Intervals.icu al cambiar el ritmo, no series marcadas; en piscina marcar vuelta crea un descanso). Las series separadas por una pausa real nunca se fusionan.
+- **Tabla de intervalos legible en el móvil**: anchos fijos por columna sin scroll lateral (la FC ya no se corta), tipos en español (Trabajo/Descanso/Calentamiento/Enfriamiento) y descansos cortos en segundos en vez de «0 min».
+
 ## Novedades v7.75.0
 
 - **HRV, sueño y FC en reposo a 30 días**: las tarjetas «HRV y sueño» y «FC en reposo» de Gráficas muestran los últimos 30 días de calendario (antes 7), con hueco honesto en el día sin registro y las medias de la nota recalculadas a 30 días y etiquetadas como tales. La tendencia sigue comparando los últimos 7 días con los 7 anteriores, con su periodo declarado. Sin peticiones extra a Intervals: sale de la misma descarga de wellness que ya hacía el panel, y la gráfica de carga y la deuda de sueño no cambian.

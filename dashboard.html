@@ -49,6 +49,14 @@ main{max-width:1080px;margin:auto;padding:8px 24px 120px;display:grid;gap:18px}
 .tip{position:absolute;pointer-events:none;background:#050a12f2;border:1px solid var(--line2);border-radius:12px;
  padding:9px 11px;font-size:12px;line-height:1.55;display:none;z-index:5;white-space:nowrap;box-shadow:0 14px 34px #0009}
 table{width:100%;border-collapse:separate;border-spacing:0;font-size:13.5px;font-variant-numeric:tabular-nums}
+.iv-table{table-layout:fixed}
+.iv-table th,.iv-table td{padding:10px 6px;overflow-wrap:break-word}
+.iv-table th{letter-spacing:.04em}
+.iv-table th:nth-child(1),.iv-table td:nth-child(1){width:24%}
+.iv-table th:nth-child(2),.iv-table td:nth-child(2){width:20%}
+.iv-table th:nth-child(3),.iv-table td:nth-child(3){width:17%}
+.iv-table th:nth-child(4),.iv-table td:nth-child(4){width:21%}
+.iv-table th:nth-child(5),.iv-table td:nth-child(5){width:18%}
 td,th{padding:11px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{color:var(--mut2);font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.1em}
 tr:last-child td{border-bottom:0}
@@ -210,6 +218,8 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
  .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .actcard,.plancard{padding:16px;border-radius:19px}
  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap}
+ table.iv-table{display:table;overflow-x:visible;white-space:normal;font-size:13px}
+ .iv-table th,.iv-table td{padding:9px 4px}
  .kv{grid-template-columns:1fr}
  #login{margin:10vh 14px;padding:24px}
  .cal-day{min-height:64px;padding:6px;border-radius:12px}.cal-grid{gap:4px}
@@ -894,6 +904,11 @@ const cap=s=>{s=String(s??'').trim();return s?s.charAt(0).toUpperCase()+s.slice(
 const fmtSleep=s=>{if(!s)return'—';const t=Math.round(s/60);return Math.floor(t/60)+'h '+String(t%60).padStart(2,'0')+'min'};
 const paceFmt=(s,swim=false)=>{if(!s)return'—';const t=Math.round(s);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')+(swim?'/100m':'/km')};
 const isSwim=t=>/swim/i.test(t||'');
+const isRide=t=>/(ride|bike|cycling)/i.test(t||'');
+const kmhFmt=mps=>mps>0?(mps*3.6).toFixed(1).replace('.',',')+' km/h':'—';
+// Tiempo de intervalo: los descansos cortos se leen en segundos, no «0 min».
+const ivDurFmt=s=>{if(!s)return'—';if(s<60)return Math.round(s)+' s';const t=Math.round(s/60);return t>=60?Math.floor(t/60)+' h '+String(t%60).padStart(2,'0')+' min':t+' min'};
+const ivTypeEs=t=>({WORK:'Trabajo',RECOVERY:'Descanso',WARMUP:'Calentamiento',COOLDOWN:'Enfriamiento',REST:'Descanso'}[String(t||'').toUpperCase()]||cap(t||'—'));
 const distFmt=(km,type)=>km==null?null:(isSwim(type)?Math.round(km*1000)+' m':km.toFixed(1)+' km');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const durFmt=s=>{if(!s)return null;const t=Math.round(s/60);return t>=60?Math.floor(t/60)+' h '+String(t%60).padStart(2,'0')+' min':t+' min'};
@@ -916,7 +931,7 @@ const HELP={
  'predicciones':['Predicciones','<p>Tiempos estimados con tu forma actual, con el mismo modelo que usa tu entrenador en el chat, a partir de mejores esfuerzos, velocidad crítica, durabilidad y volumen reciente. No son objetivos ni garantías.</p><ul><li><b>Tiempo bajando:</b> la estimación mejora.</li><li><b>Tiempo subiendo:</b> puede reflejar fatiga, menos datos recientes o pérdida de forma.</li><li><b>Qué mirar:</b> el rango y la evolución de semanas, no un día.</li></ul>'],
  'vo2':['VO2máx','<p>Estimación del consumo máximo de oxígeno, en ml/kg/min. Resume capacidad aeróbica máxima.</p><ul><li><b>Subiendo:</b> mejora aeróbica probable.</li><li><b>Bajando:</b> puede deberse a fatiga, calor, enfermedad o estimación imprecisa.</li><li><b>Qué mirar:</b> cambios lentos durante meses y junto a tus marcas.</li></ul>'],
  'marcas':['Mejores marcas recientes','<p>Mejores tiempos recientes por distancia dentro de tus actividades. Pueden venir de entrenamientos o carreras y no siempre son esfuerzos máximos comparables.</p><ul><li><b>Marca mejorando:</b> señal de progreso en esa distancia.</li><li><b>Marca antigua:</b> puede faltar un esfuerzo reciente, no necesariamente forma.</li></ul>'],
- 'ritmo':['Ritmo','<p>Velocidad de la sesión a lo largo del recorrido o del tiempo. En carrera se lee en min/km y en natación en min/100m.</p><ul><li><b>Línea estable:</b> ritmo controlado.</li><li><b>Picos lentos:</b> pausas, cuestas, giros o fatiga.</li><li><b>Qué mirar:</b> media, regularidad y cómo termina la sesión.</li></ul>'],
+ 'ritmo':['Ritmo y velocidad','<p>Velocidad de la sesión a lo largo del recorrido o del tiempo. En carrera se lee en min/km, en natación en min/100m y en bici en km/h.</p><ul><li><b>Línea estable:</b> ritmo controlado.</li><li><b>Picos lentos:</b> pausas, cuestas, giros o fatiga.</li><li><b>Qué mirar:</b> media, regularidad y cómo termina la sesión.</li></ul>'],
  'fc':['Frecuencia cardiaca','<p>Pulsaciones durante la sesión. Sube con intensidad, calor, deshidratación y fatiga.</p><ul><li><b>Estable a igual ritmo:</b> buena eficiencia.</li><li><b>Subiendo sin acelerar:</b> deriva cardiaca, habitual en sesiones largas o con calor.</li><li><b>Qué mirar:</b> media, máxima y relación con el ritmo.</li></ul>'],
  'cadencia':['Cadencia','<p>Pasos por minuto al correr. No hay un número ideal para todo el mundo; depende de ritmo, zancada y contexto.</p><ul><li><b>Más alta:</b> pasos más cortos y frecuentes.</li><li><b>Más baja:</b> zancada más larga.</li><li><b>Qué mirar:</b> cambios a igual ritmo y si se mantiene al fatigarte.</li></ul>'],
  'altitud':['Altitud','<p>Perfil de altura del recorrido. Explica cambios de ritmo y frecuencia cardiaca en subidas y bajadas.</p><ul><li><b>Subida:</b> normal ir más lento con FC más alta.</li><li><b>Bajada:</b> ritmo más rápido, con más impacto muscular.</li><li><b>Desnivel +:</b> metros acumulados subiendo en toda la sesión.</li><li><b>Desnivel −:</b> metros acumulados bajando.</li><li><b>Qué mirar:</b> el desnivel total y dónde se concentran las cuestas.</li></ul>'],
@@ -1170,7 +1185,7 @@ const trendNote=(vals,{label='',color=null,goodUp=true,mode='pct',unit='',decima
   :mode==='pct'?Math.abs(diff/Math.abs(a)*100).toFixed(0)+'%'
   :Math.abs(diff).toFixed(decimals).replace('.',',')+(unit?' '+unit:'');
  return '<span class="trend">'+dot+name+'<span class="'+cls+'">'+(up?'▲':'▼')+' '+num+'</span></span>'};
-const table=(h,rows)=>'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+(c??'—')+'</td>').join('')+'</tr>').join('')+'</table>';
+const table=(h,rows,cls='')=>'<table'+(cls?' class="'+cls+'"':'')+'><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+(c??'—')+'</td>').join('')+'</tr>').join('')+'</table>';
 // Límite de Intervals: aviso visible en cabecera y reintento automático al
 // expirar el enfriamiento, sin que haya que pulsar nada. Al recuperar, cada
 // cargador se repinta solo.
@@ -1404,13 +1419,13 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
  const weekDone=assignDone(d.events,d.activities);
  $('week').innerHTML=d.events.length?d.events.map((e,i)=>{const dn=weekDone.get(i)||null;return planCard(e,{done:dn,hideDate:!!dn})}).join(''):'<p class="sub">Nada planificado esta semana.</p>';
  $('acts').innerHTML=d.activities.filter(a=>a.date>=new Date(Date.now()-7*864e5).toISOString().slice(0,10)).map(a=>{
-  const strength=/weight|strength|gym/i.test(a.type||''),swim=isSwim(a.type);
+  const strength=/weight|strength|gym/i.test(a.type||''),swim=isSwim(a.type),ride=isRide(a.type);
   const date=a.date?cap(new Date(a.date+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})):'';
   return '<article class="actcard" data-act="'+esc(a.id)+'" role="button" tabindex="0" title="'+esc(cap(a.name))+'"><div class="act-top"><div class="act-name">'+esc(cap(a.name))+'</div><div class="act-date">'+esc(date)+'</div></div>'
    +'<div class="act-meta"><span class="pill'+(strength?' strength':'')+'">'+esc(typeEs(a.type))+'</span>'
    +metricPill('📏','Distancia',distFmt(a.km,a.type),'m-dist')
    +metricPill('⏱','Tiempo',durFmt(a.moving_time),'m-time')
-   +metricPill('⚡','Ritmo',a.pace?a.pace.replace(' min/km','/km').replace(' min/100m','/100m'):null,'m-pace')
+   +metricPill('⚡',ride?'Velocidad':'Ritmo',a.pace?a.pace.replace(' min/km','/km').replace(' min/100m','/100m'):null,'m-pace')
    +metricPill('❤️','FC media',a.hr?Math.round(a.hr)+' ppm':null,'m-hr')
    +metricPill('🔥','Carga',a.load?Math.round(a.load):null,'m-load')
    +metricPill('🎯','RPE',a.rpe?a.rpe+'/10':null,'m-rpe')
@@ -2186,13 +2201,13 @@ async function detail(id){
  try{d=await api('/api/activity/'+encodeURIComponent(id))}
  catch(err){if(seq===detailSeq)$('dbody').innerHTML='<p class="sub">No se pudo cargar el entrenamiento.</p>';return}
  if(seq!==detailSeq)return; // otra actividad pedida después manda
- const f=d.fields||{},strength=/weight|strength|gym/i.test(f.type||''),swim=isSwim(f.type);
+ const f=d.fields||{},strength=/weight|strength|gym/i.test(f.type||''),swim=isSwim(f.type),ride=isRide(f.type);
  const date=(f.start_date_local||'').slice(0,10);
  $('dtitle').textContent='Entrenamiento';
  const metrics=[];
  if(f.distance)metrics.push(swim?['Distancia',Math.round(f.distance),'<small>m</small>']:['Distancia',(f.distance/1000).toFixed(2),'<small>km</small>']);
  if(f.moving_time)metrics.push(['Tiempo',durFmt(f.moving_time),'']);
- if(!strength&&f.average_speed)metrics.push(['Ritmo medio',paceFmt((swim?100:1000)/f.average_speed,swim).replace(swim?'/100m':'/km',''),'<small>'+(swim?'/100m':'/km')+'</small>']);
+ if(!strength&&f.average_speed)metrics.push(ride?['Velocidad media',(f.average_speed*3.6).toFixed(1).replace('.',','),'<small>km/h</small>']:['Ritmo medio',paceFmt((swim?100:1000)/f.average_speed,swim).replace(swim?'/100m':'/km',''),'<small>'+(swim?'/100m':'/km')+'</small>']);
  if(f.average_heartrate)metrics.push(['FC media',Math.round(f.average_heartrate),'<small>ppm</small>']);
  if(f.max_heartrate)metrics.push(['FC máxima',Math.round(f.max_heartrate),'<small>ppm</small>']);
  if(f.icu_training_load)metrics.push(['Carga',Math.round(f.icu_training_load),'']);
@@ -2206,9 +2221,9 @@ async function detail(id){
  if(d.zones?.some(z=>z.secs>0)){const zt=d.zones.reduce((a,z)=>a+z.secs,0);
   h+='<div class="chart-block has-help">'+helpBtn('zonas-detalle')+'<div class="chart-head"><h3>Tiempo en zonas de FC</h3></div>'
    +d.zones.filter(z=>z.secs>0).map(z=>'<div class="zone-row"><div style="display:flex;justify-content:space-between;gap:14px" class="sub"><span>Z'+z.zone+' (≤'+z.upper+' ppm)</span><span>'+Math.floor(z.secs/60)+' min '+String(z.secs%60).padStart(2,'0')+' s · '+Math.round(z.secs/zt*100)+'%</span></div><div class="zone-track"><div class="zone-fill" style="width:'+Math.round(z.secs/zt*100)+'%;background:'+['#34d399','#a3e635','#facc15','#fbbf24','#fb7185','#c084fc','#38bdf8'][z.zone-1]+'"></div></div></div>').join('')+'</div>'}
- if(!strength&&d.intervals?.length>1)h+='<div class="chart-block"><div class="chart-head"><h3>Intervalos</h3></div>'+table(['Tipo','Distancia','Tiempo','Ritmo','FC media'],
-  d.intervals.map(x=>[esc(cap(x.type||'—')),x.distance?(swim?Math.round(x.distance)+' m':(x.distance/1000).toFixed(2)+' km'):'—',x.moving_time?durFmt(x.moving_time):'—',
-   x.average_speed?paceFmt((swim?100:1000)/x.average_speed,swim):'—',x.average_heartrate?Math.round(x.average_heartrate):'—']))+'</div>';
+ if(!strength&&d.intervals?.length>1)h+='<div class="chart-block"><div class="chart-head"><h3>Intervalos</h3></div>'+table(['Tipo','Distancia','Tiempo',ride?'Velocidad':'Ritmo','FC media'],
+  d.intervals.map(x=>[esc(ivTypeEs(x.type)),x.distance?(swim?Math.round(x.distance)+' m':(x.distance/1000).toFixed(2)+' km'):'—',ivDurFmt(x.moving_time||x.elapsed_time),
+   x.average_speed?(ride?kmhFmt(x.average_speed):paceFmt((swim?100:1000)/x.average_speed,swim)):'—',x.average_heartrate?Math.round(x.average_heartrate):'—']),'iv-table')+'</div>';
  $('dbody').innerHTML=h;$('detailOverlay').scrollTop=0;
  const gr=$('gotoReview');if(gr)gr.onclick=()=>{closeDetail();showView('hoy');$('review').scrollIntoView({behavior:'smooth'})};
  if(!d.streams)return;
@@ -2233,7 +2248,9 @@ async function detail(id){
   addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',
    [['Media','avg'],['Máxima','max']],'#fb7185','FC (ppm)','fc');
  }else{
-  addChart('Ritmo',pts.map(p=>p.pace),paceBare,swim?'/100m':'/km',
+  if(ride)addChart('Velocidad',pts.map(p=>p.pace),v=>numEs(v,1),'km/h',
+   [['Media','avg'],['Máxima','max']],'#38bdf8','Velocidad (km/h)','ritmo');
+  else addChart('Ritmo',pts.map(p=>p.pace),paceBare,swim?'/100m':'/km',
    [['Media','avg'],['Más rápido','min']],'#38bdf8','Ritmo ('+(swim?'/100m':'/km')+')','ritmo');
   addChart('Frecuencia cardiaca',pts.map(p=>p.hr),v=>Math.round(v),'ppm',
    [['Media','avg'],['Máxima','max']],'#fb7185','FC (ppm)','fc');
