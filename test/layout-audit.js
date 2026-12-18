@@ -480,7 +480,7 @@ check(html.includes(".iv-table td:nth-child(n+2){white-space:nowrap"),
 // v7.77.1: el script del panel debe parsear entero. En v7.77.0 faltaba
 // un «+» en la nota de la banda HRV y la app salía en negro con el
 // servidor sano: las comprobaciones de texto no lo vieron.
-import { Script } from "node:vm";
+import { Script, createContext, runInContext } from "node:vm";
 const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 check(scripts.length >= 1, "dashboard.html debe llevar su script");
 for (const [i, code] of scripts.entries()) {
@@ -489,6 +489,85 @@ for (const [i, code] of scripts.entries()) {
 }
 for (const needle of ["function safeCard", "function validBand", "safeCard($('ch1')", "safeCard($('cards')"])
   check(html.includes(needle), `v7.77.1: falta la defensa ${needle}`);
+
+
+// v7.77.3: medición geométrica de la tabla de intervalos. En v7.77.0 el
+// tiempo pasó a «16 min 30 s» y, en nowrap dentro de su columna fija, se
+// encimaba al ritmo («16 min 30s2:12/100m» en el móvil). Las defensas de
+// texto no lo vieron: aquí se miden los anchos de columna contra el
+// contenido máximo plausible que producen los formateadores reales.
+{
+  const widths = [1, 2, 3, 4, 5].map(i => px(new RegExp(
+    `\\.iv-table th:nth-child\\(${i}\\),\\.iv-table td:nth-child\\(${i}\\)\\{width:(\\d+)%`)));
+  check(widths.every(w => w != null) && widths.reduce((a, b) => a + b, 0) === 100,
+    `Tabla de intervalos: anchos por columna deben sumar 100% (${widths})`);
+  const tdFont = px(/table\.iv-table\{[^}]*font-size:([\d.]+)px/);
+  const thFont = px(/\.iv-table th\{font-size:([\d.]+)px/);
+  const thLs = px(/\.iv-table th\{font-size:[\d.]+px;letter-spacing:([\d.]+)em/) || 0;
+  const padX = px(/\.iv-table th,\.iv-table td\{padding:9px (\d+)px\}/);
+  check(tdFont && thFont && padX != null,
+    "Tabla de intervalos: faltan font-size/padding móvil medibles");
+  // Formateadores reales extraídos del dashboard, no copias: si un
+  // formato vuelve a crecer («16 min 30 s»), la medición lo caza.
+  const slice = (from, to) => {
+    const a = html.indexOf(from), b = html.indexOf(to, a);
+    return a >= 0 && b > a ? html.slice(a, b) : "";
+  };
+  const fmtSrc = [
+    slice("const cap=", "\n"),
+    slice("const paceFmt=", "\n"),
+    slice("const kmhFmt=", "\n"),
+    slice("const ivDurFmt=", "const ivDistFmt="),
+    slice("const ivDistFmt=", "// El espacio de ancho cero"),
+    slice("const ivTypeEs=", "\n"),
+  ].join("\n");
+  let fmt = null;
+  try {
+    const ctx = createContext({});
+    runInContext(fmtSrc
+      + "\n;globalThis.__f={paceFmt,kmhFmt,ivDurFmt,ivDistFmt,ivTypeEs};", ctx);
+    fmt = ctx.__f;
+  } catch (e) {
+    check(false, `Tabla de intervalos: formateadores no extraíbles (${e.message})`);
+  }
+  if (fmt && widths.every(w => w != null) && tdFont && thFont && padX != null) {
+    // Ancho estimado conservador por carácter, en em de la fuente.
+    const charEm = c =>
+      /[0-9]/.test(c) ? .58 : c === "I" ? .28 : c === "M" ? .85
+      : /[A-ZÁÉÍÓÚÑ]/.test(c) ? .68
+      : c === "m" ? .88 : "il".includes(c) ? .26 : "tfr".includes(c) ? .38
+      : c === " " ? .30 : ":/,.".includes(c) ? .32
+      : /[a-záéíóúñ]/.test(c) ? .55 : .40;
+    const textW = (t, font, ls = 0) =>
+      [...t].reduce((a, c) => a + charEm(c) * font, 0) + t.length * ls * font;
+    // Contenido máximo plausible por columna (natación, carrera y bici).
+    const cols = [
+      // Tipo: puede partir por el espacio de ancho cero; manda el trozo mayor.
+      ["WORK", "RECOVERY", "WARMUP", "COOLDOWN"]
+        .flatMap(t => fmt.ivTypeEs(t).split("\u200b")),
+      [fmt.ivDistFmt(3000, true), fmt.ivDistFmt(7500, false),
+       fmt.ivDistFmt(12300, false), fmt.ivDistFmt(123400, false)],
+      [fmt.ivDurFmt(16), fmt.ivDurFmt(569), fmt.ivDurFmt(990),
+       fmt.ivDurFmt(3930), fmt.ivDurFmt(5999)],
+      [fmt.paceFmt(754, true), fmt.paceFmt(754), fmt.kmhFmt(34.28)],
+      ["200"],
+    ];
+    const headers = ["Tipo", "Distancia", "Tiempo", "Velocidad", "FC media"];
+    // Ancho útil de la tabla: viewport menos main (14px/lado) y tarjeta
+    // (18px/lado) en móvil. 360px es el móvil estrecho de referencia.
+    for (const [viewport, contentW] of [[360, 296], [390, 326]]) {
+      cols.forEach((texts, i) => {
+        const colW = contentW * widths[i] / 100 - 2 * padX;
+        for (const t of texts)
+          check(textW(t, tdFont) <= colW,
+            `Tabla de intervalos a ${viewport}px: «${t}» (${Math.round(textW(t, tdFont))}px) no cabe en su columna (${Math.round(colW)}px)`);
+        const h = headers[i].toUpperCase();
+        check(textW(h, thFont, thLs) <= colW,
+          `Tabla de intervalos a ${viewport}px: cabecera «${h}» (${Math.round(textW(h, thFont, thLs))}px) no cabe en su columna (${Math.round(colW)}px)`);
+      });
+    }
+  }
+}
 
 if (problems.length) {
   console.error("Auditoría de solapes: " + problems.length + " problema(s)");
