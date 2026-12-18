@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.74.0";
+const VERSION    = "7.75.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -5564,6 +5564,14 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
         freshness: fit.ctl != null && fit.atl != null ? freshnessLabel(fit.ctl - fit.atl) : null },
       week_km: cur.km, week_runs: cur.runs, weekly: weeks,
       wellness: recent.map(w => ({ date: w.id, hrv: w.hrv ?? null, restingHR: w.restingHR ?? null, sleepSecs: w.sleepSecs ?? null, ctl: w.ctl ?? null, atl: w.atl ?? null, weight: w.weight ?? null })),
+      // Gráfica HRV y sueño · 30 días: 30 huecos de calendario terminando
+      // hoy, de la misma descarga de wellness (sin peticiones extra); el
+      // día sin registro va con hueco honesto, nunca inventado. La serie
+      // `wellness` de arriba no cambia: alimenta la gráfica de carga.
+      wellness30: (() => { const by = new Map(wl.map(w => [w.id, w]));
+        return Array.from({ length: 30 }, (_, i) => { const date = addDays(d, i - 29);
+          const w = by.get(date) || {};
+          return { date, hrv: w.hrv ?? null, sleepSecs: w.sleepSecs ?? null }; }); })(),
       events,
       activities: acts.slice().sort((a, b) => actDate(b).localeCompare(actDate(a))).slice(0, 15).map(a => ({
         id: a.id, date: actDate(a), name: a.name || a.type || "Actividad", type: a.type || "",
@@ -6311,6 +6319,7 @@ async function computeInsights() {
     if (hasPreds) history = [...history.filter(h => h.date !== d), todayPoint];
     else if (!history.some(h => h.date === d)) history.push(todayPoint);
     return {
+      date: d,
       vo2max, vo2_source: garminVo2 ? "Garmin" : "estimado",
       vo2_date: garminVo2Entry?.id ?? null, vo2_history: toArray(wData, "wellness").filter(w => w.vo2max > 0).map(w => ({ date: w.id, vo2: w.vo2max })), history: history.sort((a, b) => a.date.localeCompare(b.date)),
       predictions: preds,
