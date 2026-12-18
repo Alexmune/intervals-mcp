@@ -74,6 +74,11 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.77.1
+
+- **Arreglo urgente: la app salía en negro**: en la nota de la gráfica «HRV y sueño» faltaba un `+` al concatenar el texto de la banda, un error de sintaxis que impedía ejecutar todo el script del panel (el servidor estaba sano; solo se veía el fondo). Corregido.
+- **Defensa de render**: cada tarjeta/gráfica del panel se pinta aislada (`safeCard`): si un dato llega nulo o con forma inesperada, esa tarjeta degrada a «Sin datos ahora mismo» y el resto se ve igual. La banda HRV se valida antes de pintarse (`validBand`): sin límites numéricos válidos, la tarjeta vuelve a la media de 30 días. Y la suite ahora parsea el script completo de `dashboard.html` (test de integración y auditoría de layout), así un error de sintaxis como el de v7.77.0 rompe los tests antes de publicar, no la app en el móvil. Sin peticiones extra.
+
 ## Novedades v7.77.0
 
 - **Cadencia por deporte, igual en app y chat**: Intervals da la cadencia en rpm de una pierna/pedal, así que en carrera se duplica a pasos/min y en bici se muestra en rpm sin duplicar (antes la gráfica del detalle duplicaba también en bici y etiquetaba pasos/min, y el chat imprimía la cifra cruda: «spm» en intervalos, sin unidad en splits, post-entreno y durabilidad). Una sola conversión compartida (`fmtCadence` en el servidor y su equivalente en la app) para gráfica del detalle —con la media de la actividad, la misma que el chat—, intervalos y splits de `get_activity_data`, informe post-entreno, tercios de durabilidad y cadencia de eficiencia. Caminar/senderismo también va en pasos/min; el resto de deportes con cadencia, en ciclos/min sin duplicar. Sin peticiones extra.

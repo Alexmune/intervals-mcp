@@ -1091,6 +1091,7 @@ function planCard(e,opts={}){
 // Gráfica con ejes etiquetados, rejilla, leyenda, tooltip al pasar el dedo/ratón
 // y zoom arrastrando sobre un tramo (doble toque/clic para restablecer).
 function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFormat=v=>v.toFixed(1),area=false,avgLine=false,avgValue=null,band=null,note=''}){
+ band=validBand(band);series=series||[];xlabels=xlabels||[];
  el.innerHTML=(note?'<div class="chart-note">'+note+'</div>':'')+'<div class="legend">'+series.map(s=>'<span><i style="background:'+s.color+'"></i>'+s.name+'</span>').join('')+(bars?'<span><i style="background:'+bars.color+'"></i>'+bars.name+'</span>':'')+(band?'<span><i style="background:#34d39955"></i>'+esc(band.label)+' '+band.low+'–'+band.high+'</span>':'')+'</div><div class="chart"><canvas></canvas><div class="tip"></div></div><div class="sub">Arrastra para ampliar · Doble toque para restablecer</div>';
  const cv=el.querySelector('canvas'),tip=el.querySelector('.tip');
  let view=[0,xlabels.length-1];let prog=REDUCED||el.dataset.animated?1:0;el.dataset.animated='1';
@@ -1098,9 +1099,9 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
   const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
   cv.width=W*dpr;cv.height=H*dpr;const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,W,H);
   const [i0,i1]=view;
-  const vals=series.flatMap(s=>s.data.slice(i0,i1+1)).filter(v=>v!=null);
+  const vals=series.flatMap(s=>(s.data||[]).slice(i0,i1+1)).filter(v=>Number.isFinite(v));
   if(band)vals.push(band.low,band.high);
-  let min=Math.min(...vals),max=Math.max(...vals);if(min===max){min-=1;max+=1}
+  let min=vals.length?Math.min(...vals):0,max=vals.length?Math.max(...vals):1;if(min===max){min-=1;max+=1}
   const pad=(max-min)*.08;min-=pad;max+=pad;
   c.font='11px system-ui';
   const yLabW=Math.max(...[0,1,2,3,4].map(g=>c.measureText(String(format(min+(max-min)*g/4))).width));
@@ -1376,22 +1377,37 @@ function renderUpdated(u){
  el.title='Última lectura de datos en el servidor'+(info.garmin_at?' · Garmin '+new Date(info.garmin_at).toLocaleString('es-ES'):'')+(info.intervals_at?' · Intervals '+new Date(info.intervals_at).toLocaleString('es-ES'):'');
  if(!updatedTimer)updatedTimer=setInterval(()=>renderUpdated(),60000);
 }
+// Defensa de render: una tarjeta que falle (dato nulo o con forma
+// inesperada) se degrada a «Sin datos ahora mismo» y el resto del
+// panel se pinta igual. Nunca más una excepción dejando la app en negro.
+function safeCard(el,fn){
+ try{fn()}catch(e){console.error('Tarjeta no pintada',e);
+  if(el)el.innerHTML='<p class="sub">Sin datos ahora mismo.</p>'}}
+// Banda HRV válida solo con límites numéricos y low<high; cualquier
+// otra forma se trata como «sin banda» y la tarjeta degrada a la media.
+function validBand(band){
+ if(!band||!Number.isFinite(band.low)||!Number.isFinite(band.high)||band.low>=band.high)return null;
+ return band}
 // Barra de zona HRV estilo reloj: verde dentro de la banda, naranja
 // fuera, marcador con el valor de hoy y estado interpretable.
 function hrvBandHtml(band){
- if(!band||band.today==null)return null;
+ band=validBand(band);
+ if(!band||!Number.isFinite(band.today))return null;
  const pad=Math.max(10,(band.high-band.low)*.9),min=band.low-pad,max=band.high+pad;
  const pct=v=>Math.max(0,Math.min(100,(v-min)/(max-min)*100));
- const state=band.state==='dentro'?'<b>Dentro de la banda</b>'
-  :band.state==='debajo'?'<b>'+band.diff+' ms por debajo</b> de la banda'
-  :'<b>'+band.diff+' ms por encima</b> de la banda';
+ const diff=Number.isFinite(band.diff)?band.diff
+  :Math.round(band.today<band.low?band.low-band.today:band.today-band.high);
+ const state=band.today>=band.low&&band.today<=band.high?'<b>Dentro de la banda</b>'
+  :band.today<band.low?'<b>'+diff+' ms por debajo</b> de la banda'
+  :'<b>'+diff+' ms por encima</b> de la banda';
  return '<div class="hrv-band"><div class="hrv-band-track" style="--b0:'+pct(band.low).toFixed(1)+'%;--b1:'+pct(band.high).toFixed(1)+'%">'
   +'<span class="hrv-band-mark" style="left:'+pct(band.today).toFixed(1)+'%"></span></div>'
   +'<div class="hrv-band-labs"><span style="left:'+pct(band.low).toFixed(1)+'%">'+band.low+'</span>'
   +'<span style="left:'+pct(band.high).toFixed(1)+'%">'+band.high+' ms</span></div>'
-  +'<div class="hrv-band-state">'+state+' · '+esc(band.label)+'</div></div>';
+  +'<div class="hrv-band-state">'+state+' · '+esc(band.label||'Banda HRV')+'</div></div>';
 }
-function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
+function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly||[];d.events=d.events||[];d.activities=d.activities||[];
+ $('login').hidden=true;$('app').hidden=false;
  renderUpdated(d.updated?{...d.updated,rate_limited:d.rate_limited,stale_at:d.stale_at}:null);
  const w=d.today||{},f=d.fitness||{},rd=d.readiness||{};
  const color=rd.level==='red'?'var(--red)':rd.level==='amber'?'var(--amb)':'var(--grn)';
@@ -1433,32 +1449,32 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
   if(fg)fg.style.strokeDashoffset=C*(1-Math.max(0,Math.min(100,ringVal))/100);
   countUp($('ringNum'),ringVal,0,bb!=null?'%':'')});
  cascade('hoy');
- $('cards').innerHTML=[
+ safeCard($('cards'),()=>{$('cards').innerHTML=[
   ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).map(cap).join(' · ')||'Sin alertas','semaforo','semaforo'],
   ['HRV hoy',(w.hrv??'—')+' <small>ms</small>',hrvBandHtml(d.hrv_band)||('Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—')),'hrv','hrv'],
   ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm','sueno-hoy','sueno-hoy'],
   ['Forma · Fatiga · Frescura',(f.ctl==null?'—':numEs(f.ctl,1))+' / '+(f.atl==null?'—':numEs(f.atl,1))+' / '+(f.tsb==null?'—':numEs(f.tsb,1)),'CTL · ATL · TSB','forma-hoy','forma-hoy'],
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras'),null,'km-semana'],
- ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" data-home-metric="'+c[4]+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('');
+ ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" data-home-metric="'+c[4]+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('')});
  const dates=d.wellness.map(x=>x.date.slice(5));
  const w30=daySlots(d.wellness30||d.wellness,d.date),w14=w30.slice(-14);
  const hrv30=w30.map(x=>x.hrv??null),sleep30=w30.map(x=>x.sleepSecs?x.sleepSecs/3600:null);
- if(hrv30.some(v=>v!=null)||sleep30.some(v=>v!=null))
+ safeCard($('ch1'),()=>{if(hrv30.some(v=>v!=null)||sleep30.some(v=>v!=null))
  chart($('ch1'),{xlabels:w30.map(x=>x.date.slice(5)),ylabel:'HRV (ms)',band:d.hrv_band||null,series:[{name:'HRV',color:'#4da3ff',data:hrv30}],
   bars:{name:'Sueño (h)',color:'#41c77d66',data:sleep30},barFormat:v=>fmtSleep(v*3600),
-  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span>'+(d.hrv_band&&d.hrv_band.today!=null?'<span>'+(d.hrv_band.state==='dentro'?'Dentro de la banda':d.hrv_band.diff+' ms '+(d.hrv_band.state==='debajo'?'por debajo':'por encima')+' de la banda')+' <b>'+d.hrv_band.low+'–'+d.hrv_band.high+' ms</b></span>':'')<span>Media 30 días <b>'+(avgOf(hrv30)!=null?Math.round(avgOf(hrv30))+' ms':'—')+'</b></span><span>Sueño medio 30 días <b>'+(avgOf(sleep30)!=null?fmtSleep(avgOf(sleep30)*3600):'—')+'</b></span>'+trendNote(w14.map(x=>x.hrv??null),{label:'HRV',color:'#4da3ff',window:7})+trendNote(w14.map(x=>x.sleepSecs?x.sleepSecs/3600:null),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(w14.map(x=>x.hrv??null),{window:7})});
- else $('ch1').innerHTML='<p class="sub">Sin datos en los últimos 30 días.</p>';
- chart($('ch2'),{xlabels:dates,ylabel:'Carga',
+  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span>'+(d.hrv_band&&d.hrv_band.today!=null?'<span>'+(d.hrv_band.state==='dentro'?'Dentro de la banda':d.hrv_band.diff+' ms '+(d.hrv_band.state==='debajo'?'por debajo':'por encima')+' de la banda')+' <b>'+d.hrv_band.low+'–'+d.hrv_band.high+' ms</b></span>':'')+'<span>Media 30 días <b>'+(avgOf(hrv30)!=null?Math.round(avgOf(hrv30))+' ms':'—')+'</b></span><span>Sueño medio 30 días <b>'+(avgOf(sleep30)!=null?fmtSleep(avgOf(sleep30)*3600):'—')+'</b></span>'+trendNote(w14.map(x=>x.hrv??null),{label:'HRV',color:'#4da3ff',window:7})+trendNote(w14.map(x=>x.sleepSecs?x.sleepSecs/3600:null),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(w14.map(x=>x.hrv??null),{window:7})});
+ else $('ch1').innerHTML='<p class="sub">Sin datos en los últimos 30 días.</p>'});
+ safeCard($('ch2'),()=>chart($('ch2'),{xlabels:dates,ylabel:'Carga',
   note:'<span>Forma <b>'+(f.ctl!=null?numEs(f.ctl,1):'—')+'</b></span><span>Fatiga <b>'+(f.atl!=null?numEs(f.atl,1):'—')+'</b></span><span>Frescura <b>'+(f.tsb!=null?numEs(f.tsb,1):'—')+'</b></span>'+trendNote(d.wellness.map(x=>x.ctl),{label:'Forma',color:'#4da3ff',mode:'abs',unit:'pts',window:7})+trendNote(d.wellness.map(x=>x.atl),{label:'Fatiga',color:'#f26d6d',goodUp:null,mode:'abs',unit:'pts',window:7})+trendNote(d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null),{label:'Frescura',color:'#41c77d',mode:'abs',unit:'pts',window:7})+trendPeriod(d.wellness.map(x=>x.ctl),{window:7}),
   series:[
   {name:'CTL (forma)',color:'#4da3ff',data:d.wellness.map(x=>x.ctl)},
   {name:'ATL (fatiga)',color:'#f26d6d',data:d.wellness.map(x=>x.atl)},
-  {name:'TSB (frescura)',color:'#41c77d',data:d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null)}]});
- barChart($('ch3'),{labels:d.weekly.map(x=>x.mon.slice(5)),values:d.weekly.map(x=>x.km),ylabel:'km / semana',unit:'km',
-  note:'<span>Esta semana <b>'+(d.week_km?.toFixed(1)??'—')+' km</b></span><span>Media <b>'+(avgOf(d.weekly.map(x=>x.km))?.toFixed(1)??'—')+' km</b></span>'+trendNote(d.weekly.map(x=>x.km),{label:'Volumen',color:'#4da3ff',window:4})+trendPeriod(d.weekly.map(x=>x.km),{window:4,unit:'semanas'})});
- const weekDone=assignDone(d.events,d.activities);
- $('week').innerHTML=d.events.length?d.events.map((e,i)=>{const dn=weekDone.get(i)||null;return planCard(e,{done:dn,hideDate:!!dn})}).join(''):'<p class="sub">Nada planificado esta semana.</p>';
- $('acts').innerHTML=d.activities.filter(a=>a.date>=new Date(Date.now()-7*864e5).toISOString().slice(0,10)).map(a=>{
+  {name:'TSB (frescura)',color:'#41c77d',data:d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null)}]}));
+ safeCard($('ch3'),()=>barChart($('ch3'),{labels:d.weekly.map(x=>x.mon.slice(5)),values:d.weekly.map(x=>x.km),ylabel:'km / semana',unit:'km',
+  note:'<span>Esta semana <b>'+(d.week_km?.toFixed(1)??'—')+' km</b></span><span>Media <b>'+(avgOf(d.weekly.map(x=>x.km))?.toFixed(1)??'—')+' km</b></span>'+trendNote(d.weekly.map(x=>x.km),{label:'Volumen',color:'#4da3ff',window:4})+trendPeriod(d.weekly.map(x=>x.km),{window:4,unit:'semanas'})}));
+ safeCard($('week'),()=>{const weekDone=assignDone(d.events,d.activities);
+ $('week').innerHTML=d.events.length?d.events.map((e,i)=>{const dn=weekDone.get(i)||null;return planCard(e,{done:dn,hideDate:!!dn})}).join(''):'<p class="sub">Nada planificado esta semana.</p>'});
+ safeCard($('acts'),()=>{$('acts').innerHTML=d.activities.filter(a=>a.date>=new Date(Date.now()-7*864e5).toISOString().slice(0,10)).map(a=>{
   const strength=/weight|strength|gym/i.test(a.type||''),swim=isSwim(a.type),ride=isRide(a.type);
   const date=a.date?cap(new Date(a.date+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})):'';
   return '<article class="actcard" data-act="'+esc(a.id)+'" role="button" tabindex="0" title="'+esc(cap(a.name))+'"><div class="act-top"><div class="act-name">'+esc(cap(a.name))+'</div><div class="act-date">'+esc(date)+'</div></div>'
@@ -1470,11 +1486,12 @@ function renderDashboard(d){$('login').hidden=true;$('app').hidden=false;
    +metricPill('🔥','Carga',a.load?Math.round(a.load):null,'m-load')
    +metricPill('🎯','RPE',a.rpe?a.rpe+'/10':null,'m-rpe')
    +'</div></article>'}).join('')
-  ||'<p class="sub">Sin entrenamientos esta semana.</p>';
+  ||'<p class="sub">Sin entrenamientos esta semana.</p>'});
  document.querySelectorAll('[data-act]').forEach(el=>el.onclick=()=>detail(el.dataset.act));
- if(appProfile)renderProfileView();
- renderGoals(d.goals);
- showReview(d);applyHomeCfg();ensureTab(document.body.dataset.view||'hoy');
+ if(appProfile)safeCard(null,()=>renderProfileView());
+ safeCard($('goals'),()=>renderGoals(d.goals));
+ safeCard(null,()=>showReview(d));safeCard(null,()=>applyHomeCfg());
+ safeCard(null,()=>ensureTab(document.body.dataset.view||'hoy'));
 }
 
 function showReview(d){
@@ -2063,12 +2080,12 @@ async function loadRacePrep(date){
   if(!rendered)box.innerHTML=isRateErr(e)?waitHtml()
    :'<p class="sub">No se pudo cargar el histórico. <button type="button" class="ghost" onclick="loadRacePrep()">Reintentar</button></p>'}
 }
-function renderInsights(d){
+function renderInsights(d){d=d||{};d.predictions=d.predictions||[];d.best_efforts=d.best_efforts||[];
   const names={5000:'5K',10000:'10K',21097.5:'Media maratón',42195:'Maratón'};
-  $('preds').innerHTML='<div class="grid">'+d.predictions.map(p=>'<div class="card" style="padding:12px"><h2>'+names[p.distance_m]+'</h2>'
+  safeCard($('preds'),()=>{$('preds').innerHTML='<div class="grid">'+d.predictions.map(p=>'<div class="card" style="padding:12px"><h2>'+names[p.distance_m]+'</h2>'
    +(p.secs?'<div class="big" style="font-size:21px">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
-   +'</div><p class="sub">VO2máx ('+(d.vo2_source||'estimado')+(d.vo2_date?', '+d.vo2_date:'')+'): <b>'+(d.vo2max??'—')+' ml/kg/min</b> · Estimación de forma actual desde tus mejores esfuerzos y velocidad crítica; no es el objetivo de carrera.</p>';
-  $('best').innerHTML=d.best_efforts.length?'<div class="best-list">'+d.best_efforts.map(b=>{
+   +'</div><p class="sub">VO2máx ('+(d.vo2_source||'estimado')+(d.vo2_date?', '+d.vo2_date:'')+'): <b>'+(d.vo2max??'—')+' ml/kg/min</b> · Estimación de forma actual desde tus mejores esfuerzos y velocidad crítica; no es el objetivo de carrera.</p>'});
+  safeCard($('best'),()=>{$('best').innerHTML=d.best_efforts.length?'<div class="best-list">'+d.best_efforts.map(b=>{
     const dist=(b.distance_m/1000).toFixed(b.distance_m%1000?1:0)+' km';
     const when=b.date?cap(new Date(b.date+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'})):'';
     const inner='<span class="bd">'+esc(dist)+'</span><span class="bt">'+hms(b.secs)+'</span>'
@@ -2078,24 +2095,24 @@ function renderInsights(d){
      ?'<button type="button" class="best-row" data-best-act="'+esc(b.activity_id)+'" aria-label="Ver entrenamiento de la marca de '+esc(dist)+'">'+inner+'</button>'
      :'<div class="best-row">'+inner+'</div>'}).join('')+'</div>'
    +'<p class="sub" style="margin:8px 0 0">Toca una marca para ver la carrera o entrenamiento donde se consiguió.</p>'
-   :'<p class="sub">Sin marcas en la ventana.</p>';
+   :'<p class="sub">Sin marcas en la ventana.</p>'});
   document.querySelectorAll('[data-best-act]').forEach(el=>el.onclick=()=>detail(el.dataset.bestAct));
   const hist=d.history||[];
   if(!hist.length)$('predHist').innerHTML='<p class="sub">Sin datos todavía.</p>';
-  if(hist.length)chart($('predHist'),{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'Tiempo (min)',format:v=>Math.round(v/60),
+  if(hist.length)safeCard($('predHist'),()=>chart($('predHist'),{xlabels:hist.map(h=>h.date.slice(5)),ylabel:'Tiempo (min)',format:v=>Math.round(v/60),
    note:trendNote(hist.map(h=>h.p5),{label:'5K',color:'#41c77d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.p10),{label:'10K',color:'#4da3ff',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.phm),{label:'Media',color:'#e0a83c',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendNote(hist.map(h=>h.pm),{label:'Maratón',color:'#f26d6d',goodUp:false,mode:'abs',window:7,fmt:v=>hms(v),flatBelow:2})+trendPeriod(hist.map(h=>h.p10),{window:7,unit:'registros'}),
    series:[{name:'5K',color:'#41c77d',data:hist.map(h=>h.p5),format:hms},{name:'10K',color:'#4da3ff',data:hist.map(h=>h.p10),format:hms},
-   {name:'Media',color:'#e0a83c',data:hist.map(h=>h.phm),format:hms},{name:'Maratón',color:'#f26d6d',data:hist.map(h=>h.pm),format:hms}]});
+   {name:'Media',color:'#e0a83c',data:hist.map(h=>h.phm),format:hms},{name:'Maratón',color:'#f26d6d',data:hist.map(h=>h.pm),format:hms}]}));
   const vh=(d.vo2_history&&d.vo2_history.length)?d.vo2_history:hist;
   if(!vh.length)$('vo2').innerHTML='<p class="sub">Sin datos todavía.</p>';
-  if(vh.length)chart($('vo2'),{xlabels:vh.map(h=>h.date.slice(5)),ylabel:'ml/kg/min',
+  if(vh.length)safeCard($('vo2'),()=>chart($('vo2'),{xlabels:vh.map(h=>h.date.slice(5)),ylabel:'ml/kg/min',
    note:'<span>Actual <b>'+(d.vo2max??'—')+' ml/kg/min</b></span>'+trendNote(vh.map(h=>h.vo2),{label:'VO2máx',color:'#c94df2',mode:'abs',decimals:1,window:14,flatBelow:0.1})+trendPeriod(vh.map(h=>h.vo2),{window:14,unit:'registros'}),
-   series:[{name:'VO2máx '+(d.vo2_source||''),color:'#c94df2',data:vh.map(h=>h.vo2)}]});
+   series:[{name:'VO2máx '+(d.vo2_source||''),color:'#c94df2',data:vh.map(h=>h.vo2)}]}));
   const ch=d.charts||{};
   if(!ch.zone_weeks?.length)$('zoneWeeks').innerHTML='<p class="sub">Sin datos todavía.</p>';
   if(!ch.resting?.length)$('resting').innerHTML='<p class="sub">Sin datos todavía.</p>';
   if(!ch.cal_weeks?.length)$('calWeeks').innerHTML='<p class="sub">Sin datos todavía.</p>';
-  if(ch.zone_weeks?.length){
+  if(ch.zone_weeks?.length)safeCard($('zoneWeeks'),()=>{
    const zLast=ch.zone_weeks.slice(-8);
    const zTot=zLast.reduce((a,w)=>a+w.zones_h.reduce((x,y)=>x+y,0),0),
     zEasy=zLast.reduce((a,w)=>a+(w.zones_h[0]||0)+(w.zones_h[1]||0),0);
@@ -2133,17 +2150,19 @@ function renderInsights(d){
    document.querySelectorAll('[data-zone-week]').forEach(el=>
     el.onclick=()=>showZoneWeek(Number(el.dataset.zoneWeek)));
    showZoneWeek(zLast.length-1);
-  }
-  if(ch.resting?.length){const r30=daySlots(ch.resting,d.date),r14=r30.slice(-14);
+  });
+  if(ch.resting?.length)safeCard($('resting'),()=>{const r30=daySlots(ch.resting,d.date),r14=r30.slice(-14);
    const rLast=[...r30].reverse().find(m=>m.hr!=null);
    if(rLast)chart($('resting'),{xlabels:r30.map(m=>m.date.slice(5)),ylabel:'ppm',
     note:'<span>Último ('+rLast.date.slice(5)+') <b>'+rLast.hr+' ppm</b></span><span>Media 30 días <b>'+Math.round(avgOf(r30.map(m=>m.hr??null)))+' ppm</b></span>'+trendNote(r14.map(m=>m.hr??null),{label:'FC en reposo',color:'#41c77d',goodUp:false,mode:'abs',unit:'ppm',decimals:0,window:7,flatBelow:0.5})+trendPeriod(r14.map(m=>m.hr??null),{window:7}),
     series:[{name:'FC en reposo',color:'#41c77d',data:r30.map(m=>m.hr??null)}]});
-   else $('resting').innerHTML='<p class="sub">Sin datos en los últimos 30 días.</p>'}
-  if(ch.cal_weeks?.length){const c8=ch.cal_weeks.slice(-8);
+   else $('resting').innerHTML='<p class="sub">Sin datos en los últimos 30 días.</p>'});
+  if(ch.cal_weeks?.length)safeCard($('calWeeks'),()=>{const c8=ch.cal_weeks.slice(-8);
    barChart($('calWeeks'),{labels:c8.map(m=>m.week.slice(5)),values:c8.map(m=>m.calories),ylabel:'kcal / semana',unit:'kcal',
-    note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff',window:4})+trendPeriod(c8.map(m=>m.calories),{window:4,unit:'semanas'})})}
-  renderRisk(d.risk_panel);renderAdherence(d.adherence);renderSleepDebt(d.sleep_debt);
+    note:'<span>Esta semana <b>'+c8[c8.length-1].calories+' kcal</b></span><span>Media <b>'+Math.round(avgOf(c8.map(m=>m.calories)))+' kcal</b></span>'+trendNote(c8.map(m=>m.calories),{label:'Calorías',color:'#4da3ff',window:4})+trendPeriod(c8.map(m=>m.calories),{window:4,unit:'semanas'})})});
+  safeCard($('riskPanel'),()=>renderRisk(d.risk_panel));
+  safeCard($('adherence'),()=>renderAdherence(d.adherence));
+  safeCard($('sleepDebt'),()=>renderSleepDebt(d.sleep_debt));
 }
 let insightsLoading=false;
 async function loadInsights(){
