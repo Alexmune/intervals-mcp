@@ -569,16 +569,16 @@ for (const needle of ["function safeCard", "function validBand", "safeCard($('ch
   }
 }
 
-// v7.78: efectos de movimiento sin solapes nuevos. La luz del hero y
-// la pastilla de navegación son capas absolutas que no ocupan layout ni
-// interceptan toques; la barra de cercanía se encoge con flex y su
-// etiqueta es corta, así la fila de objetivo cabe a 360px.
+// v7.78: efectos de movimiento sin solapes nuevos. La luz de borde
+// del hero se retiró en v7.78.1: no debe quedar ni su capa absoluta
+// ni su observador. La pastilla de navegación es capa absoluta que
+// no ocupa layout ni intercepta toques; la barra de cercanía se
+// encoge con flex y su etiqueta es corta, así la fila de objetivo
+// cabe a 360px.
 {
-  check(/#hero::before\{[^}]*position:absolute[^}]*pointer-events:none/.test(html),
-    "v7.78: la luz de borde debe ser absoluta y sin interceptar toques");
-  check(/#hero::before\{[^}]*-webkit-mask:/.test(html)
-    && /mask-composite:exclude/.test(html),
-    "v7.78: la luz debe quedar recortada al borde (máscara), no tapar la tarjeta");
+  check(!html.includes("--beam") && !html.includes("#hero::before")
+    && !html.includes("beam-off"),
+    "v7.78.1: sin luz de borde en el hero");
   check(/\.nav-pill\{position:absolute[^}]*pointer-events:none/.test(html),
     "v7.78: la pastilla de navegación debe ser absoluta y sin toques");
   check(/nav button\{z-index:1\}/.test(html),
@@ -589,8 +589,6 @@ for (const needle of ["function safeCard", "function validBand", "safeCard($('ch
     "v7.78: el nombre del objetivo sigue truncándose, no empuja los días");
   check(/\.hrv-band-mark\{transition:left/.test(html),
     "v7.78: el marcador HRV se desliza con transición de left");
-  check(/@media\(prefers-reduced-motion:reduce\)\{#hero::before\{display:none\}\}/.test(html),
-    "v7.78: movimiento reducido apaga la luz de borde");
   // Medición a 360/390px: fila de objetivo = nombre (flex, truncado) +
   // días; fila de cercanía = etiqueta «CERCANÍA» a 9.5px + barra flex.
   // Nada de ancho fijo puede desbordar el contenido de la tarjeta.

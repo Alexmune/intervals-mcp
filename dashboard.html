@@ -174,6 +174,7 @@ nav button.on{background:linear-gradient(135deg,#164e63,#1d4ed8);color:#fff;box-
 .hrv-band-labs{position:relative;height:16px;margin-top:4px;font-size:10.5px;color:var(--mut2);font-variant-numeric:tabular-nums}
 .hrv-band-labs span{position:absolute;transform:translateX(-50%);white-space:nowrap}
 .hrv-band-state{margin-top:2px;font-size:12px;color:var(--mut)}
+.hrv-band-sub{font-size:11.5px;color:var(--mut);margin-top:2px}
 .hrv-band-state b{color:var(--txt)}
 .axis-label{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mut2);margin:2px 0 4px}
 .zone-plot{display:grid;grid-template-columns:40px 1fr;gap:8px;align-items:stretch}
@@ -772,23 +773,10 @@ body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]
  #hero .chip{font-size:11.5px;padding:5px 9px}
 }
 
-/* v7.78: cinco efectos de movimiento, sin librerías. Todo CSS/JS ligero
-   y con movimiento reducido respetado (la regla global ya apaga
-   animaciones y transiciones; aquí además la luz desaparece). */
-/* 1. Luz de borde del semáforo: un punto recorre el borde del hero en
-   el color del estado (--state). Solo se repinta el anillo del
-   pseudo-elemento, no la tarjeta. Es la única animación infinita:
-   el pulso del anillo se retira para no competir con ella. */
-@property --beam{syntax:"<angle>";initial-value:0deg;inherits:false}
-#hero::before{content:"";position:absolute;inset:0;border-radius:inherit;
- padding:1.5px;pointer-events:none;opacity:.95;
- background:conic-gradient(from var(--beam),transparent 0deg,transparent 298deg,
-  var(--state) 338deg,#fff 354deg,transparent 360deg);
- -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
- -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
- mask-composite:exclude;animation:beamSpin 7s linear infinite}
-@keyframes beamSpin{to{--beam:360deg}}
-#hero.beam-off::before{animation-play-state:paused}
+/* v7.78: efectos de movimiento, sin librerías. Todo CSS/JS ligero
+   y con movimiento reducido respetado. La luz de borde del semáforo
+   se retiró en v7.78.1 a petición del atleta: ninguna animación
+   infinita en el panel (el pulso del anillo tampoco vuelve). */
 .ringwrap svg{animation:none}
 /* 2. Marcador HRV que se desliza hasta su posición. */
 .hrv-band-mark{transition:left .85s var(--ease)}
@@ -819,7 +807,6 @@ nav button.on{background:transparent;box-shadow:none}
    en pantalla, así que si el observador falla no se pierde nada. */
 @keyframes riseIn{from{opacity:0;transform:translateY(16px) scale(.988)}to{opacity:1;transform:none}}
 #view-graficas .card.reveal{animation:riseIn .55s var(--ease) both}
-@media(prefers-reduced-motion:reduce){#hero::before{display:none}}
 </style></head><body data-view="hoy">
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
@@ -1045,10 +1032,10 @@ const HELP={
  'body-battery':['Body Battery','<p>Estimación de Garmin de tu energía disponible, de 0 a 100 %. Suele subir al dormir y bajar con actividad, estrés y el paso del día. Si pone «copia», Garmin no respondió y es el último valor leído, con su hora.</p><ul><li><b>Al despertar alto:</b> buena recarga nocturna.</li><li><b>Al despertar bajo:</b> sueño insuficiente o carga acumulada; conviene prudencia.</li><li><b>Qué mirar:</b> el valor al despertar y cómo cae durante el día, no un dato suelto.</li></ul>'],
  'preparacion':['Preparación estimada','<p>Puntuación propia de la app, de 0 a 100, calculada del semáforo de hoy cuando Garmin no da Body Battery ni puntuación de sueño. No es el Body Battery ni el readiness de Garmin.</p><ul><li><b>100:</b> sin señales en contra hoy.</li><li><b>Bajando:</b> sueño, HRV, frescura o carga restan puntos; las razones van junto al anillo.</li><li><b>Qué mirar:</b> el color del semáforo y sus razones, no el número suelto.</li></ul>'],
  'semaforo':['Semáforo de hoy','<p>Resumen diario de disposición para entrenar. Cruza sueño, HRV, Body Battery al despertar, estrés, frescura y molestias registradas.</p><ul><li><b>Verde:</b> sesión según el plan.</li><li><b>Ámbar:</b> entrena con cautela o reduce carga.</li><li><b>Rojo:</b> prioriza descanso o trabajo muy suave.</li></ul>'],
- 'hrv':['HRV','<p>Variabilidad entre latidos, en milisegundos. La barra marca tu banda en verde y fuera de ella en naranja, como en el reloj. Si no hay banda del reloj, se usa tu banda propia de 30 días, etiquetada como tal.</p><ul><li><b>En tu rango o por encima:</b> recuperación adecuada.</li><li><b>Claramente por debajo:</b> fatiga, estrés, enfermedad o mal sueño pueden influir.</li><li><b>Qué mirar:</b> la tendencia de varios días, no una mañana aislada.</li></ul>'],
+ 'hrv':['HRV','<p>Variabilidad entre latidos, en milisegundos. Como en el reloj: la cifra grande y el punto de la barra son tu media de los últimos 7 días, y la franja verde es tu rango de referencia de las últimas 4 semanas (fuera, en naranja). El HRV de hoy va en el panel superior y bajo la barra. Si no hay banda del reloj, se usa tu banda propia de 4 semanas (media ± desviación de 28 días), etiquetada como tal.</p><ul><li><b>En tu rango o por encima:</b> recuperación adecuada.</li><li><b>Claramente por debajo:</b> fatiga, estrés, enfermedad o mal sueño pueden influir.</li><li><b>Qué mirar:</b> la tendencia de varios días, no una mañana aislada.</li></ul>'],
  'sueno-hoy':['Sueño','<p>Duración dormida la noche anterior. La cantidad importa, pero también la regularidad y cómo te levantas.</p><ul><li><b>Más sueño:</b> suele favorecer recuperación y rendimiento.</li><li><b>Poco sueño repetido:</b> puede elevar fatiga y empeorar HRV y FC en reposo.</li><li><b>Qué mirar:</b> media semanal y noches muy cortas seguidas.</li></ul>'],
  'forma-hoy':['Forma, fatiga y frescura','<p>CTL resume la carga acumulada de semanas, ATL la fatiga reciente y TSB la diferencia entre ambas (frescura).</p><ul><li><b>CTL alto:</b> más base construida.</li><li><b>ATL alto:</b> mucha carga reciente.</li><li><b>Frescura:</b> muy fresco si TSB &gt;15; fresco de 5 a 15; neutro de −10 a 5; cargado de −25 a −10; muy cargado por debajo de −25.</li></ul>'],
- 'hrv-sueno':['HRV y sueño','<p>Últimos 30 días. La línea es la HRV diaria, la franja verde de fondo tu banda (si no hay banda del reloj, tu banda propia de 30 días) y las barras, las horas de sueño.</p><ul><li><b>HRV estable o subiendo con buen sueño:</b> señal favorable.</li><li><b>HRV bajando y sueño corto:</b> posible acumulación de fatiga.</li><li><b>Qué mirar:</b> patrones de varios días frente a tu línea base.</li></ul>'],
+ 'hrv-sueno':['HRV y sueño','<p>Últimos 30 días. La línea es la HRV diaria, la franja verde de fondo tu banda de 4 semanas, la misma de la tarjeta de Hoy (si no hay banda del reloj, tu banda propia de 4 semanas), y las barras, las horas de sueño. El estado de la nota compara tu media de 7 días con esa banda, como el punto de Hoy.</p><ul><li><b>HRV estable o subiendo con buen sueño:</b> señal favorable.</li><li><b>HRV bajando y sueño corto:</b> posible acumulación de fatiga.</li><li><b>Qué mirar:</b> patrones de varios días frente a tu línea base.</li></ul>'],
  'forma':['Forma · CTL, ATL y TSB','<p>CTL es la forma o carga crónica, ATL la fatiga aguda y TSB la frescura resultante.</p><ul><li><b>CTL subiendo poco a poco:</b> construyes base.</li><li><b>ATL muy por encima de CTL:</b> semana exigente y TSB negativo.</li><li><b>TSB positivo:</b> llegas más fresco, útil antes de competir.</li><li><b>Qué mirar:</b> subidas graduales y descargas que devuelvan frescura.</li></ul>'],
  'volumen':['Volumen semanal','<p>Kilómetros de carrera por semana. Sirve para controlar la progresión y detectar saltos bruscos.</p><ul><li><b>Subida gradual:</b> adaptación más segura.</li><li><b>Salto grande:</b> más riesgo de sobrecarga.</li><li><b>Bajada:</b> puede ser descarga, viaje, molestias o menor disponibilidad.</li></ul>'],
  'zonas':['Zonas de FC por semana','<p>Tiempo semanal en cada zona de frecuencia cardiaca, de Z1 a Z5. Toca una barra para ver el porcentaje de cada zona esa semana.</p><ul><li><b>Mucho Z1–Z2:</b> base aeróbica y recuperación.</li><li><b>Mucho Z3:</b> intensidad media que puede acumular fatiga.</li><li><b>Z4–Z5:</b> trabajo de calidad, potente pero costoso.</li><li><b>Qué mirar:</b> el reparto completo, no solo las horas totales.</li></ul>'],
@@ -1500,24 +1487,25 @@ function safeCard(el,fn){
 function validBand(band){
  if(!band||!Number.isFinite(band.low)||!Number.isFinite(band.high)||band.low>=band.high)return null;
  return band}
-// Barra de zona HRV estilo reloj: verde dentro de la banda, naranja
-// fuera, marcador con el valor de hoy y estado interpretable. El
-// marcador entra deslizándose desde su posición anterior (o desde el
-// borde la primera vez); si el valor no cambia, no se mueve.
+// Barra de zona HRV estilo reloj: verde dentro de la franja de
+// 4 semanas, naranja fuera, y el marcador es la media de 7 días
+// (no el HRV de hoy), con su estado interpretable. El marcador
+// entra deslizándose desde su posición anterior (o desde el borde
+// la primera vez); si la media no cambia, no se mueve.
 let lastHrvMarkPct=null;
 function hrvBandHtml(band){
  band=validBand(band);
- if(!band||!Number.isFinite(band.today))return null;
+ if(!band||!Number.isFinite(band.mean7))return null;
  const pad=Math.max(10,(band.high-band.low)*.9),min=band.low-pad,max=band.high+pad;
  const pct=v=>Math.max(0,Math.min(100,(v-min)/(max-min)*100));
  const diff=Number.isFinite(band.diff)?band.diff
-  :Math.round(band.today<band.low?band.low-band.today:band.today-band.high);
+  :Math.round(band.mean7<band.low?band.low-band.mean7:band.mean7-band.high);
  // En Hoy solo estado y valores, sin la palabra «banda» (en la gráfica
  // la leyenda sí la conserva).
- const state=band.today>=band.low&&band.today<=band.high?'<b>Dentro</b>'
-  :band.today<band.low?'<b>'+diff+' ms por debajo</b>'
+ const state=band.mean7>=band.low&&band.mean7<=band.high?'<b>Dentro</b>'
+  :band.mean7<band.low?'<b>'+diff+' ms por debajo</b>'
   :'<b>'+diff+' ms por encima</b>';
- const markTo=pct(band.today);
+ const markTo=pct(band.mean7);
  const reduced=typeof REDUCED!=='undefined'&&REDUCED;
  const markFrom=reduced||lastHrvMarkPct==null
   ?(reduced?markTo:0):lastHrvMarkPct;
@@ -1526,7 +1514,8 @@ function hrvBandHtml(band){
   +'<span class="hrv-band-mark" data-mark-to="'+markTo.toFixed(1)+'" style="left:'+markFrom.toFixed(1)+'%"></span></div>'
   +'<div class="hrv-band-labs"><span style="left:'+pct(band.low).toFixed(1)+'%">'+band.low+'</span>'
   +'<span style="left:'+pct(band.high).toFixed(1)+'%">'+band.high+' ms</span></div>'
-  +'<div class="hrv-band-state">'+state+' · '+band.low+'–'+band.high+' ms</div></div>';
+  +'<div class="hrv-band-state">'+state+' · '+band.low+'–'+band.high+' ms</div>'
+  +'<div class="hrv-band-sub">4 semanas'+(Number.isFinite(band.today)?' · Hoy '+band.today+' ms':'')+'</div></div>';
 }
 function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly||[];d.events=d.events||[];d.activities=d.activities||[];
  $('login').hidden=true;$('app').hidden=false;
@@ -1573,7 +1562,7 @@ function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly|
  cascade('hoy');
  safeCard($('cards'),()=>{$('cards').innerHTML=[
   ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).map(cap).join(' · ')||'Sin alertas','semaforo','semaforo'],
-  ['HRV hoy',w.hrv!=null?'<span data-count="'+w.hrv+'" data-count-key="hrv">'+w.hrv+'</span> <small>ms</small>':'— <small>ms</small>',hrvBandHtml(d.hrv_band)||('Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—')),'hrv','hrv'],
+  ['HRV · 7 días',(d.hrv_band&&d.hrv_band.mean7!=null)?'<span data-count="'+d.hrv_band.mean7+'" data-count-key="hrv7">'+d.hrv_band.mean7+'</span> <small>ms</small>':'— <small>ms</small>',hrvBandHtml(d.hrv_band)||('Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—')+(w.hrv!=null?' · Hoy '+w.hrv+' ms':'')),'hrv','hrv'],
   ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm','sueno-hoy','sueno-hoy'],
   ['Forma · Fatiga · Frescura',(f.ctl==null?'—':numEs(f.ctl,1))+' / '+(f.atl==null?'—':numEs(f.atl,1))+' / '+(f.tsb==null?'—':numEs(f.tsb,1)),'CTL · ATL · TSB','forma-hoy','forma-hoy'],
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras'),null,'km-semana'],
@@ -1588,7 +1577,7 @@ function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly|
  safeCard($('ch1'),()=>{if(hrv30.some(v=>v!=null)||sleep30.some(v=>v!=null))
  chart($('ch1'),{xlabels:w30.map(x=>x.date.slice(5)),ylabel:'HRV (ms)',band:d.hrv_band||null,series:[{name:'HRV',color:'#4da3ff',data:hrv30}],
   bars:{name:'Sueño (h)',color:'#41c77d66',data:sleep30},barFormat:v=>fmtSleep(v*3600),
-  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span>'+(d.hrv_band&&d.hrv_band.today!=null?'<span>'+(d.hrv_band.state==='dentro'?'Dentro de la banda':d.hrv_band.diff+' ms '+(d.hrv_band.state==='debajo'?'por debajo':'por encima')+' de la banda')+' <b>'+d.hrv_band.low+'–'+d.hrv_band.high+' ms</b></span>':'')+'<span>Media 30 días <b>'+(avgOf(hrv30)!=null?Math.round(avgOf(hrv30))+' ms':'—')+'</b></span><span>Sueño medio 30 días <b>'+(avgOf(sleep30)!=null?fmtSleep(avgOf(sleep30)*3600):'—')+'</b></span>'+trendNote(w14.map(x=>x.hrv??null),{label:'HRV',color:'#4da3ff',window:7})+trendNote(w14.map(x=>x.sleepSecs?x.sleepSecs/3600:null),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(w14.map(x=>x.hrv??null),{window:7})});
+  note:'<span>HRV hoy <b>'+(w.hrv??'—')+' ms</b></span>'+(d.hrv_band&&d.hrv_band.mean7!=null?'<span>Media 7 días <b>'+d.hrv_band.mean7+' ms</b> '+(d.hrv_band.state==='dentro'?'dentro de la banda de 4 semanas':d.hrv_band.diff+' ms '+(d.hrv_band.state==='debajo'?'por debajo':'por encima')+' de la banda de 4 semanas')+' <b>'+d.hrv_band.low+'–'+d.hrv_band.high+' ms</b></span>':'')+'<span>Media 30 días <b>'+(avgOf(hrv30)!=null?Math.round(avgOf(hrv30))+' ms':'—')+'</b></span><span>Sueño medio 30 días <b>'+(avgOf(sleep30)!=null?fmtSleep(avgOf(sleep30)*3600):'—')+'</b></span>'+trendNote(w14.map(x=>x.hrv??null),{label:'HRV',color:'#4da3ff',window:7})+trendNote(w14.map(x=>x.sleepSecs?x.sleepSecs/3600:null),{label:'Sueño',color:'#41c77d',mode:'abs',window:7,fmt:v=>Math.round(v*60)+' min',flatBelow:5/60})+trendPeriod(w14.map(x=>x.hrv??null),{window:7})});
  else $('ch1').innerHTML='<p class="sub">Sin datos en los últimos 30 días.</p>'});
  safeCard($('ch2'),()=>chart($('ch2'),{xlabels:dates,ylabel:'Carga',
   note:'<span>Forma <b>'+(f.ctl!=null?numEs(f.ctl,1):'—')+'</b></span><span>Fatiga <b>'+(f.atl!=null?numEs(f.atl,1):'—')+'</b></span><span>Frescura <b>'+(f.tsb!=null?numEs(f.tsb,1):'—')+'</b></span>'+trendNote(d.wellness.map(x=>x.ctl),{label:'Forma',color:'#4da3ff',mode:'abs',unit:'pts',window:7})+trendNote(d.wellness.map(x=>x.atl),{label:'Fatiga',color:'#f26d6d',goodUp:null,mode:'abs',unit:'pts',window:7})+trendNote(d.wellness.map(x=>x.ctl!=null&&x.atl!=null?x.ctl-x.atl:null),{label:'Frescura',color:'#41c77d',mode:'abs',unit:'pts',window:7})+trendPeriod(d.wellness.map(x=>x.ctl),{window:7}),
@@ -2617,17 +2606,11 @@ function showView(v){ensureTab(v);document.body.classList.toggle('chat-on',v==='
  if(v==='graficas')requestAnimationFrame(()=>autoSizeProfileField($('prepNotes'),64));
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
-// v7.78: observadores de efectos. La luz del hero se pausa fuera de
-// pantalla (y en otras pestañas, donde el hero no se ve); cada tarjeta
+// v7.78: observadores de efectos. Cada tarjeta
 // de Gráficas entra al llegar a ella; la pastilla se recoloca sin
 // animación al rotar o cambiar el ancho. Sin IntersectionObserver no
 // pasa nada: todo se ve igual, solo sin el movimiento extra.
 (function initEffects(){
- const hero=$('hero');
- if(hero&&typeof IntersectionObserver!=='undefined')
-  new IntersectionObserver(es=>es.forEach(e=>
-   hero.classList.toggle('beam-off',!e.isIntersecting)),
-   {threshold:.05}).observe(hero);
  if(typeof IntersectionObserver!=='undefined'){
   const io=new IntersectionObserver(es=>es.forEach(e=>{
    if(!e.isIntersecting)return;

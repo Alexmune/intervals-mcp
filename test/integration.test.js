@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.78.0");
+  assert.equal(h.version, "7.78.1");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -118,7 +118,7 @@ test("tools/list expone 35 herramientas y el conteo anunciado coincide", async (
 test("get_daily_briefing: semáforo rojo con los datos mock de hoy", async () => {
   const { text } = await callTool("get_daily_briefing");
   assert.match(text, /SEMÁFORO: 🔴 ROJO/);
-  assert.match(text, /HRV: 45/);
+  assert.match(text, /HRV hoy: 45/);
   assert.match(text, /Sueño: 5h 00min/);
   assert.match(text, /Tempo de hoy/);
   assert.match(text, /ÚLTIMA ACTIVIDAD/);
@@ -1777,7 +1777,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.78.0");
+  assert.equal(health.version, "7.78.1");
   mock.state.fail.length = 0;
 });
 
@@ -1960,7 +1960,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.78.0");
+    assert.equal(health.version, "7.78.1");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2441,11 +2441,12 @@ INTERVALS_API_KEY: "test" + "-key",
     assert.match(briefing, new RegExp(`SEMÁFORO: .*${levelEs} \\(${dash.readiness.score.toFixed(1)} pts\\)`));
     for (const reason of dash.readiness.reasons)
       assert.ok(briefing.includes(reason), `motivo del semáforo en briefing: ${reason}`);
-    assert.ok(briefing.includes(`HRV: ${dash.today.hrv}`), "HRV hoy");
+    assert.ok(briefing.includes(`HRV hoy: ${dash.today.hrv}`), "HRV hoy");
+    assert.ok(briefing.includes(`HRV media 7 días: ${dash.hrv_band.mean7}`), "media 7 días = tarjeta");
     assert.ok(dash.hrv_band && dash.hrv_band.low < dash.hrv_band.high,
       "banda HRV en el dashboard");
     assert.ok(briefing.includes(
-      `Banda HRV: ${dash.hrv_band.low}–${dash.hrv_band.high} ms`),
+      `Banda HRV 4 semanas: ${dash.hrv_band.low}–${dash.hrv_band.high} ms`),
       "misma banda HRV en briefing y dashboard");
     assert.ok(briefing.includes(`FC reposo: ${dash.today.restingHR} bpm`), "FC reposo");
     const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -2998,21 +2999,29 @@ test("v7.77: ritmo medio único y banda HRV estilo reloj", async () => {
     { oldest: day(-2), newest: day(0), limit: 50 });
   assert.match(acts.text, /Natación ritmo único.*2:06 min\/100m/,
     "chat: mismo ritmo medio canónico (1860 s / 1475 m = 2:06/100m)");
-  // Banda HRV: sin lectura del reloj en este entorno, banda propia 30 días,
-  // misma en dashboard y briefing; hoy (45) queda por debajo.
+  // HRV como el reloj: sin lectura del reloj en este entorno, franja
+  // propia de 4 semanas y marcador = media de 7 días (hoy es 45, pero
+  // el punto no es hoy), misma en dashboard y briefing.
   const dash = await (await fetch(`${base}/api/dashboard`, auth)).json();
-  assert.equal(dash.hrv_band.source, "propio30");
+  assert.equal(dash.hrv_band.source, "propio28");
   assert.equal(dash.hrv_band.state, "debajo");
   assert.ok(dash.hrv_band.diff > 0 && dash.hrv_band.today === dash.today.hrv);
+  assert.ok(dash.hrv_band.mean7 > dash.hrv_band.today && dash.hrv_band.n7 === 7,
+    "marcador: media de 7 días, no el HRV de hoy");
+  assert.equal(dash.hrv_band.diff, dash.hrv_band.low - dash.hrv_band.mean7,
+    "estado: media de 7 días contra la franja de 4 semanas");
   const briefing = await callTool("get_daily_briefing", {});
   assert.ok(briefing.text.includes(
-    `Banda HRV: ${dash.hrv_band.low}–${dash.hrv_band.high} ms (banda propia 30 días`),
-    "briefing: misma banda y misma fuente que la app");
-  assert.ok(briefing.text.includes("por debajo de la banda"),
+    `Banda HRV 4 semanas: ${dash.hrv_band.low}–${dash.hrv_band.high} ms (banda propia 4 semanas`),
+    "briefing: misma franja y misma fuente que la app");
+  assert.ok(briefing.text.includes(
+    `HRV media 7 días: ${dash.hrv_band.mean7} ms`),
+    "briefing: misma media de 7 días que la tarjeta");
+  assert.ok(briefing.text.includes("por debajo de la banda de 4 semanas"),
     "briefing: estado interpretable con los ms de diferencia");
   // v7.77.2: la banda se llama simplemente «banda» en app y chat, sin
   // «equilibrada» ni «Garmin»; la propia sigue distinguiéndose.
-  assert.equal(dash.hrv_band.label, "Banda propia 30 días");
+  assert.equal(dash.hrv_band.label, "Banda propia 4 semanas");
   assert.ok(!/equilibrad/i.test(briefing.text), "briefing: sin «equilibrada»");
   // Cliente: banda en gráfica, barra en Hoy y media canónica en el detalle.
   const { readFileSync } = await import("node:fs");
@@ -3023,8 +3032,8 @@ test("v7.77: ritmo medio único y banda HRV estilo reloj", async () => {
   assert.ok(!/equilibrad/i.test(html), "app: sin «banda equilibrada»");
   const serverSrc = readFileSync(new URL("../server.js", import.meta.url), "utf8");
   assert.ok(!/equilibrad/i.test(serverSrc), "servidor/chat: sin «equilibrada»");
-  assert.ok(serverSrc.includes('? "Banda" : "Banda propia 30 días"'),
-    "etiqueta de banda: «Banda» o «Banda propia 30 días»");
+  assert.ok(serverSrc.includes('? "Banda 4 semanas" : "Banda propia 4 semanas"'),
+    "etiqueta de banda: «Banda 4 semanas» o «Banda propia 4 semanas»");
 });
 
 test("v7.77: cadencia por deporte, misma cifra en app y chat", async () => {
@@ -3117,13 +3126,14 @@ test("v7.77.1: el panel parsea y una tarjeta rota no deja la app en negro", asyn
   let painted = false;
   safeCard({ innerHTML: "" }, () => { painted = true; });
   assert.ok(painted, "la siguiente tarjeta se pinta igual");
-  for (const bad of [null, {}, { low: "70", high: 90, today: 80 },
-      { low: 90, high: 70, today: 80 }, { low: 70, high: 90 },
-      { low: 70, high: 90, today: null }])
+  for (const bad of [null, {}, { low: "70", high: 90, mean7: 80 },
+      { low: 90, high: 70, mean7: 80 }, { low: 70, high: 90 },
+      { low: 70, high: 90, mean7: null },
+      { low: 70, high: 90, today: 80 }])
     assert.equal(hrvBandHtml(bad), null,
       `banda inválida degrada a sin banda: ${JSON.stringify(bad)}`);
   assert.equal(validBand({ low: 70, high: 90 }).low, 70);
-  const okHtml = hrvBandHtml({ low: 70, high: 90, today: 65, label: "Banda de prueba" });
+  const okHtml = hrvBandHtml({ low: 70, high: 90, mean7: 65, today: 80, label: "Banda de prueba" });
   assert.match(okHtml, /5 ms por debajo/, "banda válida: estado interpretable");
   assert.match(okHtml, /hrv-band-mark/, "banda válida: marcador pintado");
 });
@@ -3140,10 +3150,10 @@ test("v7.77.3: Hoy sin «banda» y tabla de intervalos sin solape", async () => 
   runInContext(html.slice(from, to)
     + "\n;globalThis.__t={hrvBandHtml};", ctx);
   const { hrvBandHtml } = ctx.__t;
-  const dentro = hrvBandHtml({ low: 78, high: 90, today: 80, label: "Banda" });
+  const dentro = hrvBandHtml({ low: 78, high: 90, mean7: 80, today: 95, label: "Banda 4 semanas" });
   assert.match(dentro, /<b>Dentro<\/b> · 78–90 ms/, "Hoy: dentro, solo valores");
   assert.ok(!/banda/i.test(dentro), "Hoy: sin la palabra «banda»");
-  const debajo = hrvBandHtml({ low: 78, high: 90, today: 73, label: "Banda" });
+  const debajo = hrvBandHtml({ low: 78, high: 90, mean7: 73, today: 95, label: "Banda 4 semanas" });
   assert.match(debajo, /<b>5 ms por debajo<\/b> · 78–90 ms/,
     "Hoy: fuera, cuántos ms y valores");
   assert.ok(!/banda/i.test(debajo), "Hoy: sin «banda» también fuera");
@@ -3246,7 +3256,7 @@ test("v7.78.0: cinco efectos de movimiento sin librerías", async () => {
     esc: v => String(v ?? "") });
   runInContext(slice("// Defensa de render", "function renderDashboard")
     + "\n;globalThis.__t={hrvBandHtml};", ctx2);
-  const band = { low: 78, high: 90, today: 80, label: "Banda" };
+  const band = { low: 78, high: 90, mean7: 80, today: 95, label: "Banda 4 semanas" };
   const first = ctx2.__t.hrvBandHtml(band);
   const to = first.match(/data-mark-to="([\d.]+)"/)[1];
   assert.match(first, /style="left:0\.0%"/, "primera vez: entra desde el borde");
@@ -3256,20 +3266,11 @@ test("v7.78.0: cinco efectos de movimiento sin librerías", async () => {
   assert.match(html, /\.hrv-band-mark\{transition:left/,
     "marcador con transición de left");
 
-  // 1: luz de borde del semáforo, única infinita y pausable.
-  assert.match(html, /@property --beam/, "ángulo animable registrado");
-  assert.match(html, /#hero::before\{[^}]*conic-gradient\(from var\(--beam\)/,
-    "luz cónica recorriendo el borde");
-  assert.match(html, /#hero::before\{[^}]*pointer-events:none/,
-    "la luz no intercepta toques");
-  assert.match(html, /#hero\.beam-off::before\{animation-play-state:paused\}/,
-    "luz pausada fuera de pantalla");
+  // 1: la luz de borde se retiró en v7.78.1 (ver test siguiente).
+  assert.ok(!html.includes("--beam") && !html.includes("beam-off"),
+    "sin luz de borde ni su observador");
   assert.match(html, /\.ringwrap svg\{animation:none\}/,
-    "sin pulso del anillo: una sola animación infinita");
-  assert.match(html, /@media\(prefers-reduced-motion:reduce\)\{#hero::before\{display:none\}\}/,
-    "movimiento reducido: sin luz de borde");
-  assert.match(html, /hero\.classList\.toggle\('beam-off'/,
-    "observador que pausa la luz fuera de pantalla");
+    "sin pulso del anillo: ninguna animación infinita");
 
   // 4: pastilla de navegación deslizante.
   assert.match(html, /<span class="nav-pill" aria-hidden="true"><\/span>/,
@@ -3296,4 +3297,53 @@ test("v7.78.0: cinco efectos de movimiento sin librerías", async () => {
   assert.deepEqual(Object.keys(pkg.dependencies).sort(),
     ["@modelcontextprotocol/sdk", "express", "zod"],
     "sin librerías nuevas para los efectos");
+});
+
+test("v7.78.1: sin luz de borde y HRV media 7 días contra 4 semanas", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { createContext, runInContext } = await import("node:vm");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  const serverSrc = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+
+  // Luz de borde eliminada por completo, sin sustituta infinita.
+  for (const gone of ["--beam", "beamSpin", "beam-off", "#hero::before"])
+    assert.ok(!html.includes(gone), `sin luz de borde: ${gone}`);
+  assert.match(html, /\.ringwrap svg\{animation:none\}/,
+    "el pulso del anillo no vuelve");
+  // Los otros cuatro efectos se quedan.
+  for (const kept of ["hrv-band-mark{transition:left", "goal-near-lab\">Cercanía",
+      "nav-pill", "animateWhenVisible"])
+    assert.ok(html.includes(kept), `efecto conservado: ${kept}`);
+
+  // Marcador y estado = media de 7 días, aunque hoy esté fuera.
+  const slice = (a, b) => html.slice(html.indexOf(a), html.indexOf(b, html.indexOf(a)));
+  const ctx = createContext({ console, REDUCED: false, esc: v => String(v ?? "") });
+  runInContext(slice("// Defensa de render", "function renderDashboard")
+    + "\n;globalThis.__t={hrvBandHtml};", ctx);
+  const { hrvBandHtml } = ctx.__t;
+  const dentro = hrvBandHtml({ low: 78, high: 90, mean7: 84, today: 95 });
+  assert.match(dentro, /<b>Dentro<\/b> · 78–90 ms/,
+    "media 7 días dentro aunque hoy (95) esté por encima");
+  assert.match(dentro, /4 semanas · Hoy 95 ms/,
+    "franja de 4 semanas y HRV de hoy etiquetados, sin «banda»");
+  assert.ok(!/banda/i.test(dentro), "Hoy: sin la palabra «banda»");
+  const debajo = hrvBandHtml({ low: 78, high: 90, mean7: 73, today: 87 });
+  assert.match(debajo, /<b>5 ms por debajo<\/b> · 78–90 ms/,
+    "media 7 días por debajo aunque hoy (87) esté dentro");
+  assert.equal(hrvBandHtml({ low: 78, high: 90, today: 87 }), null,
+    "sin media de 7 días no hay marcador disfrazado de hoy");
+
+  // Tarjeta: cifra grande = media de 7 días, título con su periodo.
+  assert.ok(html.includes("['HRV · 7 días'"), "tarjeta HRV de 7 días");
+  assert.ok(html.includes("data-count-key=\"hrv7\""), "cuenta la media de 7 días");
+  assert.ok(html.includes("Media 7 días <b>"), "nota de gráfica: media de 7 días");
+  assert.ok(html.includes("banda de 4 semanas"), "gráfica: misma franja de 4 semanas");
+
+  // Servidor: media semanal del reloj manda; franja propia de 28 días.
+  assert.ok(serverSrc.includes("media_semanal"), "media semanal del reloj");
+  assert.ok(serverSrc.includes("addDays(d, -28)"), "franja propia: 28 días previos");
+  assert.ok(serverSrc.includes('"propio28"'), "fuente propia de 4 semanas");
+  assert.ok(!serverSrc.includes("propio30"), "sin franja propia de 30 días");
+  assert.ok(serverSrc.includes("HRV media 7 días:"), "briefing: media de 7 días");
+  assert.ok(serverSrc.includes("Banda HRV 4 semanas:"), "briefing: franja de 4 semanas");
 });

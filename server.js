@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.78.0";
+const VERSION    = "7.78.1";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -2084,32 +2084,48 @@ const READINESS_ACTIONS = {
 };
 const LEVEL = { green: "🟢 VERDE", amber: "🟠 ÁMBAR", red: "🔴 ROJO" };
 
-// Banda HRV única, estilo reloj: línea con su banda de fondo y barra de
-// zona verde/naranja en Hoy. Manda el baseline del reloj
-// (balancedLow–balancedUpper) si la lectura lo trae; si no, el rango
-// propio de 30 días previos (media ± DE de Intervals), etiquetado como
-// banda propia. La misma banda en gráfica, Hoy y briefing del chat, y
-// siempre llamada simplemente «banda».
+// HRV estilo reloj, como Garmin: el marcador es la media de los
+// últimos 7 días (hoy incluido) y la franja verde con la que se
+// compara es el rango de referencia de las últimas 4 semanas. Manda
+// el baseline del reloj (balancedLow–balancedUpper) si la lectura lo
+// trae, porque ese baseline ya es su rango de 4 semanas, y la media
+// semanal del reloj (weeklyAvg) manda sobre la calculada para que el
+// punto sea exactamente el del reloj; si no hay lectura del reloj, el
+// rango propio de los 28 días previos (media ± DE de Intervals),
+// etiquetado como propio. La misma media, franja y estado en Hoy,
+// gráfica y briefing del chat. Sin peticiones extra: sale del
+// wellness y la lectura del reloj ya descargados.
 function hrvBand({ d, wl, garmin }) {
   const todayHrv = wl.find(x => x.id === d)?.hrv ?? null;
+  const last7 = wl.filter(x => x.id <= d && x.id > addDays(d, -7))
+    .map(x => x.hrv).filter(v => v > 0);
+  // Media de 7 días solo con al menos 4 registros: con menos, no se
+  // disfraza una media de 2 días de media semanal.
+  const weeklyAvg = garmin?.hrv?.find(x => x.fecha === d)?.media_semanal;
+  const mean7 = weeklyAvg > 0 ? Math.round(weeklyAvg)
+    : last7.length >= 4 ? Math.round(mean(last7)) : null;
   const g = garmin?.hrv?.find(x => x.fecha === d && x.baseline_low > 0 && x.baseline_high > x.baseline_low)
     || [...(garmin?.hrv || [])].reverse()
       .find(x => x.fecha <= d && x.baseline_low > 0 && x.baseline_high > x.baseline_low);
-  let low = null, high = null, source = null;
+  let low = null, high = null, source = null, n28 = null;
   if (g) { low = Math.round(g.baseline_low); high = Math.round(g.baseline_high); source = "garmin"; }
   else {
-    const hist = wl.filter(x => x.id < d && x.id >= addDays(d, -30))
+    const hist = wl.filter(x => x.id < d && x.id >= addDays(d, -28))
       .map(x => x.hrv).filter(v => v > 0);
     const mu = mean(hist), sd = stdev(hist);
-    if (mu != null && sd) { low = Math.round(mu - sd); high = Math.round(mu + sd); source = "propio30"; }
+    if (hist.length >= 14 && mu != null && sd) {
+      low = Math.round(mu - sd); high = Math.round(mu + sd);
+      source = "propio28"; n28 = hist.length;
+    }
   }
   if (low == null || high == null || high <= low) return null;
-  const state = todayHrv == null ? null
-    : todayHrv < low ? "debajo" : todayHrv > high ? "encima" : "dentro";
-  const diff = todayHrv == null || state === "dentro" ? 0
-    : Math.round(state === "debajo" ? low - todayHrv : todayHrv - high);
-  return { low, high, source, today: todayHrv, state, diff,
-    label: source === "garmin" ? "Banda" : "Banda propia 30 días" };
+  const state = mean7 == null ? null
+    : mean7 < low ? "debajo" : mean7 > high ? "encima" : "dentro";
+  const diff = mean7 == null || state === "dentro" ? 0
+    : state === "debajo" ? low - mean7 : mean7 - high;
+  return { low, high, source, today: todayHrv, mean7, n7: last7.length, n28,
+    state, diff,
+    label: source === "garmin" ? "Banda 4 semanas" : "Banda propia 4 semanas" };
 }
 function assessReadiness({ d, wl, sessionType, yRpe, garmin }) {
   const w = wl.find(x => x.id === d) || {};
@@ -2530,13 +2546,16 @@ function createServer() {
           `   ${rd.reasons.length ? `Motivos: ${rd.reasons.join(" · ")}` : "Todo dentro de rango"}`,
           ``, `💓 RECUPERACIÓN`];
         const band = hrvBand({ d, wl, garmin });
-        if (w.hrv) {
-          const status = !band ? "" : band.state === "debajo" ? ` 🟠 ${band.diff} ms por debajo de la banda`
-            : band.state === "encima" ? ` 🟢 ${band.diff} ms por encima de la banda` : " 🟢 dentro de la banda";
-          L.push(`   HRV: ${w.hrv} ms${status}`);
-          if (band?.state === "debajo") alerts.push(`HRV ${w.hrv} ms por debajo de la banda (${band.low}–${band.high} ms)`);
-        } else L.push(`   HRV: sin dato todavía (¿reloj sincronizado?)`);
-        if (band) L.push(`   Banda HRV: ${band.low}–${band.high} ms${band.source === "propio30" ? ` (banda propia 30 días, media ± DE, n=${hrvHist.length})` : ""}`);
+        if (w.hrv) L.push(`   HRV hoy: ${w.hrv} ms`);
+        else L.push(`   HRV hoy: sin dato todavía (¿reloj sincronizado?)`);
+        if (band?.mean7 != null) {
+          const status = band.state === "debajo" ? ` 🟠 ${band.diff} ms por debajo de la banda de 4 semanas`
+            : band.state === "encima" ? ` 🟢 ${band.diff} ms por encima de la banda de 4 semanas`
+            : " 🟢 dentro de la banda de 4 semanas";
+          L.push(`   HRV media 7 días: ${band.mean7} ms${status}`);
+          if (band.state === "debajo") alerts.push(`HRV media 7 días ${band.mean7} ms por debajo de la banda de 4 semanas (${band.low}–${band.high} ms)`);
+        }
+        if (band) L.push(`   Banda HRV 4 semanas: ${band.low}–${band.high} ms${band.source === "propio28" ? ` (banda propia 4 semanas, media ± DE de 28 días, n=${band.n28})` : ""}`);
         else if (hrvMu != null) L.push(`   Baseline 30d: ${Math.round(hrvMu)} ± ${Math.round(hrvSd || 0)} (n=${hrvHist.length})`);
         if (w.restingHR) {
           L.push(`   FC reposo: ${w.restingHR} bpm${rhrMu ? ` (media 30d ${Math.round(rhrMu)})` : ""}`);
@@ -2586,7 +2605,7 @@ function createServer() {
             if (bbAyer) L.push(`   Body Battery ayer: cargado +${bbAyer.cargado} · drenado -${bbAyer.drenado}`);
             if (ayer?.estres_medio != null) { L.push(`   Estrés ayer: nivel ${ayer.estres_nivel} (${ayer.estres_medio}/100, máx ${ayer.estres_max ?? "—"}) · pasos ${ayer.pasos ?? "—"}`);
               if (ayer.estres_medio >= 40) alerts.push(`Estrés medio ayer alto (${ayer.estres_medio})`); }
-            if (hrvHoy?.estado) L.push(`   HRV Garmin: ${hrvHoy.anoche} · estado ${hrvHoy.estado} · baseline ${hrvHoy.baseline}`);
+            if (hrvHoy?.estado) L.push(`   HRV reloj: anoche ${hrvHoy.anoche} · media 7 días ${hrvHoy.media_semanal ?? "—"} · estado ${hrvHoy.estado} · banda 4 semanas ${hrvHoy.baseline}`);
           }
         } catch (_) { /* Garmin opcional: el briefing sigue sin él */ }
         if (!garmin) L.push(`   Preparación estimada (app, sin Garmin): ${preparationEstimate(rd.score)}`);
@@ -7020,7 +7039,7 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     "4. Nunca inventes IDs, cifras, registros ni fechas. Si no lo sabes, dilo en una frase («No lo tengo comprobado; lo consulto ahora») y llama la herramienta. Si una herramienta falla o Intervals limita, dilo en una frase y no rellenes el hueco con datos de memoria.",
     "5. Saludo o petición del día («buenos días», «cómo estoy hoy», «qué toca hoy»): consulta get_daily_briefing antes de responder con datos, salvo que el servidor ya lo haya inyectado en este turno.",
     "6. Consistencia con la app: las cifras de la app y las de tus herramientas salen del mismo cálculo. Predicciones solo de get_race_prediction; semáforo, Body Battery, sueño, HRV, FC en reposo, CTL/ATL/TSB, frescura y km de la semana, de get_daily_briefing; mejores marcas de get_best_efforts; adherencia y zonas de get_consistency_report; carga y riesgo de get_injury_risk; histórico de get_race_prep_history; detalle de sesión de get_post_workout_report. Si el atleta cita una cifra de la app distinta de la tuya, consulta la herramienta en este turno y quédate con su valor, sin discutir de memoria.",
-    "7. Cifras de la app sin herramienta directa: la deuda de sueño usa un objetivo editable guardado en el dispositivo (defecto 8 h/noche) que no ves; no la inventes ni la calcules con otro objetivo sin decirlo: pide el objetivo o calcula desde get_wellness declarando el objetivo usado. La cuenta atrás sale del bloque «Cuenta atrás de objetivos» si está; si no está, consúltala con get_events y el perfil antes de dar días. El anillo «Preparación» sin Garmin es una puntuación propia de la app que el briefing te da; nunca la llames Body Battery ni readiness de Garmin. La banda HRV es una sola en app y chat y se llama simplemente «banda» (si el briefing la da como «banda propia 30 días» es el rango propio media ± DE, y así debes decirlo); di si hoy cae dentro, por debajo o por encima y por cuántos ms. La puntuación de sueño de la app es la de Garmin; el score de get_wellness es el de intervals.",
+    "7. Cifras de la app sin herramienta directa: la deuda de sueño usa un objetivo editable guardado en el dispositivo (defecto 8 h/noche) que no ves; no la inventes ni la calcules con otro objetivo sin decirlo: pide el objetivo o calcula desde get_wellness declarando el objetivo usado. La cuenta atrás sale del bloque «Cuenta atrás de objetivos» si está; si no está, consúltala con get_events y el perfil antes de dar días. El anillo «Preparación» sin Garmin es una puntuación propia de la app que el briefing te da; nunca la llames Body Battery ni readiness de Garmin. La HRV de la app es como la del reloj: el marcador y el estado son la media de los últimos 7 días comparada con la banda de las últimas 4 semanas, una sola en app y chat (si el briefing la da como «banda propia 4 semanas» es el rango propio media ± DE de 28 días, y así debes decirlo); di si la media de 7 días cae dentro, por debajo o por encima de esa banda y por cuántos ms, y no confundas ese estado con el HRV de hoy, que es otra cifra. La puntuación de sueño de la app es la de Garmin; el score de get_wellness es el de intervals.",
     "8. Alcance estricto: responde solo a lo que el atleta pregunta en este mensaje. No añadas el informe de hoy, predicciones ni secciones ya dichas en la conversación si no las pide ahora, aunque el contexto inyectado (perfil, histórico, adherencia, cuenta atrás) las contenga: ese contexto es referencia, no el guion de la respuesta. No llames get_daily_briefing ni get_race_prediction salvo petición expresa de informe/predicciones o que sea imprescindible para responder lo preguntado. Un saludo a secas sí es petición del informe del día; saludo con pregunta concreta, solo la pregunta. No corrijas cifras anteriores salvo error real comprobado con la herramienta en este turno.",
     "9. Lesiones y molestias, una sola verdad: el estado sale de get_injury_risk, que cruza el registro editable de molestias de la app ([pain], zonas canónicas: tibial = tibial anterior, una sola molestia con su histórico), las notas y el diario de los entrenos recientes y lo que el atleta te cuenta en el chat, nunca del perfil: el perfil no tiene campo de lesiones y no debes buscarlo ni escribirlo ahí con update_app_profile. Si el atleta te cuenta en el chat una molestia nueva o un cambio (incluido que está a 0), regístralo en ese mismo turno con log_pain usando la zona e intensidad que él dé; si no da intensidad, pregúntasela en una frase y no la inventes ni registres sin ella. Si pide cambiar algo de lesiones o molestias, se registra en el registro con log_pain, no en el perfil. Si una nota de entreno y el registro difieren, manda la fecha más reciente y dilo con su fecha y fuente. Nunca des por resuelta una molestia solo porque no haya registro reciente.",
     "10. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
