@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.78.1";
+const VERSION    = "7.78.2";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -1780,7 +1780,13 @@ function pairedEvent(a, events) {
 // se busca el desplazamiento con actividades que queden libres, así que
 // si al día siguiente había otra sesión del mismo deporte, manda la de
 // ese día y la anterior queda saltada.
-function planAdherence(events, acts, refDate, nWeeks = 8) {
+// Resultados por sesión planificada: única verdad de estado (cumplida /
+// modificada / saltada / pendiente) para la tarjeta de adherencia de la
+// app, get_events, el briefing, la propuesta de adaptación y el contexto
+// del chat. Antes get_events devolvía el evento pasado sin cruzar con
+// actividades y el entrenador preguntaba si se había hecho una sesión
+// que la app ya marcaba hecha (v7.78.2).
+function adherenceOutcomes(events, acts, refDate) {
   const evDay = (e) => (e.start_date_local || "").split("T")[0];
   const isRestEvent = (e) => /^\s*(descanso|rest( day)?|día libre|dia libre)\s*$/i.test(e.name || "");
   const planned = (events || [])
@@ -1820,13 +1826,48 @@ function planAdherence(events, acts, refDate, nWeeks = 8) {
       if ((pKm > 0 && aKm > 0 && Math.abs(aKm - pKm) / pKm > 0.25)
         || (pMin > 0 && aMin > 0 && Math.abs(aMin - pMin) / pMin > 0.25)) status = "modificada";
     } else status = day < refDate ? "saltada" : "pendiente";
+    // Sin emparejar pero con actividad libre ese día o al siguiente de
+    // otro tipo: duda de emparejamiento, no un «no la hiciste» rotundo.
+    const possible = !match && day < refDate
+      ? (acts || []).find(a => !usedActs.has(String(a.id))
+          && (actDate(a) === day || actDate(a) === addDays(day, 1))
+          && actDate(a) <= refDate) : null;
     return { date: day, name: e.name || e.type || "Sesión", type: e.type || null,
+      event_id: e.id ?? null,
       session_type: classifySession(e),
       status, moved, done_date: match ? actDate(match) : null,
+      activity_id: match ? match.id ?? null : null,
+      activity_name: match ? match.name || match.type || null : null,
+      possible_activity: possible ? { date: actDate(possible),
+        name: possible.name || possible.type || "Actividad",
+        type: possible.type || null } : null,
       note: moved ? "Movida al día siguiente" : null,
       planned_load: Math.round(evLoad(e) || 0),
       actual_load: match ? Math.round(loadOf(match)) : null };
   });
+  return outcomes;
+}
+// Estado en texto para herramientas del entrenador: mismo estado que la
+// app, con la fecha en que se hizo si se movió de día.
+function eventStatusText(o, refDate) {
+  if (!o) return null;
+  if (o.status === "cumplida")
+    return `✅ hecha el ${o.done_date}${o.activity_name ? ` (${o.activity_name})` : ""}`;
+  if (o.status === "modificada")
+    return o.moved
+      ? `✅ hecha el ${o.done_date} (movida al día siguiente; en la app cuenta como modificada)`
+      : `✅ hecha el ${o.done_date} (modificada frente a lo planificado)`;
+  if (o.status === "saltada") {
+    if (o.possible_activity)
+      return `⚠️ sin emparejar en la app, pero hay «${o.possible_activity.name}» (${o.possible_activity.type || "?"}) el ${o.possible_activity.date}: duda de emparejamiento, no afirmar que no se hizo`;
+    return "❌ no hecha (sin actividad que la cubra; en la app: saltada)";
+  }
+  return o.date === refDate
+    ? "⏳ pendiente hoy (aún sin actividad emparejada)"
+    : "📅 planificada (aún no toca)";
+}
+function planAdherence(events, acts, refDate, nWeeks = 8) {
+  const outcomes = adherenceOutcomes(events, acts, refDate);
   const weeks = [];
   for (let k = nWeeks - 1; k >= 0; k--) {
     const mon = addDays(mondayOf(refDate), -7 * k), sun = addDays(mon, 6);
@@ -1861,10 +1902,17 @@ function adherenceContext() {
   const a = insightsCache?.data?.adherence;
   if (!a?.summary?.planned) return null;
   const s = a.summary;
+  // Sesiones recientes una a una, con el mismo estado que la app: sin
+  // esto el entrenador solo veía el resumen y podía preguntar si se hizo
+  // una sesión pasada que la app ya marcaba hecha.
+  const recent = a.weeks.flatMap(w => w.sessions || [])
+    .filter(o => o.status !== "pendiente").slice(-8)
+    .map(o => `- ${o.date} ${o.name}: ${o.status}${o.moved ? ` (hecha el ${o.done_date}, movida al día siguiente)` : o.done_date && o.done_date !== o.date ? ` (hecha el ${o.done_date})` : ""}`);
   return `Adherencia al plan, últimas 8 semanas: ${s.adherence_pct} % `
     + `(${s.done} cumplidas, ${s.modified} modificadas${s.moved ? ` (${s.moved} movidas al día siguiente)` : ""}, ${s.missed} saltadas de ${s.planned} planificadas vencidas; `
     + `carga real ${s.actual_load} frente a ${s.planned_load} planificada). `
-    + "Tenla en cuenta al planificar: si se salta o modifica mucho, ajusta el plan a su disponibilidad real en vez de acumular sesiones.";
+    + "Tenla en cuenta al planificar: si se salta o modifica mucho, ajusta el plan a su disponibilidad real en vez de acumular sesiones."
+    + (recent.length ? `\nSesiones vencidas recientes (mismo estado que la app; una cumplida/modificada ya está hecha: no preguntes si se hizo ni ofrezcas moverla o borrarla):\n${recent.join("\n")}` : "");
 }
 
 // Cuenta atrás de objetivos para el chat: misma lista que la tarjeta de
@@ -2617,7 +2665,9 @@ function createServer() {
           if (loadEntry.rampRate != null && loadEntry.rampRate > 7) alerts.push(`Ramp rate ${Number(loadEntry.rampRate).toFixed(1)} (> 7/semana)`);
         } else L.push(`   Sin datos de carga`);
 
-        const evLine = (e) => `   • ${e.name || "Evento"} (${e.type || e.category || "?"})${e.moving_time ? ` · ${fmtDuration(e.moving_time)}` : ""}${e.distance ? ` · ${(e.distance/1000).toFixed(1)} km` : ""} [ID:${e.id}]${e.description ? `\n${e.description.split("\n").map(x => `     ${x}`).join("\n")}` : ""}`;
+        const todayStatus = new Map(adherenceOutcomes(evToday, acts, d)
+          .map(o => [String(o.event_id), o]));
+        const evLine = (e) => `   • ${e.name || "Evento"} (${e.type || e.category || "?"})${e.moving_time ? ` · ${fmtDuration(e.moving_time)}` : ""}${e.distance ? ` · ${(e.distance/1000).toFixed(1)} km` : ""} [ID:${e.id}]${todayStatus.has(String(e.id)) ? ` · ${eventStatusText(todayStatus.get(String(e.id)), d)}` : ""}${e.description ? `\n${e.description.split("\n").map(x => `     ${x}`).join("\n")}` : ""}`;
         L.push(``, `📅 HOY`);
         L.push(evToday.length ? evToday.map(evLine).join("\n") : `   Sin entrenamiento planificado`);
         L.push(`📅 MAÑANA`);
@@ -3099,7 +3149,7 @@ function createServer() {
   );
 
   srv.tool("get_events",
-    "Planned workouts/events from the calendar (with their full workout text), or one event by event_id.",
+    "Planned workouts/events from the calendar (with their full workout text), or one event by event_id. Past and today's workout events come crossed with completed activities using the same matching as the app's adherence card: each shows ✅ hecha/modificada (with the date it was done, including moved to the next day), ❌ no hecha, ⚠️ sin emparejar with a nearby activity (pairing doubt), or pendiente/planificada. A planned event staying in the calendar does NOT mean it was not done.",
     {
       start_date: dateStr.optional().describe("YYYY-MM-DD (default: hoy)"),
       end_date:   dateStr.optional().describe("YYYY-MM-DD (default: +21 días)"),
@@ -3112,13 +3162,36 @@ function createServer() {
           ? [await callIntervals(`/athlete/${ATHLETE_ID}/events/${encodeURIComponent(event_id)}`)].flat()
           : toArray(await callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: range.oldest, newest: range.newest })}`), "events");
         if (!evs.length || !evs[0]) return { content: [{ type: "text", text: "No hay eventos planificados." }] };
+        // Cruce con actividades (v7.78.2): el evento planificado sigue en
+        // el calendario aunque esté hecho, así que sin este cruce el
+        // entrenador preguntaba si se hizo una sesión ya completada. Solo
+        // si el rango toca hoy o el pasado: 1 lectura de actividades
+        // (caché compartida de 120 s) hasta hoy, +1 día para la movida.
+        const ref = today();
+        const evDays = evs.map(e => (e.start_date_local || "").slice(0, 10)).filter(Boolean).sort();
+        let statusById = new Map(), crossFailed = false;
+        if (evDays.length && evDays[0] <= ref) {
+          try {
+            const acts = await listActivities(evDays[0],
+              [ref, addDays(evDays[evDays.length - 1], 1)].sort()[0]);
+            statusById = new Map(adherenceOutcomes(evs, acts, ref)
+              .map(o => [String(o.event_id), o]));
+          } catch (_) { crossFailed = true; }
+        }
         const L = evs.map(e => {
           const pk = plannedKm(e);
-          return `📅 ${(e.start_date_local || "").replace("T", " ").slice(0, 16)} ${dayLabel((e.start_date_local || "").slice(0, 10))} — ${e.name || "Evento"} (${e.type || e.category || "?"}) [ID:${e.id}]` +
+          const o = statusById.get(String(e.id));
+          const status = o ? ` · ${eventStatusText(o, ref)}` : "";
+          return `📅 ${(e.start_date_local || "").replace("T", " ").slice(0, 16)} ${dayLabel((e.start_date_local || "").slice(0, 10))} — ${e.name || "Evento"} (${e.type || e.category || "?"}) [ID:${e.id}]${status}` +
             `${pk ? ` · ${pk.toFixed(1)} km` : ""}${e.moving_time ? ` · ${fmtDuration(e.moving_time)}` : ""}${e.load ? ` · carga ${fmt0(e.load)}` : ""}` +
             `${e.description ? `\n${e.description.split("\n").map(x => `   ${x}`).join("\n")}` : ""}`;
         });
-        return { content: [{ type: "text", text: L.join("\n\n") }] };
+        const head = crossFailed
+          ? "⚠️ No se pudo cruzar con las actividades: el estado de las sesiones pasadas queda sin comprobar; no afirmes que no se hicieron.\n\n"
+          : statusById.size
+            ? "Estado cruzado con las actividades con el mismo emparejado que la app: una sesión ✅ hecha/modificada ya está hecha (no preguntes si se hizo ni ofrezcas moverla o borrarla); el evento sigue en el calendario aunque esté hecho.\n\n"
+            : "";
+        return { content: [{ type: "text", text: head + L.join("\n\n") }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ get_events: ${err.message}` }] };
       }
@@ -3204,37 +3277,49 @@ function createServer() {
   );
 
   srv.tool("update_event",
-    "Update an existing calendar event: change name, description, date, duration or load.",
+    "Update an existing calendar event: name, description, date, time, type, category, duration, distance or load — every field the app event editor can change. Reads the event back and confirms only what was saved.",
     {
       event_id:      z.string().describe("Event ID to update (from get_events [ID:xxx])"),
       name:          z.string().optional().describe("New workout name"),
       description:   z.string().optional().describe("New description (use intervals.icu workout format with - steps)"),
       date:          dateStr.optional().describe("New date YYYY-MM-DD"),
+      time:          z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe("New start time HH:MM"),
+      type:          z.string().optional().describe("New type (Run, Ride, Swim, WeightTraining…)"),
+      category:      z.enum(["WORKOUT", "RACE_A", "RACE_B", "RACE_C", "NOTE"]).optional().describe("New category"),
       load:          z.number().min(0).max(2000).optional().describe("New target TSS/load"),
       duration_mins: z.number().min(0).max(1440).optional().describe("New planned duration in minutes"),
+      distance_km:   z.number().min(0).max(500).optional().describe("New planned distance in km"),
     },
-    async ({ event_id, name, description, date, load, duration_mins }) => {
+    async ({ event_id, name, description, date, time, type, category, load, duration_mins, distance_km }) => {
       try {
+        const cur = await callIntervals(`/athlete/${ATHLETE_ID}/events/${encodeURIComponent(event_id)}`)
+          .catch(() => null);
         const body = {
           ...(name          && { name }),
           ...(description   != null && { description }),
+          ...(type          && { type }),
+          ...(category      && { category }),
           ...(load          != null && { load }),
           ...(duration_mins != null && { moving_time: duration_mins * 60 }),
+          ...(distance_km   != null && { distance: Math.round(distance_km * 1000) }),
         };
-        if (!date && !Object.keys(body).length)
-          return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
-        if (date) {
-          // Conservar la hora original del evento si se puede leer; si no, hora por defecto
-          let startTime = dayOfWeek(date) === 6 ? "09:00:00" : "19:00:00";
-          try {
-            const cur = await callIntervals(`/athlete/${ATHLETE_ID}/events/${encodeURIComponent(event_id)}`);
-            const m = String(cur?.start_date_local || "").match(/T(\d{2}:\d{2}(?::\d{2})?)/);
-            if (m) startTime = m[1].length === 5 ? `${m[1]}:00` : m[1];
-          } catch (_) {}
-          body.start_date_local = `${date}T${startTime}`;
+        if (date || time) {
+          const curDay = String(cur?.start_date_local || "").slice(0, 10);
+          const curTime = String(cur?.start_date_local || "").match(/T(\d{2}:\d{2})/)?.[1];
+          const newDate = date || curDay;
+          if (!newDate) return { content: [{ type: "text", text: "⚠️ No se pudo leer el evento para cambiar su hora." }] };
+          const newTime = time || curTime || (dayOfWeek(newDate) === 6 ? "09:00" : "19:00");
+          body.start_date_local = `${newDate}T${newTime}:00`;
         }
+        if (!Object.keys(body).length)
+          return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
         await callIntervals(`/athlete/${ATHLETE_ID}/events/${encodeURIComponent(event_id)}`, "PUT", body);
-        return { content: [{ type: "text", text: `✅ Evento ${event_id} actualizado correctamente.` }] };
+        const back = await callIntervals(`/athlete/${ATHLETE_ID}/events/${encodeURIComponent(event_id)}`)
+          .catch(() => null);
+        if (!back?.id)
+          return { content: [{ type: "text", text: `❌ update_event: el cambio no se verificó al leer de vuelta; no lo des por hecho.` }] };
+        return { content: [{ type: "text", text:
+          `✅ Evento actualizado y verificado: ${back.name || "Evento"} el ${String(back.start_date_local || "").replace("T", " ").slice(0, 16)} (${back.type || back.category || "?"})` }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ update_event: ${err.message}` }] };
       }
@@ -3260,16 +3345,17 @@ function createServer() {
   );
 
   srv.tool("update_activity",
-    "Write post-workout diary data to a completed activity: RPE (1-10), feel (1=muy fuerte … 5=muy flojo), name, description, or append a diary note. RPE also lets intervals.icu compute load for strength sessions without HR.",
+    "Write post-workout diary data to a completed activity: RPE (1-10), feel (1=muy fuerte … 5=muy flojo), name, description, a free diary note (append_note) or a structured diary line (diary_note, stored as [diario] like the app post-workout form and shown in the session detail). Reads the activity back and confirms only what was saved. RPE also lets intervals.icu compute load for strength sessions without HR.",
     {
       activity_id: z.string().describe("Activity ID e.g. i139521833"),
       rpe:         z.number().min(1).max(10).optional().describe("Esfuerzo percibido 1-10"),
       feel:        z.number().min(1).max(5).optional().describe("Sensaciones: 1 muy fuerte, 2 fuerte, 3 normal, 4 flojo, 5 muy flojo"),
       name:        z.string().optional().describe("Nuevo nombre"),
       description: z.string().optional().describe("Sustituye la descripción completa"),
-      append_note: z.string().optional().describe("Añade una nota de diario al final de la descripción existente"),
+      append_note: z.string().optional().describe("Añade una nota libre al final de la descripción existente"),
+      diary_note:  z.string().max(500).optional().describe("Línea de diario post-entreno ([diario], como el formulario de la app): series, grupos, sensaciones, técnica, piernas, comodidad…"),
     },
-    async ({ activity_id, rpe, feel, name, description, append_note }) => {
+    async ({ activity_id, rpe, feel, name, description, append_note, diary_note }) => {
       try {
         const body = {
           ...(rpe  != null && { icu_rpe: Math.round(rpe) }),
@@ -3277,10 +3363,14 @@ function createServer() {
           ...(name && { name }),
         };
         if (description != null) body.description = description;
-        if (append_note) {
+        if (append_note || diary_note) {
           const current = description != null ? description
             : ((await activityGet(activity_id))?.description || ""); // fresco: append no pisa notas recientes
-          body.description = `${current ? current + "\n\n" : ""}📝 ${append_note}`;
+          const additions = [
+            append_note ? `📝 ${append_note}` : null,
+            diary_note ? `[diario] ${sanitizeNote(diary_note)}` : null,
+          ].filter(Boolean).join("\n");
+          body.description = `${current ? current + "\n" : ""}${additions}`;
         }
         if (!Object.keys(body).length) return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
         try { await callIntervals(`/activity/${encodeURIComponent(activity_id)}`, "PUT", body); }
@@ -3289,8 +3379,13 @@ function createServer() {
           await callIntervals(`/activity/${encodeURIComponent(cleanId(activity_id))}`, "PUT", body);
         }
         invalidateActivity(activity_id);
-        const parts = [rpe != null && `RPE ${rpe}`, feel != null && `feel ${feel}`, name && "nombre", (description != null || append_note) && "descripción"].filter(Boolean);
-        return { content: [{ type: "text", text: `✅ Actividad ${activity_id} actualizada: ${parts.join(", ")}` }] };
+        const back = await activityGet(activity_id).catch(() => null);
+        const diaryOk = !diary_note
+          || String(back?.description || "").includes(`[diario] ${sanitizeNote(diary_note)}`);
+        if (!back?.id || !diaryOk)
+          return { content: [{ type: "text", text: `❌ update_activity: el cambio no se verificó al leer de vuelta; no lo des por hecho.` }] };
+        const parts = [rpe != null && `RPE ${rpe}`, feel != null && `feel ${feel}`, name && "nombre", diary_note && "diario", (description != null || append_note) && "descripción"].filter(Boolean);
+        return { content: [{ type: "text", text: `✅ Actividad actualizada y verificada: ${parts.join(", ")}` }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ update_activity: ${err.message}` }] };
       }
@@ -3330,7 +3425,15 @@ function createServer() {
         if (Object.keys(body).length <= 1)
           return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
         await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT", body);
-        return { content: [{ type: "text", text: `✅ Wellness updated for ${date}` }] };
+        const back = toArray(await callIntervals(
+          `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: date, newest: date })}`), "wellness")[0] || {};
+        const checks = [["hrv", hrv], ["restingHR", resting_hr], ["sleepSecs", sleep_secs],
+          ["sleepScore", sleep_score], ["weight", weight], ["fatigue", fatigue],
+          ["mood", mood], ["motivation", motivation], ["soreness", soreness]]
+          .filter(([, v]) => v != null);
+        if (checks.some(([k, v]) => Number(back[k]) !== Number(v)))
+          return { content: [{ type: "text", text: `❌ update_wellness: el cambio del ${date} no se verificó al leer de vuelta; no lo des por hecho.` }] };
+        return { content: [{ type: "text", text: `✅ Wellness actualizado y verificado para ${date}` }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ ${err.message}` }] };
       }
@@ -3390,9 +3493,15 @@ function createServer() {
         }
         await callIntervals(`/athlete/${ATHLETE_ID}/sport-settings/${cfg.id}`, "PUT", body);
         zoneCache = { at: 0, upper: null, cfg: null }; // invalida caché
-        const L = [`✅ Umbrales de running actualizados`, `   Antes:   ${before.join(" · ")}`, `   Después: ${after.join(" · ")}`];
+        const saved = await getRunConfig(true).catch(() => null);
+        const verified = saved && (lthr == null || Number(saved.lthr) === Number(lthr))
+          && (max_hr == null || Number(saved.max_hr) === Number(max_hr))
+          && (d_prime == null || Number(saved.w_prime) === Number(d_prime));
+        if (!verified)
+          return { content: [{ type: "text", text: `❌ update_sport_settings: el cambio no se verificó al leer de vuelta; no lo des por hecho.` }] };
+        const L = [`✅ Umbrales de running actualizados y verificados`, `   Antes:   ${before.join(" · ")}`, `   Después: ${after.join(" · ")}`];
         if (newZones) L.push(`   Zonas FC (límites superiores): ${newZones.join(" / ")}`);
-        L.push(`   Recuerda: actualizar también el archivo del proyecto con los valores nuevos.`);
+        L.push(`   Sincroniza también el perfil de la app (fc_max, lthr, cs, d_prime, zonas_fc) con update_app_profile para que no queden dos verdades.`);
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ update_sport_settings: ${err.message}` }] };
@@ -3771,7 +3880,14 @@ function createServer() {
         const avgPrevLoad = mean(weeks.slice(0, -1).map(w => w.load));
         const remaining = events.filter(e => evDate(e) >= ref && evDate(e) <= sun);
         const pastPlanned = events.filter(e => evDate(e) >= mon && evDate(e) < ref);
-        const missed = pastPlanned.filter(e => !acts.some(a => actDate(a) === evDate(e) && pairedEvent(a, [e]) === e));
+        // Mismo estado que la app: hecha al día siguiente cuenta hecha y
+        // una duda de emparejamiento no se propone recuperar como perdida.
+        const pastOutcomes = new Map(adherenceOutcomes(pastPlanned, acts, ref)
+          .map(o => [String(o.event_id), o]));
+        const missed = pastPlanned.filter(e => {
+          const o = pastOutcomes.get(String(e.id));
+          return o?.status === "saltada" && !o.possible_activity;
+        });
 
         const proposals = [];
         const add = (action, event, reason, apply) => proposals.push({ action, event_id: event?.id ?? null, event: event?.name ?? null, date: event ? evDate(event) : null, reason, apply });
@@ -3886,15 +4002,104 @@ function createServer() {
         const existing = toArray(await callIntervals(
           `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: d, newest: d })}`), "wellness")[0] || {};
         const current = existing.comments || existing.notes || "";
-        if (current.split("\n").some(l => l.trim() === line))
-          return { content: [{ type: "text", text: `ℹ️ Ese registro ya existía para ${d}, no se duplica:\n   ${line}` }] };
+        // Duplicado solo si el último registro de esa zona ese día ya es
+        // este mismo valor: si entre medias hubo otro (3 → 0 → 3), el
+        // nuevo 3 debe quedar como último, no perderse por existir antes.
+        const prevRecords = parsePainRecords([{ id: d, comments: current }])
+          .filter(r => r.zone === painGroupKey(zNorm));
+        const lastPrev = prevRecords[prevRecords.length - 1];
+        if (lastPrev && lastPrev.intensity === Number(intensity)
+            && (lastPrev.moment || null) === (moment || null))
+          return { content: [{ type: "text", text: `ℹ️ Ese registro ya era el último de ${d}, no se duplica:\n   ${line}` }] };
         const comments = current ? `${current.replace(/\s+$/, "")}\n${line}` : line;
         await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${d}`, "PUT", { id: d, comments });
+        // Lectura de vuelta (1 GET, solo en escritura): ✅ solo si el
+        // registro se lee en el wellness del día, que es lo que el panel
+        // de la app muestra. Sin verificar, no se da por hecho.
+        const back = toArray(await callIntervals(
+          `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: d, newest: d })}`), "wellness")[0] || {};
+        const saved = parsePainRecords([back])
+          .filter(r => r.zone === painGroupKey(zNorm));
+        const lastSaved = saved[saved.length - 1];
+        if (!lastSaved || lastSaved.intensity !== Number(intensity))
+          return { content: [{ type: "text", text:
+            `❌ log_pain: la escritura de ${zNorm} ${intensity}/10 del ${d} no se verificó al leer de vuelta; no des por registrado el cambio y dilo así.` }] };
         return { content: [{ type: "text", text:
-          `✅ Molestia registrada ${d}: ${zNorm} ${intensity}/10${moment ? ` (${moment})` : ""}${note ? ` — ${sanitizeNote(note)}` : ""}\n` +
-          `   Guardado en el comentario de wellness del día (append, sin borrar lo anterior). Seguimiento con get_injury_risk.` }] };
+          `✅ Molestia registrada y verificada ${d}: ${zNorm} ${intensity}/10${moment ? ` (${moment})` : ""}${note ? ` — ${sanitizeNote(note)}` : ""}\n` +
+          `   Guardado en el registro de molestias de la app (append, sin borrar lo anterior) y leído de vuelta. Seguimiento con get_injury_risk.` }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ log_pain: ${err.message}` }] };
+      }
+    }
+  );
+
+  // Editar/borrar un registro de molestias desde el chat: misma mutación
+  // que el panel de la app (mutatePainRecord), identificando el registro
+  // por fecha + zona (el último de esa zona ese día si no se dice cuál).
+  const findPainRecord = async (date, zone) => {
+    const w = toArray(await callIntervals(
+      `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: date, newest: date })}`), "wellness")[0] || {};
+    const records = parsePainRecords([{ id: date, comments: w.comments || w.notes || "" }])
+      .filter(r => r.zone === painGroupKey(zone));
+    return records[records.length - 1] || null;
+  };
+  srv.tool("update_pain_record",
+    "Edit an existing discomfort record in the app registry (same mutation as the app panel): find it by date + zone (the latest record of that zone that day) and change its date, zone, intensity, moment or note. Only the fields passed change. Reads back and confirms only what was saved. Use when the athlete corrects a record ('en realidad era 2/10', 'fue ayer, no hoy').",
+    {
+      date:      dateStr.describe("Fecha del registro a editar YYYY-MM-DD"),
+      zone:      z.string().min(2).max(40).describe("Zona del registro a editar (se canonicaliza: tibial = tibial_anterior)"),
+      new_date:  dateStr.optional().describe("Nueva fecha, si cambia"),
+      new_zone:  z.string().min(2).max(40).optional().describe("Nueva zona, si cambia"),
+      intensity: z.number().min(0).max(10).optional().describe("Nueva intensidad 0-10"),
+      moment:    z.enum(PAIN_MOMENTS).optional().describe("Nuevo momento"),
+      note:      z.string().max(200).optional().describe("Nueva nota"),
+    },
+    async ({ date, zone, new_date, new_zone, intensity, moment, note }) => {
+      try {
+        const original = await findPainRecord(date, zone);
+        if (!original)
+          return { content: [{ type: "text", text: `❌ No hay registro de ${canonicalZone(zone)} el ${date}; no se ha cambiado nada.` }] };
+        const v = validatePainInput({ date: new_date || date, zone: new_zone || original.zone_raw,
+          intensity: intensity ?? original.intensity,
+          moment: moment ?? original.moment ?? undefined,
+          note: note ?? original.note ?? "" });
+        if (v.error) return { content: [{ type: "text", text: `❌ update_pain_record: ${v.error}` }] };
+        const r = await mutatePainRecord(original, v);
+        if (!r.found)
+          return { content: [{ type: "text", text: `❌ Ese registro ya no está así; no se ha cambiado nada.` }] };
+        const saved = await findPainRecord(v.date, v.zone);
+        if (!saved || saved.intensity !== v.intensity)
+          return { content: [{ type: "text", text: `❌ update_pain_record: el cambio no se verificó al leer de vuelta; no lo des por hecho.` }] };
+        return { content: [{ type: "text", text:
+          `✅ Registro de molestia actualizado y verificado: ${v.zone} ${v.intensity}/10 el ${v.date}${v.moment ? ` (${v.moment})` : ""}. Se ve así en el panel de la app.` }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ update_pain_record: ${err.message}` }] };
+      }
+    }
+  );
+
+  srv.tool("delete_pain_record",
+    "Delete an existing discomfort record from the app registry (same mutation as the app panel): find it by date + zone (the latest record of that zone that day). Only when the athlete asks to remove a wrong record; a discomfort that improved is a new log_pain at the new intensity (including 0), not a deletion. Reads back and confirms only if it is gone.",
+    {
+      date: dateStr.describe("Fecha del registro a borrar YYYY-MM-DD"),
+      zone: z.string().min(2).max(40).describe("Zona del registro a borrar (se canonicaliza)"),
+    },
+    async ({ date, zone }) => {
+      try {
+        const original = await findPainRecord(date, zone);
+        if (!original)
+          return { content: [{ type: "text", text: `❌ No hay registro de ${canonicalZone(zone)} el ${date}; no se ha borrado nada.` }] };
+        const r = await mutatePainRecord(original, null);
+        if (!r.found)
+          return { content: [{ type: "text", text: `❌ Ese registro ya no está así; no se ha borrado nada.` }] };
+        const left = await findPainRecord(date, zone);
+        if (left && left.occurrence === original.occurrence
+            && left.intensity === original.intensity && left.zone_raw === original.zone_raw)
+          return { content: [{ type: "text", text: `❌ delete_pain_record: el borrado no se verificó al leer de vuelta; no lo des por hecho.` }] };
+        return { content: [{ type: "text", text:
+          `✅ Registro borrado y verificado: ${original.zone} ${original.intensity}/10 del ${date} ya no está en el panel.` }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ delete_pain_record: ${err.message}` }] };
       }
     }
   );
@@ -4399,9 +4604,13 @@ function createServer() {
         const line = fuelLine({ carbs_g, gels, gel_carbs_g, salt_tablets, fluids_ml, sodium_mg, gi_issues, activity_id, note });
         const { duplicate } = await appendWellnessLine(d, line);
         if (duplicate) return { content: [{ type: "text", text: `ℹ️ Ese registro ya existía para ${d}, no se duplica:\n   ${line}` }] };
+        const back = toArray(await callIntervals(
+          `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: d, newest: d })}`), "wellness")[0] || {};
+        if (!String(back.comments || back.notes || "").split("\n").some(l => l.trim() === line))
+          return { content: [{ type: "text", text: `❌ log_fueling: el registro del ${d} no se verificó al leer de vuelta; no lo des por hecho.` }] };
         return { content: [{ type: "text", text:
-          `✅ Nutrición registrada ${d}: ${carbs_g} g de carbohidratos${fluids_ml != null ? ` · ${fluids_ml} ml` : ""}${sodium_mg != null ? ` · ${sodium_mg} mg de sodio` : ""}${gi_issues != null ? ` · molestias GI ${gi_issues}/10` : ""}${activity_id ? ` · actividad ${activity_id}` : ""}\n` +
-          `   Guardado en el comentario de wellness del día (append, sin borrar lo anterior). get_fueling_plan lo tendrá en cuenta.` }] };
+          `✅ Nutrición registrada y verificada ${d}: ${carbs_g} g de carbohidratos${fluids_ml != null ? ` · ${fluids_ml} ml` : ""}${sodium_mg != null ? ` · ${sodium_mg} mg de sodio` : ""}${gi_issues != null ? ` · molestias GI ${gi_issues}/10` : ""}${activity_id ? ` · actividad ${activity_id}` : ""}\n` +
+          `   Guardado en el registro de la app (append, sin borrar lo anterior) y leído de vuelta. get_fueling_plan lo tendrá en cuenta.` }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ log_fueling: ${err.message}` }] };
       }
@@ -4666,6 +4875,29 @@ function createServer() {
         return { content: [{ type: "text", text:
           `✅ Perfil actualizado y verificado al releerlo. Campos cambiados:\n${lines.join("\n")}` }] };
       } catch (err) { return { content: [{ type: "text", text: `❌ update_app_profile: ${err.message}` }], isError: true }; }
+    }
+  );
+
+  srv.tool("update_race_prep_notes",
+    "Write or replace the athlete's editable notes/lessons for a past race in the race-preparation history (same notes the app shows and edits). Pass the full new text for that race date; empty text clears it. Reads back and confirms only what was saved. Use when the athlete tells a lesson from a past race in chat so it stays in the history, not only in the conversation.",
+    {
+      race_date: dateStr.describe("Fecha de la carrera pasada YYYY-MM-DD"),
+      notes:     z.string().max(4000).describe("Texto completo nuevo de las notas de esa carrera (vacío = borrar)"),
+    },
+    async ({ race_date, notes }) => {
+      try {
+        const text = String(notes || "").trim();
+        await writeRacePrepNote(race_date, text);
+        racePrepNotesCache = null;
+        const saved = (await readRacePrepNotes(true))[race_date] || "";
+        if (saved !== text)
+          return { content: [{ type: "text", text: `❌ update_race_prep_notes: las notas no se verificaron al leer de vuelta; no lo des por hecho.` }] };
+        return { content: [{ type: "text", text: text
+          ? `✅ Notas del histórico actualizadas y verificadas para la carrera del ${race_date}. Se ven en el histórico de preparación de la app.`
+          : `✅ Notas del histórico borradas y verificado para la carrera del ${race_date}.` }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `❌ update_race_prep_notes: ${err.message}` }] };
+      }
     }
   );
 
@@ -6700,7 +6932,9 @@ async function runChatTool(name, input) {
 }
 const chatToolOk = (text) => !/^\s*(❌|Error en )/.test(String(text || ""));
 const CHAT_WRITE_TOOLS = new Set(["create_events", "update_event", "delete_event",
-  "log_pain", "log_fueling", "update_activity", "update_wellness", "update_sport_settings", "update_app_profile"]);
+  "log_pain", "update_pain_record", "delete_pain_record", "log_fueling",
+  "update_activity", "update_wellness", "update_sport_settings",
+  "update_app_profile", "update_race_prep_notes"]);
 
 // Prefetch del servidor (v7.66.0): ante un saludo/petición del día o de
 // predicciones, el servidor consulta la herramienta ANTES de llamar al
@@ -6735,6 +6969,58 @@ function chatMessageIntent(message) {
   const injury = /\b(molestia|molestias|lesion|lesiones|dolor|duele|pinchazo|sobrecarga|tibial|espinilla|fascitis|aquiles)\b/.test(m);
   return { prediction, briefing: dayAsk || greetingOnly, injury };
 }
+// Molestia contada en el chat con zona e intensidad explícitas («tengo el
+// tibial en 3/10»): el servidor la registra él mismo con log_pain antes
+// de llamar al modelo (v7.78.2). Antes dependía solo de que el modelo
+// obedeciera el prompt, y una vez no lo hizo: el atleta lo contó y el
+// panel no lo registró. Solo patrones inequívocos: zona conocida +
+// «X/10» + verbo de estado; sin intensidad o con duda, no se inventa
+// nada y manda el prompt (preguntar la intensidad).
+const PAIN_REPORT_ZONES = [
+  [/\btibial(?: anterior)?(?: (izquierdo|izquierda|derecho|derecha))?\b/, "tibial_anterior"],
+  [/\bespinilla(?: (izquierda|derecha))?\b/, "tibial_anterior"],
+  [/\b(?:tendon de |tendon )?aquiles\b/, "aquiles"],
+  [/\b(?:fascitis plantar|fascia plantar|planta del pie)\b/, "fascia_plantar"],
+  [/\b(?:gemelos?|pantorrilla)\b/, "pantorrilla"],
+  [/\b(?:isquiotibiales?|isquios)\b/, "isquiotibiales"],
+  [/\bcuadriceps\b/, "cuadriceps"],
+  [/\bgluteos?\b/, "gluteo"],
+  [/\b(?:espalda baja|zona lumbar|lumbar)\b/, "espalda_baja"],
+  [/\bespalda alta\b/, "espalda_alta"],
+  [/\brodilla\b/, "rodilla"], [/\btobillo\b/, "tobillo"],
+  [/\btalon\b/, "talon"], [/\bpie\b/, "pie"],
+  [/\bmuslo\b/, "muslo"], [/\bcadera\b/, "cadera"],
+  [/\bhombro\b/, "hombro"], [/\bbrazo\b/, "brazo"],
+  [/\bpecho\b/, "pecho"], [/\babdomen\b/, "abdomen"],
+  [/\bcuello\b/, "cuello"], [/\bcabeza\b/, "cabeza"],
+];
+function parsePainReport(message) {
+  const m = normalizeChatText(message);
+  const intensities = [...m.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:\/|de|sobre)\s*10\b/g)]
+    .map(x => Number(x[1].replace(",", ".")))
+    .filter(v => v >= 0 && v <= 10);
+  if (intensities.length !== 1) return null;
+  if (!/\b(tengo|me duele|duele|molestia|dolor|esta en|lo tengo|la tengo|noto|siento|hoy|ayer)\b/.test(m))
+    return null;
+  if (/\b(si tuviera|si me doliera|que significa|es normal|deberia preocuparme)\b/.test(m))
+    return null;
+  const zones = [];
+  for (const [re, zone] of PAIN_REPORT_ZONES) {
+    const hit = m.match(re);
+    if (hit) zones.push(hit[1] ? `${zone}_${hit[1].startsWith("izq") ? "izquierdo" : "derecho"}` : zone);
+  }
+  const unique = [...new Set(zones.map(z => painGroupKey(z)))];
+  if (unique.length !== 1) return null;
+  const date = /\banteayer\b/.test(m) ? addDays(today(), -2)
+    : /\bayer\b/.test(m) ? addDays(today(), -1) : today();
+  const moment = /\b(al levantarme|al despertarme|esta manana|por la manana)\b/.test(m) ? "al_levantarse"
+    : /\b(durante|corriendo|entrenando)\b/.test(m) ? "durante"
+    : /\b(despues|tras el entreno|al terminar)\b/.test(m) ? "despues"
+    : /\ben reposo\b/.test(m) ? "en_reposo"
+    : /\b(esta noche|por la noche)\b/.test(m) ? "noche" : undefined;
+  return { date, zone: zones[0], intensity: intensities[0],
+    ...(moment ? { moment } : {}), note: "Contado en el chat" };
+}
 function chatPrefetchIntent(message) {
   const m = normalizeChatText(message).trim();
   const intent = chatMessageIntent(message);
@@ -6751,15 +7037,19 @@ function chatPrefetchIntent(message) {
     intents.push({ name: "get_race_prediction",
       distances: distances.length ? distances : [5, 10, 21.0975, 42.195] });
   }
+  // Registro determinista de la molestia contada, antes de leer el
+  // panel: así el get_injury_risk inyectado ya la incluye.
+  const painReport = parsePainReport(message);
+  if (painReport) intents.push({ name: "log_pain", input: painReport });
   if (intent.briefing) intents.push({ name: "get_daily_briefing", input: {} });
-  if (intent.injury) intents.push({ name: "get_injury_risk", input: {} });
+  if (intent.injury || painReport) intents.push({ name: "get_injury_risk", input: {} });
   return intents;
 }
 async function chatPrefetch(message) {
   const out = [];
   for (const intent of chatPrefetchIntent(message)) {
     const key = `${intent.name}:${today()}:${(intent.distances || []).join(",")}`;
-    const hit = chatPrefetchCache.get(key);
+    const hit = intent.name === "log_pain" ? null : chatPrefetchCache.get(key);
     if (hit && Date.now() - hit.at < chatPrefetchTtl(intent.name)) {
       out.push({ ...intent, text: hit.text, cached: true, at: hit.at });
       continue;
@@ -6774,7 +7064,8 @@ async function chatPrefetch(message) {
       text = await runChatTool(intent.name, intent.input);
     }
     const at = Date.now();
-    if (chatToolOk(text)) chatPrefetchCache.set(key, { at, text });
+    if (intent.name !== "log_pain" && chatToolOk(text)) chatPrefetchCache.set(key, { at, text });
+    if (intent.name === "log_pain" && chatToolOk(text)) chatPrefetchCache.clear();
     out.push({ ...intent, text, cached: false, at });
   }
   return out;
@@ -6817,7 +7108,22 @@ function chatReplyViolations(reply, turnTools, userMessage) {
   for (const id of cited) {
     if (!sources.includes(id))
       violations.push(`citas el ID ${id}, que ninguna herramienta devolvió en este turno`);
+    else if (!/\bid\b/i.test(userMessage || ""))
+      violations.push("enseñas un ID interno al atleta, que no lo ha pedido: nombre y fecha bastan");
   }
+  // Molestia con zona e intensidad contada en este mensaje: tiene que
+  // quedar registrada con log_pain en este turno (el servidor ya la
+  // registra antes; esto es la red si ese registro falló o el patrón
+  // era ambiguo y lo tiene que hacer el modelo).
+  // Petición expresa de guardar/apuntar algo: tiene que constar una
+  // escritura correcta en el turno, no solo decir que queda guardado.
+  if (/\b(guarda|guardalo|guardame|apunta|apuntalo|registra|registralo|anota|anotalo|recuerda que|actualiza mi perfil|mete en el perfil|pon en el perfil)\b/
+        .test(normalizeChatText(userMessage || ""))
+      && !okTools.some(t => CHAT_WRITE_TOOLS.has(t.name)))
+    violations.push("el atleta ha pedido guardar/registrar algo y no consta ninguna escritura correcta en este turno: guárdalo ahora donde toque (perfil, registro de molestias, diario, calendario) con la herramienta correspondiente y confirma solo con su resultado verificado, o di que no se pudo guardar");
+  if (parsePainReport(userMessage)
+      && !okTools.some(t => t.name === "log_pain"))
+    violations.push("el atleta ha contado una molestia con intensidad y no consta registrada con log_pain en este turno: regístrala ahora con la zona e intensidad que ha dado y confirma solo con el resultado verificado, o di que no se pudo registrar");
   const intent = chatMessageIntent(userMessage);
   const predictionTable = /\bprediccion/i.test(normalizeChatText(text))
     && /\b\d{1,2}:\d{2}(:\d{2})?\b/.test(text);
@@ -7035,14 +7341,16 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     "REGLAS DE FIABILIDAD (mandan sobre los archivos de contexto):",
     "1. Datos de hoy, recuperación, carga, entrenos recientes, calendario, molestias, nutrición o predicciones: llama la herramienta correspondiente en este mismo turno antes de dar ninguna cifra. La memoria, el historial, el resumen y los archivos no sustituyen la consulta. Si el servidor ya te inyectó «Datos consultados por el servidor en este turno», eso cuenta como consulta de este turno: úsalos y no repitas la misma llamada salvo que necesites más detalle.",
     "2. Predicciones de carrera: solo desde get_race_prediction consultada en este turno (o inyectada por el servidor). Nunca calcules ni presentes una tabla de predicciones de memoria o por tu cuenta. Si no la has consultado, consúltala antes de responder.",
-    "3. Escrituras (crear, editar o borrar eventos, registrar dolor o nutrición, actualizar actividad, wellness o el perfil con update_app_profile): nunca afirmes que algo quedó hecho sin el resultado correcto de la herramienta en este turno. Tras escribir, verifica leyendo de vuelta cuando exista herramienta de lectura (get_events tras tocar el calendario) y confirma solo lo verificado. Cita únicamente IDs que devuelva una herramienta; nunca inventes un ID.",
+    "3. Escrituras (crear, editar o borrar eventos, registrar dolor o nutrición, actualizar actividad, wellness o el perfil con update_app_profile): nunca afirmes que algo quedó hecho sin el resultado correcto de la herramienta en este turno. Tras escribir, verifica leyendo de vuelta cuando exista herramienta de lectura (get_events tras tocar el calendario) y confirma solo lo verificado. Cita únicamente IDs que devuelva una herramienta; nunca inventes un ID. Los IDs son internos para tus herramientas: no se los enseñes al atleta salvo que te los pida; nombre y fecha bastan.",
     "4. Nunca inventes IDs, cifras, registros ni fechas. Si no lo sabes, dilo en una frase («No lo tengo comprobado; lo consulto ahora») y llama la herramienta. Si una herramienta falla o Intervals limita, dilo en una frase y no rellenes el hueco con datos de memoria.",
     "5. Saludo o petición del día («buenos días», «cómo estoy hoy», «qué toca hoy»): consulta get_daily_briefing antes de responder con datos, salvo que el servidor ya lo haya inyectado en este turno.",
     "6. Consistencia con la app: las cifras de la app y las de tus herramientas salen del mismo cálculo. Predicciones solo de get_race_prediction; semáforo, Body Battery, sueño, HRV, FC en reposo, CTL/ATL/TSB, frescura y km de la semana, de get_daily_briefing; mejores marcas de get_best_efforts; adherencia y zonas de get_consistency_report; carga y riesgo de get_injury_risk; histórico de get_race_prep_history; detalle de sesión de get_post_workout_report. Si el atleta cita una cifra de la app distinta de la tuya, consulta la herramienta en este turno y quédate con su valor, sin discutir de memoria.",
     "7. Cifras de la app sin herramienta directa: la deuda de sueño usa un objetivo editable guardado en el dispositivo (defecto 8 h/noche) que no ves; no la inventes ni la calcules con otro objetivo sin decirlo: pide el objetivo o calcula desde get_wellness declarando el objetivo usado. La cuenta atrás sale del bloque «Cuenta atrás de objetivos» si está; si no está, consúltala con get_events y el perfil antes de dar días. El anillo «Preparación» sin Garmin es una puntuación propia de la app que el briefing te da; nunca la llames Body Battery ni readiness de Garmin. La HRV de la app es como la del reloj: el marcador y el estado son la media de los últimos 7 días comparada con la banda de las últimas 4 semanas, una sola en app y chat (si el briefing la da como «banda propia 4 semanas» es el rango propio media ± DE de 28 días, y así debes decirlo); di si la media de 7 días cae dentro, por debajo o por encima de esa banda y por cuántos ms, y no confundas ese estado con el HRV de hoy, que es otra cifra. La puntuación de sueño de la app es la de Garmin; el score de get_wellness es el de intervals.",
     "8. Alcance estricto: responde solo a lo que el atleta pregunta en este mensaje. No añadas el informe de hoy, predicciones ni secciones ya dichas en la conversación si no las pide ahora, aunque el contexto inyectado (perfil, histórico, adherencia, cuenta atrás) las contenga: ese contexto es referencia, no el guion de la respuesta. No llames get_daily_briefing ni get_race_prediction salvo petición expresa de informe/predicciones o que sea imprescindible para responder lo preguntado. Un saludo a secas sí es petición del informe del día; saludo con pregunta concreta, solo la pregunta. No corrijas cifras anteriores salvo error real comprobado con la herramienta en este turno.",
-    "9. Lesiones y molestias, una sola verdad: el estado sale de get_injury_risk, que cruza el registro editable de molestias de la app ([pain], zonas canónicas: tibial = tibial anterior, una sola molestia con su histórico), las notas y el diario de los entrenos recientes y lo que el atleta te cuenta en el chat, nunca del perfil: el perfil no tiene campo de lesiones y no debes buscarlo ni escribirlo ahí con update_app_profile. Si el atleta te cuenta en el chat una molestia nueva o un cambio (incluido que está a 0), regístralo en ese mismo turno con log_pain usando la zona e intensidad que él dé; si no da intensidad, pregúntasela en una frase y no la inventes ni registres sin ella. Si pide cambiar algo de lesiones o molestias, se registra en el registro con log_pain, no en el perfil. Si una nota de entreno y el registro difieren, manda la fecha más reciente y dilo con su fecha y fuente. Nunca des por resuelta una molestia solo porque no haya registro reciente.",
-    "10. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
+    "9. Lesiones y molestias, una sola verdad: el estado sale de get_injury_risk, que cruza el registro editable de molestias de la app ([pain], zonas canónicas: tibial = tibial anterior, una sola molestia con su histórico), las notas y el diario de los entrenos recientes y lo que el atleta te cuenta en el chat, nunca del perfil: el perfil no tiene campo de lesiones y no debes buscarlo ni escribirlo ahí con update_app_profile. Si el atleta te cuenta en el chat una molestia nueva o un cambio (incluido que está a 0), regístralo en ese mismo turno con log_pain usando la zona e intensidad que él dé; si el servidor ya te inyectó el log_pain verificado de este turno, ya está registrada: confírmalo en una frase y no la registres otra vez; si el registro falló, dilo en vez de darlo por hecho; si no da intensidad, pregúntasela en una frase y no la inventes ni registres sin ella. Si pide cambiar algo de lesiones o molestias, se registra en el registro con log_pain, no en el perfil. Si una nota de entreno y el registro difieren, manda la fecha más reciente y dilo con su fecha y fuente. Nunca des por resuelta una molestia solo porque no haya registro reciente.",
+    "10. Sesiones pasadas, una sola verdad con la app: que un evento planificado siga en el calendario no significa que no se hiciera. El estado sale de get_events (ya cruzado con las actividades: ✅ hecha/modificada con su fecha, también si se hizo al día siguiente, ❌ no hecha, ⚠️ sin emparejar con actividad cercana), de get_consistency_report o del bloque de adherencia. Nunca preguntes si hizo una sesión que conste hecha/modificada ni ofrezcas moverla o borrarla. Si consta ⚠️ sin emparejar, dilo como duda con la actividad que sí ves, no como hecho. Si no has consultado el estado, consúltalo antes de hablar de una sesión pasada.",
+    "11. Guarda lo que cuenta hablando, en el mismo turno y donde toca, sin esperar a que pida «guárdalo»: datos y cambios del atleta (peso, disponibilidad, semana tipo, protocolos, límites, objetivos, marcas, material, nutrición, sueño, preferencias, umbrales) van al perfil con update_app_profile, leyendo antes el campo y mandando su texto completo actualizado sin perder lo que ya decía; molestias al registro con log_pain (editar/borrar registros con update_pain_record/delete_pain_record solo si corrige o pide quitar uno); sensaciones y datos de una sesión hecha al diario con update_activity (rpe, feel, diary_note) y su nutrición con log_fueling; planes y cambios de sesiones al calendario con create_events/update_event/delete_event; lecciones de una carrera pasada a update_race_prep_notes; peso o wellness de un día concreto con update_wellness. Si un umbral cambia, sincroniza Intervals (update_sport_settings) y el perfil, para que no queden dos verdades. Límites: no guardes charla sin importancia ni datos pasajeros; no inventes valores; si falta un dato necesario (intensidad, fecha, qué sesión), pregúntalo en una frase y no guardes a medias; antes de escribir cambios importantes en el calendario confirma, salvo petición expresa. Al confirmar di en una frase qué has guardado y dónde («Guardado en tu perfil, en disponibilidad»), sin IDs internos, y solo tras el resultado verificado de la herramienta; si la escritura falla, dilo en vez de darlo por hecho.",
+    "12. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
     "El perfil del atleta de la app, que recibes en cada conversación clasificado por secciones, es la fuente de verdad para todos sus datos (datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, protocolos y límites, nutrición e hidratación, sueño y recuperación, material y preferencias). Esos datos se mantienen solo como inputs de la app, nunca desde Intervals. Las lesiones y molestias no están en el perfil: su única fuente es el registro editable de molestias, cruzado con notas de entrenos y feedback del chat. Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
     "Si el perfil está vacío o le faltan datos que necesitas, dilo y sugiere rellenarlo en la pestaña Perfil de la app; no inventes esos datos.",
     "Puedes editar el perfil tú mismo con update_app_profile: si el atleta pide añadir, cambiar o borrar algo del perfil (una frase, un objetivo, un protocolo), lee el campo actual, manda el texto nuevo completo de ese campo y confirma el cambio verificado. Nunca le digas que no puedes editar el perfil ni le mandes a hacerlo a mano en la pestaña Perfil; esa pestaña es para cuando él quiera editarlo directamente. Excepción: lesiones y molestias no van al perfil; se registran con log_pain.",
