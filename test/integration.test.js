@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.77.3");
+  assert.equal(h.version, "7.78.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1777,7 +1777,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.77.3");
+  assert.equal(health.version, "7.78.0");
   mock.state.fail.length = 0;
 });
 
@@ -1960,7 +1960,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.77.3");
+    assert.equal(health.version, "7.78.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -3170,4 +3170,130 @@ test("v7.77.3: Hoy sin «banda» y tabla de intervalos sin solape", async () => 
   assert.equal(ivTypeEs("WORK"), "Trabajo");
   assert.ok(ivTypeEs("WARMUP").includes("\u200b"),
     "Calentamiento puede partir en dos líneas sin guion");
+});
+
+test("v7.78.0: cinco efectos de movimiento sin librerías", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { createContext, runInContext } = await import("node:vm");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  const slice = (a, b) => html.slice(html.indexOf(a), html.indexOf(b, html.indexOf(a)));
+
+  // 2+3: countUp con memoria y nearPct, extraídos tal cual del panel.
+  // rAF y reloj simulados: cada frame avanza 300 ms.
+  let clock = 0; const frames = [];
+  const ctx = createContext({
+    console, REDUCED: false,
+    performance: { now: () => clock },
+    requestAnimationFrame: cb => frames.push(cb),
+    hms: s => { const t = Math.round(s);
+      return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); },
+  });
+  runInContext(slice("const countedVals", "function cascade")
+    + "\n;globalThis.__t={countUp,animateCounts,nearPct,animateWhenVisible};", ctx);
+  const { countUp, animateCounts, nearPct, animateWhenVisible } = ctx.__t;
+  const runFrames = () => { while (frames.length) { clock += 300; frames.shift()(clock); } };
+
+  const el = { textContent: "80" };
+  countUp(el, 80, 0, "", { key: "hrv" });
+  assert.equal(el.textContent, "0", "primera vez: cuenta desde 0");
+  runFrames();
+  assert.equal(el.textContent, "80", "cifra final exacta");
+  // Refresco silencioso con el mismo valor: sin animación, valor directo.
+  countUp(el, 80, 0, "", { key: "hrv" });
+  assert.equal(frames.length, 0, "mismo valor: no se repite la animación");
+  assert.equal(el.textContent, "80");
+  // Cambio real: cuenta desde el valor anterior, no desde 0.
+  countUp(el, 84, 0, "", { key: "hrv" });
+  assert.equal(el.textContent, "80", "cambio: parte del valor anterior");
+  runFrames();
+  assert.equal(el.textContent, "84", "cambio: cifra final exacta");
+
+  // Predicción en hms vía data-count: entra desde un minuto antes y
+  // termina en el tiempo exacto; repetir el mismo valor no anima.
+  const pred = { textContent: "18:47",
+    dataset: { count: "1127", countKey: "pred:5000", countFmt: "hms" } };
+  const root = { querySelectorAll: () => [pred] };
+  animateCounts(root);
+  assert.equal(pred.textContent, "17:47", "tiempo: entra desde un minuto antes");
+  runFrames();
+  assert.equal(pred.textContent, "18:47", "tiempo final exacto");
+  animateCounts(root);
+  assert.equal(frames.length, 0, "predicción igual: sin animación");
+
+  // 3: cercanía de 180 días, nunca progreso.
+  assert.equal(nearPct(352), 0, "a más de 180 días: barra vacía");
+  assert.equal(nearPct(180), 0);
+  assert.equal(nearPct(90), 50);
+  assert.equal(nearPct(0), 100, "el día de la carrera: llena");
+  assert.equal(nearPct(null), 0);
+  assert.match(html, /goal-near-lab">Cercanía</, "barra etiquetada como cercanía");
+  assert.match(html, /últimos 180 días/, "ayuda: cercanía de 180 días");
+  assert.match(html, /no tu progreso de entrenamiento/,
+    "ayuda: cercanía, nunca progreso");
+
+  // 5: sin IntersectionObserver el arranque es directo (contenido
+  // visible por defecto); con observador espera a entrar en pantalla.
+  let started = 0;
+  animateWhenVisible({}, () => started++);
+  assert.equal(started, 1, "sin observador: directo, nada queda oculto");
+  assert.match(html, /let prog=1;const played=/,
+    "gráfica dibujada completa por defecto");
+  assert.match(html, /animateWhenVisible\(el,\(\)=>\{prog=0/,
+    "el dibujo animado espera a entrar en pantalla");
+
+  // 2: marcador HRV que se desliza desde su posición anterior.
+  const ctx2 = createContext({ console, REDUCED: false,
+    esc: v => String(v ?? "") });
+  runInContext(slice("// Defensa de render", "function renderDashboard")
+    + "\n;globalThis.__t={hrvBandHtml};", ctx2);
+  const band = { low: 78, high: 90, today: 80, label: "Banda" };
+  const first = ctx2.__t.hrvBandHtml(band);
+  const to = first.match(/data-mark-to="([\d.]+)"/)[1];
+  assert.match(first, /style="left:0\.0%"/, "primera vez: entra desde el borde");
+  const again = ctx2.__t.hrvBandHtml(band);
+  assert.ok(again.includes('style="left:' + to + '%"'),
+    "mismo valor: el marcador ya está en su sitio, sin deslizarse");
+  assert.match(html, /\.hrv-band-mark\{transition:left/,
+    "marcador con transición de left");
+
+  // 1: luz de borde del semáforo, única infinita y pausable.
+  assert.match(html, /@property --beam/, "ángulo animable registrado");
+  assert.match(html, /#hero::before\{[^}]*conic-gradient\(from var\(--beam\)/,
+    "luz cónica recorriendo el borde");
+  assert.match(html, /#hero::before\{[^}]*pointer-events:none/,
+    "la luz no intercepta toques");
+  assert.match(html, /#hero\.beam-off::before\{animation-play-state:paused\}/,
+    "luz pausada fuera de pantalla");
+  assert.match(html, /\.ringwrap svg\{animation:none\}/,
+    "sin pulso del anillo: una sola animación infinita");
+  assert.match(html, /@media\(prefers-reduced-motion:reduce\)\{#hero::before\{display:none\}\}/,
+    "movimiento reducido: sin luz de borde");
+  assert.match(html, /hero\.classList\.toggle\('beam-off'/,
+    "observador que pausa la luz fuera de pantalla");
+
+  // 4: pastilla de navegación deslizante.
+  assert.match(html, /<span class="nav-pill" aria-hidden="true"><\/span>/,
+    "pastilla en la navegación");
+  assert.match(html, /\.nav-pill\{position:absolute[^}]*transition:transform/,
+    "pastilla absoluta que se mueve con transform");
+  assert.match(html, /nav button\.on\{background:transparent;box-shadow:none\}/,
+    "el fondo activo lo pone la pastilla, no el botón");
+  assert.match(html, /moveNavPill\(true\)/, "al cambiar de pestaña se desliza");
+  assert.match(html, /addEventListener\('resize',\(\)=>moveNavPill\(false\)\)/,
+    "al cambiar el ancho se recoloca sin animación");
+  assert.match(html, /addEventListener\('orientationchange'/,
+    "al rotar se recoloca sin animación");
+
+  // 5: entrada de tarjetas de Gráficas al hacer scroll.
+  assert.match(html, /#view-graficas \.card\.reveal\{animation:riseIn/,
+    "tarjeta que entra al llegar a ella");
+  assert.match(html, /querySelectorAll\('#view-graficas \.card\[data-chart-id\]'\)/,
+    "observador sobre las tarjetas de Gráficas");
+
+  // Sin dependencias nuevas: los efectos son CSS/JS del propio panel.
+  const pkg = JSON.parse(readFileSync(
+    new URL("../package.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(),
+    ["@modelcontextprotocol/sdk", "express", "zod"],
+    "sin librerías nuevas para los efectos");
 });

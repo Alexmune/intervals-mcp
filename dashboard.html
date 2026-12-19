@@ -771,6 +771,55 @@ body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]
  #hero .action{font-size:17px}
  #hero .chip{font-size:11.5px;padding:5px 9px}
 }
+
+/* v7.78: cinco efectos de movimiento, sin librerías. Todo CSS/JS ligero
+   y con movimiento reducido respetado (la regla global ya apaga
+   animaciones y transiciones; aquí además la luz desaparece). */
+/* 1. Luz de borde del semáforo: un punto recorre el borde del hero en
+   el color del estado (--state). Solo se repinta el anillo del
+   pseudo-elemento, no la tarjeta. Es la única animación infinita:
+   el pulso del anillo se retira para no competir con ella. */
+@property --beam{syntax:"<angle>";initial-value:0deg;inherits:false}
+#hero::before{content:"";position:absolute;inset:0;border-radius:inherit;
+ padding:1.5px;pointer-events:none;opacity:.95;
+ background:conic-gradient(from var(--beam),transparent 0deg,transparent 298deg,
+  var(--state) 338deg,#fff 354deg,transparent 360deg);
+ -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+ -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+ mask-composite:exclude;animation:beamSpin 7s linear infinite}
+@keyframes beamSpin{to{--beam:360deg}}
+#hero.beam-off::before{animation-play-state:paused}
+.ringwrap svg{animation:none}
+/* 2. Marcador HRV que se desliza hasta su posición. */
+.hrv-band-mark{transition:left .85s var(--ease)}
+/* 3. Barra de cercanía en la cuenta atrás (últimos 180 días). */
+.goal-row{display:block;padding:9px 0}
+.goal-main{display:flex;align-items:center;gap:10px}
+.goal-near-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.goal-near-lab{flex:0 0 auto;font-size:9.5px;font-weight:850;letter-spacing:.1em;
+ text-transform:uppercase;color:var(--mut2)}
+.goal-near{flex:1;min-width:0;height:4px;border-radius:99px;
+ background:#ffffff14;overflow:hidden}
+.goal-near i{display:block;height:100%;border-radius:99px;
+ background:linear-gradient(90deg,#2563eb,#38bdf8);transform-origin:left}
+.goal-near i.anim{animation:nearGrow .85s var(--ease)}
+@keyframes nearGrow{from{transform:scaleX(0)}}
+/* 4. Pastilla de navegación deslizante: el fondo activo es un elemento
+   que se mueve con transform; los botones van encima. */
+nav .inner{position:relative}
+.nav-pill{position:absolute;top:6px;bottom:6px;left:0;width:0;z-index:0;
+ border-radius:16px;pointer-events:none;
+ background:linear-gradient(135deg,#164e63,#1d4ed8);
+ box-shadow:0 8px 22px #2563eb45,inset 0 1px 0 #ffffff38;
+ transition:transform .45s var(--spring),width .45s var(--spring)}
+nav button{z-index:1}
+nav button.on{background:transparent;box-shadow:none}
+/* 5. Entrada de cada gráfica al llegar a ella haciendo scroll. El
+   contenido se ve por defecto; la animación solo se añade al entrar
+   en pantalla, así que si el observador falla no se pierde nada. */
+@keyframes riseIn{from{opacity:0;transform:translateY(16px) scale(.988)}to{opacity:1;transform:none}}
+#view-graficas .card.reveal{animation:riseIn .55s var(--ease) both}
+@media(prefers-reduced-motion:reduce){#hero::before{display:none}}
 </style></head><body data-view="hoy">
 <div id="login" class="card" hidden><h1>Panel de entrenamiento</h1>
 <p class="sub">Introduce tu token. Solo se guarda en este dispositivo.</p>
@@ -778,7 +827,7 @@ body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]
 <p id="lerr" class="err"></p></div>
 <div id="app" hidden>
 <header><div><div class="eyebrow">Entrenamiento</div><h1>Tu panel</h1><div class="updated-at" id="updatedAt" hidden></div><div class="updated-at" id="cacheNote" hidden></div></div><button id="cfgBtn" title="Configurar tarjetas de inicio" aria-label="Configurar tarjetas de inicio">⚙️</button></header>
-<nav><div class="inner">
+<nav><div class="inner"><span class="nav-pill" aria-hidden="true"></span>
 <button data-view="hoy" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Hoy</span></button><button data-view="graficas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Gráficas</span></button>
 <button data-view="entrenos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17c3-1 4-7 8-7 3 0 3 4 8 3"/><path d="M4 21h16"/></svg><span>Entrenos</span></button><button data-view="calendario"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Calendario</span></button><button data-view="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg><span>Chat</span></button><button data-view="perfil"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg><span>Perfil</span></button>
 </div></nav>
@@ -903,11 +952,64 @@ body:not([data-view="graficas"]):not([data-view="hoy"]):not([data-view="perfil"]
 <script>
 const $=id=>document.getElementById(id);
 const REDUCED=matchMedia('(prefers-reduced-motion: reduce)').matches;
-function countUp(el,target,dec=0,suffix=''){if(!el||target==null||isNaN(target))return;
- if(REDUCED){el.textContent=(+target).toFixed(dec)+suffix;return}
+// v7.78: cifras que cuentan solo al entrar o cuando el valor cambia.
+// La memoria por clave evita repetir la animación en cada refresco
+// silencioso (caché + datos frescos pintan dos veces lo mismo) y hace
+// que un cambio real cuente desde el valor anterior. La cifra final es
+// siempre la real, formateada igual que sin animación.
+const countedVals=new Map();
+function countUp(el,target,dec=0,suffix='',opts={}){
+ if(!el||target==null||isNaN(target))return;
+ target=+target;
+ const fmt=opts.fmt||(v=>v.toFixed(dec)+suffix);
+ const prev=opts.key?countedVals.get(opts.key):undefined;
+ if(opts.key)countedVals.set(opts.key,target);
+ if(REDUCED||prev===target){el.textContent=fmt(target);return}
+ const from=Number.isFinite(prev)?prev
+  :(Number.isFinite(opts.from)?opts.from:0);
+ if(from===target){el.textContent=fmt(target);return}
  const t0=performance.now(),dur=850;
  (function step(t){const p=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-p,3);
-  el.textContent=(target*e).toFixed(dec)+suffix;if(p<1)requestAnimationFrame(step)})(t0)}
+  el.textContent=p<1?fmt(from+(target-from)*e):fmt(target);
+  if(p<1)requestAnimationFrame(step)})(t0)}
+// Conecta los [data-count] de un bloque recién pintado: HRV, días de
+// cuenta atrás y tiempos de predicción. El texto inicial ya es el
+// valor real; la animación solo lo recorre hasta él.
+function animateCounts(root){
+ if(!root||!root.querySelectorAll)return;
+ root.querySelectorAll('[data-count]').forEach(el=>{
+  const target=Number(el.dataset.count);
+  if(!Number.isFinite(target))return;
+  const isHms=el.dataset.countFmt==='hms';
+  countUp(el,target,Number.isInteger(target)?0:1,'',{key:el.dataset.countKey||null,
+   fmt:isHms?v=>hms(v):null,
+   // Un tiempo no cuenta desde 0:00; entra desde un minuto antes.
+   from:isHms?Math.max(0,target-60):undefined})})}
+// Cercanía de un objetivo: 0 a 180 días o más, 100 el día de la
+// carrera. Es cercanía en el calendario, nunca progreso de entreno.
+const nearPct=days=>days==null||isNaN(days)?0
+ :Math.max(0,Math.min(100,(180-days)/180*100));
+// Ejecuta start la primera vez que el elemento entra en pantalla. Sin
+// IntersectionObserver o con movimiento reducido, start va directo:
+// el contenido nunca depende del observador para verse.
+function animateWhenVisible(el,start){
+ if(!el||REDUCED||typeof IntersectionObserver==='undefined'){start();return}
+ let done=false;
+ const io=new IntersectionObserver(es=>{
+  if(done||!es.some(e=>e.isIntersecting))return;
+  done=true;io.disconnect();start()},
+  {threshold:.18,rootMargin:'0px 0px -6% 0px'});
+ io.observe(el)}
+// Pastilla de navegación: se desliza al botón activo midiéndolo. Sin
+// animación al recolocar por rotación/cambio de ancho o al aparecer.
+function moveNavPill(animate=true){
+ const pill=document.querySelector('.nav-pill');
+ const btn=document.querySelector('nav button.on');
+ if(!pill||!btn||!btn.offsetWidth)return;
+ if(!animate||REDUCED)pill.style.transition='none';
+ pill.style.width=btn.offsetWidth+'px';
+ pill.style.transform='translateX('+btn.offsetLeft+'px)';
+ if(!animate||REDUCED)requestAnimationFrame(()=>{pill.style.transition=''})}
 function cascade(view){document.querySelectorAll('#view-'+view+' > *').forEach((el,i)=>el.style.setProperty('--i',i))}
 const cap=s=>{s=String(s??'').trim();return s?s.charAt(0).toUpperCase()+s.slice(1):s};
 const fmtSleep=s=>{if(!s)return'—';const t=Math.round(s/60);return Math.floor(t/60)+'h '+String(t%60).padStart(2,'0')+'min'};
@@ -962,7 +1064,7 @@ const HELP={
  'zonas-detalle':['Tiempo en zonas de FC','<p>Minutos y porcentaje de esta sesión en cada zona de frecuencia cardiaca.</p><ul><li><b>Z1–Z2:</b> trabajo suave y aeróbico.</li><li><b>Z3:</b> intensidad media sostenida.</li><li><b>Z4–Z5:</b> esfuerzo alto o muy alto.</li><li><b>Qué mirar:</b> si el reparto coincide con el objetivo de la sesión.</li></ul>'],
  'deriva':['Deriva cardiaca','<p>También llamada desacoplamiento aeróbico. Compara tu eficiencia ritmo/frecuencia cardiaca de la primera mitad de la tirada con la segunda: si en la segunda necesitas más pulsaciones para el mismo ritmo (ajustado por pendiente), hay deriva.</p><ul><li><b>Menos del 5 %:</b> buena señal, base aeróbica sólida a ese ritmo.</li><li><b>5–8 %:</b> deriva moderada, habitual con calor o fatiga acumulada.</li><li><b>Más del 8 %:</b> deriva alta; puede influir calor, deshidratación, fatiga o un ritmo por encima de tu nivel aeróbico.</li><li><b>Qué mirar:</b> la tendencia entre tiradas parecidas, no una sesión aislada.</li></ul>'],
  'historico':['Histórico de preparación','<p>Cómo preparaste una carrera pasada: volumen semanal, tiradas largas, sesiones de calidad, semana pico, taper y resultado, calculado desde tus entrenamientos.</p><ul><li><b>Qué mirar:</b> la progresión de km por semana y la semana pico frente a tu preparación actual.</li><li><b>Notas:</b> apunta qué funcionó; tu entrenador las lee y las tiene en cuenta al planificar, sobre todo en bloque de maratón.</li></ul>'],
- 'objetivos':['Cuenta atrás de objetivos','<p>Solo el nombre de cada carrera u objetivo y cuánto falta, desde tu perfil y las carreras del calendario.</p><ul><li><b>Qué mirar:</b> si un objetivo no aparece, añade su fecha en tu perfil o crea la carrera en el calendario.</li></ul>'],
+ 'objetivos':['Cuenta atrás de objetivos','<p>Solo el nombre de cada carrera u objetivo y cuánto falta, desde tu perfil y las carreras del calendario. La barra de cercanía se llena en los últimos 180 días: mide lo cerca que está la fecha, no tu progreso de entrenamiento.</p><ul><li><b>Qué mirar:</b> si un objetivo no aparece, añade su fecha en tu perfil o crea la carrera en el calendario.</li></ul>'],
  'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza carga, descanso y molestias registradas. No diagnostica: sirve para decidir si conviene vigilar o suavizar.</p><ul><li><b>Puntos de factores:</b> suma de señales; 0 sin factores, menos de 1,5 factores leves, de 1,5 a menos de 3 ámbar y 3 o más rojo.</li><li><b>Monotonía:</b> variedad de la carga diaria. Hasta 1,5 bien; 1,5–2 atención; más de 2 alto, faltan días fáciles reales.</li><li><b>Tensión:</b> carga de 7 días × monotonía. No tiene un límite universal: se interpreta frente a tu semana anterior; subir más del 30 % suma riesgo.</li><li><b>Carga 7 días:</b> suma de carga de la semana. Tampoco hay un máximo universal; importa el salto frente a la semana anterior.</li><li><b>Sin descanso:</b> días seguidos con actividad. Hasta 6 bien; 7–9 atención; 10 o más alto.</li><li><b>Tirada larga:</b> su peso en el volumen semanal. Hasta el 30 % bien; 30–40 % atención; más del 40 % alto.</li><li><b>Molestias:</b> máximo registrado en 28 días. 0–2 bien; 3–4 leve; 5–6 atención; 7–10 alto.</li></ul>'],
  'adherencia':['Adherencia al plan','<p>Cuánto del plan se cumple, semana a semana. Solo cuentan las sesiones ya vencidas.</p><ul><li><b>Cumplida:</b> hecha y parecida a lo planificado.</li><li><b>Modificada:</b> hecha, pero con más de un 25 % de desvío en distancia o duración, sustituida por otra sesión ese día o hecha al día siguiente (movida).</li><li><b>Saltada:</b> vencida sin actividad que la cubra.</li><li><b>Hoy y futuras:</b> pendientes, no penalizan. Los días de descanso tampoco.</li><li><b>Porcentaje:</b> sesiones hechas (cumplidas y modificadas) entre planificadas vencidas. La carga real incluye también lo no planificado.</li></ul>'],
  'deuda-sueno':['Deuda de sueño','<p>Diferencia acumulada entre lo dormido y tu objetivo en los últimos 7 días con registro. Dormir de más un día compensa solo en parte.</p><ul><li><b>Deuda pequeña:</b> semana razonable.</li><li><b>Deuda creciente:</b> adelanta la hora de acostarte unos días.</li><li><b>Qué mirar:</b> la media y la regularidad, no una noche.</li></ul>'],
@@ -1099,7 +1201,10 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
  band=validBand(band);series=series||[];xlabels=xlabels||[];
  el.innerHTML=(note?'<div class="chart-note">'+note+'</div>':'')+'<div class="legend">'+series.map(s=>'<span><i style="background:'+s.color+'"></i>'+s.name+'</span>').join('')+(bars?'<span><i style="background:'+bars.color+'"></i>'+bars.name+'</span>':'')+(band?'<span><i style="background:#34d39955"></i>'+esc(band.label)+' '+band.low+'–'+band.high+'</span>':'')+'</div><div class="chart"><canvas></canvas><div class="tip"></div></div><div class="sub">Arrastra para ampliar · Doble toque para restablecer</div>';
  const cv=el.querySelector('canvas'),tip=el.querySelector('.tip');
- let view=[0,xlabels.length-1];let prog=REDUCED||el.dataset.animated?1:0;el.dataset.animated='1';
+ let view=[0,xlabels.length-1];
+ // v7.78: la gráfica se dibuja completa por defecto y su animación de
+ // dibujo espera a que entre en pantalla haciendo scroll (una vez).
+ let prog=1;const played=REDUCED||el.dataset.animated;el.dataset.animated='1';
  function draw(){
   const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
   cv.width=W*dpr;cv.height=H*dpr;const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,W,H);
@@ -1138,7 +1243,8 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
   cv._geom={L,R,T,B,pw,ph,i0,i1,X};
  }
  draw();addEventListener('resize',draw);
- if(prog<1){const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/750);draw();if(prog<1)requestAnimationFrame(step)})(t0)}
+ if(!played)animateWhenVisible(el,()=>{prog=0;draw();
+  const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/750);draw();if(prog<1)requestAnimationFrame(step)})(t0)});
  let drag=null;
  const idxAt=e=>{const r=cv.getBoundingClientRect(),g=cv._geom;return Math.round(g.i0+(e.clientX-r.left-g.L)/g.pw*(g.i1-g.i0))};
  cv.addEventListener('pointerdown',e=>{drag=idxAt(e);cv.setPointerCapture(e.pointerId)});
@@ -1154,7 +1260,7 @@ function chart(el,{series,xlabels,ylabel,format=v=>Math.round(v),bars=null,barFo
 function barChart(el,{labels,values,ylabel,unit,fmt=null,note='',tipLabel=null}){
  el.innerHTML=(note?'<div class="chart-note">'+note+'</div>':'')+'<div class="chart"><canvas></canvas><div class="tip"></div></div>';
  const cv=el.querySelector('canvas'),tip=el.querySelector('.tip');
- let prog=REDUCED||el.dataset.animated?1:0;el.dataset.animated='1';
+ let prog=1;const played=REDUCED||el.dataset.animated;el.dataset.animated='1';
  function draw(){const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
   const c=cv.getContext('2d');c.scale(dpr,dpr);const max=Math.max(...values,1)*1.15;
   c.font='11px system-ui';
@@ -1172,7 +1278,8 @@ function barChart(el,{labels,values,ylabel,unit,fmt=null,note='',tipLabel=null})
    c.fillStyle='#93a4b8';c.font='11px system-ui';c.fillText(labels[i],x+w/2,H-10)});
   cv._geom={L,bw};}
  draw();addEventListener('resize',draw);
- if(prog<1){const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/750);draw();if(prog<1)requestAnimationFrame(step)})(t0)}
+ if(!played)animateWhenVisible(el,()=>{prog=0;draw();
+  const t0=performance.now();(function step(t){prog=Math.min(1,(t-t0)/750);draw();if(prog<1)requestAnimationFrame(step)})(t0)});
  cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect(),g=cv._geom,i=Math.floor((e.clientX-r.left-g.L)/g.bw);
   if(i<0||i>=values.length){tip.style.display='none';return}
   tip.style.display='block';tip.style.left=(e.clientX-r.left+14)+'px';tip.style.top=(e.clientY-r.top-10)+'px';
@@ -1394,7 +1501,10 @@ function validBand(band){
  if(!band||!Number.isFinite(band.low)||!Number.isFinite(band.high)||band.low>=band.high)return null;
  return band}
 // Barra de zona HRV estilo reloj: verde dentro de la banda, naranja
-// fuera, marcador con el valor de hoy y estado interpretable.
+// fuera, marcador con el valor de hoy y estado interpretable. El
+// marcador entra deslizándose desde su posición anterior (o desde el
+// borde la primera vez); si el valor no cambia, no se mueve.
+let lastHrvMarkPct=null;
 function hrvBandHtml(band){
  band=validBand(band);
  if(!band||!Number.isFinite(band.today))return null;
@@ -1407,8 +1517,13 @@ function hrvBandHtml(band){
  const state=band.today>=band.low&&band.today<=band.high?'<b>Dentro</b>'
   :band.today<band.low?'<b>'+diff+' ms por debajo</b>'
   :'<b>'+diff+' ms por encima</b>';
+ const markTo=pct(band.today);
+ const reduced=typeof REDUCED!=='undefined'&&REDUCED;
+ const markFrom=reduced||lastHrvMarkPct==null
+  ?(reduced?markTo:0):lastHrvMarkPct;
+ lastHrvMarkPct=markTo;
  return '<div class="hrv-band"><div class="hrv-band-track" style="--b0:'+pct(band.low).toFixed(1)+'%;--b1:'+pct(band.high).toFixed(1)+'%">'
-  +'<span class="hrv-band-mark" style="left:'+pct(band.today).toFixed(1)+'%"></span></div>'
+  +'<span class="hrv-band-mark" data-mark-to="'+markTo.toFixed(1)+'" style="left:'+markFrom.toFixed(1)+'%"></span></div>'
   +'<div class="hrv-band-labs"><span style="left:'+pct(band.low).toFixed(1)+'%">'+band.low+'</span>'
   +'<span style="left:'+pct(band.high).toFixed(1)+'%">'+band.high+' ms</span></div>'
   +'<div class="hrv-band-state">'+state+' · '+band.low+'–'+band.high+' ms</div></div>';
@@ -1454,15 +1569,19 @@ function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly|
   +'</div>'+(ringSource?'<div class="sub" style="margin-top:7px">'+esc(ringSource)+'</div>':'')+'</div>';
  requestAnimationFrame(()=>{const fg=$('hero').querySelector('.ringfg');
   if(fg)fg.style.strokeDashoffset=C*(1-Math.max(0,Math.min(100,ringVal))/100);
-  countUp($('ringNum'),ringVal,0,bb!=null?'%':'')});
+  countUp($('ringNum'),ringVal,0,bb!=null?'%':'',{key:'ring:'+ringLabel})});
  cascade('hoy');
  safeCard($('cards'),()=>{$('cards').innerHTML=[
   ['Semáforo de hoy','<span class="dot" style="background:'+color+'"></span>'+levelEs,(rd.reasons||[]).map(cap).join(' · ')||'Sin alertas','semaforo','semaforo'],
-  ['HRV hoy',(w.hrv??'—')+' <small>ms</small>',hrvBandHtml(d.hrv_band)||('Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—')),'hrv','hrv'],
+  ['HRV hoy',w.hrv!=null?'<span data-count="'+w.hrv+'" data-count-key="hrv">'+w.hrv+'</span> <small>ms</small>':'— <small>ms</small>',hrvBandHtml(d.hrv_band)||('Media 30 días: '+(d.hrv_baseline?Math.round(d.hrv_baseline.mean)+' ± '+Math.round(d.hrv_baseline.sd)+' ms':'—')),'hrv','hrv'],
   ['Sueño anoche',fmtSleep(w.sleepSecs),'FC en reposo '+(w.restingHR??'—')+' ppm','sueno-hoy','sueno-hoy'],
   ['Forma · Fatiga · Frescura',(f.ctl==null?'—':numEs(f.ctl,1))+' / '+(f.atl==null?'—':numEs(f.atl,1))+' / '+(f.tsb==null?'—':numEs(f.tsb,1)),'CTL · ATL · TSB','forma-hoy','forma-hoy'],
   ['Km esta semana',(d.week_km?.toFixed(1)??'—')+' <small>km</small>',d.week_runs+(d.week_runs===1?' carrera':' carreras'),null,'km-semana'],
  ].map((c,i)=>'<div class="card'+(c[3]?' has-help':'')+'" data-home-metric="'+c[4]+'" style="--i:'+i+'">'+(c[3]?helpBtn(c[3]):'')+'<h2>'+c[0]+'</h2><div class="big">'+c[1]+'</div><div class="sub">'+c[2]+'</div></div>').join('')});
+ safeCard(null,()=>{animateCounts($('cards'));
+  const mark=$('cards').querySelector('.hrv-band-mark[data-mark-to]');
+  if(mark)requestAnimationFrame(()=>{mark.style.left=mark.dataset.markTo+'%'});
+  moveNavPill(false)});
  const dates=d.wellness.map(x=>x.date.slice(5));
  const w30=daySlots(d.wellness30||d.wellness,d.date),w14=w30.slice(-14);
  const hrv30=w30.map(x=>x.hrv??null),sleep30=w30.map(x=>x.sleepSecs?x.sleepSecs/3600:null);
@@ -1692,6 +1811,8 @@ $('saveProfile').onclick=async()=>{
 
 // ── Utilidades v7.44.0 ──────────────────────────────────────────────────────
 const numEs=(v,dec=0)=>v==null||isNaN(v)?'—':Number(v).toFixed(dec).replace('.',',');
+// Barras de cercanía ya animadas: no se repiten en refrescos silenciosos.
+const seenNear=new Set();
 function renderGoals(goals){
  const box=$('goals');if(!box)return;
  if(!goals||!goals.length){
@@ -1702,10 +1823,18 @@ function renderGoals(goals){
  }
  box.innerHTML=goals.slice(0,4).map(g=>{
   const left=g.days===0?'<b>Hoy</b>'
-   :'<b>'+g.days+'</b> '+(g.days===1?'día':'días')
+   :'<b data-count="'+g.days+'" data-count-key="goal:'+esc(g.name)+'">'+g.days+'</b> '+(g.days===1?'día':'días')
     +(g.days>=14?' · '+numEs(g.weeks,0)+' semanas':'');
-  return '<div class="goal-row"><span class="goal-name">'+esc(cap(g.name))+'</span>'
-   +'<span class="goal-left">'+left+'</span></div>'}).join('');
+  const near=nearPct(g.days),nearKey=g.name+'|'+near.toFixed(1);
+  const anim=!seenNear.has(nearKey);seenNear.add(nearKey);
+  return '<div class="goal-row"><div class="goal-main">'
+   +'<span class="goal-name">'+esc(cap(g.name))+'</span>'
+   +'<span class="goal-left">'+left+'</span></div>'
+   +'<div class="goal-near-row"><span class="goal-near-lab">Cercanía</span>'
+   +'<span class="goal-near" role="img" aria-label="Cercanía: faltan '
+   +g.days+' días"><i'+(anim?' class="anim"':'')
+   +' style="width:'+near.toFixed(1)+'%"></i></span></div></div>'}).join('');
+ animateCounts(box);
 }
 function riskMetric(name,value,state,stateLabel,meaning,cls=''){
  return '<div class="risk-metric '+cls+'"><div class="risk-metric-head"><span class="risk-metric-name">'+esc(name)+'</span>'
@@ -2090,8 +2219,9 @@ async function loadRacePrep(date){
 function renderInsights(d){d=d||{};d.predictions=d.predictions||[];d.best_efforts=d.best_efforts||[];
   const names={5000:'5K',10000:'10K',21097.5:'Media maratón',42195:'Maratón'};
   safeCard($('preds'),()=>{$('preds').innerHTML='<div class="grid">'+d.predictions.map(p=>'<div class="card" style="padding:12px"><h2>'+names[p.distance_m]+'</h2>'
-   +(p.secs?'<div class="big" style="font-size:21px">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
+   +(p.secs?'<div class="big" style="font-size:21px" data-count="'+p.secs+'" data-count-key="pred:'+p.distance_m+'" data-count-fmt="hms">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
    +'</div><p class="sub">VO2máx ('+(d.vo2_source||'estimado')+(d.vo2_date?', '+d.vo2_date:'')+'): <b>'+(d.vo2max??'—')+' ml/kg/min</b> · Estimación de forma actual desde tus mejores esfuerzos y velocidad crítica; no es el objetivo de carrera.</p>'});
+  safeCard(null,()=>animateCounts($('preds')));
   safeCard($('best'),()=>{$('best').innerHTML=d.best_efforts.length?'<div class="best-list">'+d.best_efforts.map(b=>{
     const dist=(b.distance_m/1000).toFixed(b.distance_m%1000?1:0)+' km';
     const when=b.date?cap(new Date(b.date+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'})):'';
@@ -2483,9 +2613,32 @@ function ensureTab(v){
 function showView(v){ensureTab(v);document.body.classList.toggle('chat-on',v==='chat');document.body.dataset.view=v;$('cfgBtn').hidden=v!=='graficas'&&v!=='hoy'&&v!=='perfil';$('cfgBtn').title=v==='hoy'?'Configurar tarjetas de inicio':v==='perfil'?'Configurar paneles de perfil':'Configurar gráficas';$('cfgBtn').setAttribute('aria-label',$('cfgBtn').title);if(v!=='graficas')$('cfgCard').hidden=true;if(v!=='hoy')$('homeCfgCard').hidden=true;if(v!=='perfil')$('profileCfgCard').hidden=true;
  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));window.scrollTo({top:0});cascade(v);
+ moveNavPill(true);
  if(v==='graficas')requestAnimationFrame(()=>autoSizeProfileField($('prepNotes'),64));
  setTimeout(()=>dispatchEvent(new Event('resize')),50)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
+// v7.78: observadores de efectos. La luz del hero se pausa fuera de
+// pantalla (y en otras pestañas, donde el hero no se ve); cada tarjeta
+// de Gráficas entra al llegar a ella; la pastilla se recoloca sin
+// animación al rotar o cambiar el ancho. Sin IntersectionObserver no
+// pasa nada: todo se ve igual, solo sin el movimiento extra.
+(function initEffects(){
+ const hero=$('hero');
+ if(hero&&typeof IntersectionObserver!=='undefined')
+  new IntersectionObserver(es=>es.forEach(e=>
+   hero.classList.toggle('beam-off',!e.isIntersecting)),
+   {threshold:.05}).observe(hero);
+ if(typeof IntersectionObserver!=='undefined'){
+  const io=new IntersectionObserver(es=>es.forEach(e=>{
+   if(!e.isIntersecting)return;
+   e.target.classList.add('reveal');io.unobserve(e.target)}),
+   {threshold:.12,rootMargin:'0px 0px -6% 0px'});
+  document.querySelectorAll('#view-graficas .card[data-chart-id]')
+   .forEach(el=>io.observe(el));}
+ addEventListener('resize',()=>moveNavPill(false));
+ addEventListener('orientationchange',()=>setTimeout(()=>moveNavPill(false),60));
+ requestAnimationFrame(()=>moveNavPill(false));
+})();
 function openHashView(){const v=(location.hash||'').replace('#','');
  if(['hoy','graficas','entrenos','calendario','chat','perfil'].includes(v))showView(v)}
 addEventListener('hashchange',openHashView);

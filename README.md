@@ -74,6 +74,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.78.0
+
+- **Cinco efectos de movimiento, sin librerías**: todo CSS/JS ligero dentro del panel, con movimiento reducido respetado y sin peticiones extra. (1) Luz de borde en la tarjeta del semáforo: un punto recorre despacio el borde en verde, ámbar o rojo según el estado, se pausa fuera de pantalla y es la única animación infinita (el pulso del anillo se retira para no competir). (2) El marcador HRV entra deslizándose hasta su posición y las cifras cuentan hasta su valor (HRV, días de cuenta atrás, tiempos de predicción y anillo), solo al entrar o cuando el valor cambia, nunca en cada refresco silencioso; la cifra final es siempre la real. (3) Barra de cercanía bajo cada objetivo de la cuenta atrás, que se llena en los últimos 180 días y mide lo cerca que está la fecha, nunca el progreso de entrenamiento. (4) La pastilla de navegación se desliza a la pestaña tocada en vez de saltar, recolocándose sin animación al rotar o cambiar el ancho. (5) Cada gráfica de Gráficas entra y se dibuja cuando llega a pantalla haciendo scroll, una sola vez; el contenido se ve por defecto, así que si el observador falla la tarjeta se ve igual.
+
 ## Novedades v7.77.3
 
 - **Hoy sin la palabra «banda»**: la tarjeta «HRV hoy» muestra solo el estado y los valores («Dentro · 78–90 ms», «5 ms por debajo · 78–90 ms»). La leyenda de la gráfica «HRV y sueño · 30 días» conserva «Banda» con su rango y el chat sigue llamándola banda; la cifra y el rango son los mismos en todas partes.
