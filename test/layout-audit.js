@@ -569,6 +569,54 @@ for (const needle of ["function safeCard", "function validBand", "safeCard($('ch
   }
 }
 
+// v7.78: efectos de movimiento sin solapes nuevos. La luz del hero y
+// la pastilla de navegación son capas absolutas que no ocupan layout ni
+// interceptan toques; la barra de cercanía se encoge con flex y su
+// etiqueta es corta, así la fila de objetivo cabe a 360px.
+{
+  check(/#hero::before\{[^}]*position:absolute[^}]*pointer-events:none/.test(html),
+    "v7.78: la luz de borde debe ser absoluta y sin interceptar toques");
+  check(/#hero::before\{[^}]*-webkit-mask:/.test(html)
+    && /mask-composite:exclude/.test(html),
+    "v7.78: la luz debe quedar recortada al borde (máscara), no tapar la tarjeta");
+  check(/\.nav-pill\{position:absolute[^}]*pointer-events:none/.test(html),
+    "v7.78: la pastilla de navegación debe ser absoluta y sin toques");
+  check(/nav button\{z-index:1\}/.test(html),
+    "v7.78: los botones de navegación van sobre la pastilla");
+  check(/\.goal-near\{flex:1;min-width:0/.test(html),
+    "v7.78: la barra de cercanía debe encogerse (flex:1, min-width:0)");
+  check(/\.goal-name\{flex:1;min-width:0[^}]*text-overflow:ellipsis/.test(html),
+    "v7.78: el nombre del objetivo sigue truncándose, no empuja los días");
+  check(/\.hrv-band-mark\{transition:left/.test(html),
+    "v7.78: el marcador HRV se desliza con transición de left");
+  check(/@media\(prefers-reduced-motion:reduce\)\{#hero::before\{display:none\}\}/.test(html),
+    "v7.78: movimiento reducido apaga la luz de borde");
+  // Medición a 360/390px: fila de objetivo = nombre (flex, truncado) +
+  // días; fila de cercanía = etiqueta «CERCANÍA» a 9.5px + barra flex.
+  // Nada de ancho fijo puede desbordar el contenido de la tarjeta.
+  const labFont = px(/\.goal-near-lab\{[^}]*font-size:([\d.]+)px/);
+  check(labFont != null && labFont <= 10,
+    `v7.78: etiqueta de cercanía pequeña (<=10px, hay ${labFont})`);
+  if (labFont != null) {
+    const labW = "CERCANÍA".length * labFont * .72; // mayúsculas + tracking
+    for (const viewport of [360, 390]) {
+      const contentW = viewport - 2 * 10 - 2 * 13; // main + tarjeta móvil
+      check(labW + 8 + 60 <= contentW,
+        `v7.78: cercanía a ${viewport}px deja barra útil (${Math.round(contentW - labW - 8)}px)`);
+    }
+  }
+  // Navegación a 360px: 6 botones flex con la pastilla absoluta encima
+  // del fondo; la pastilla no añade ancho ni empuja botones.
+  const navPad = px(/nav \.inner\{padding:5px (\d+)px\}/);
+  check(navPad != null, "v7.78: padding de navegación medible");
+  if (navPad != null) {
+    const innerW = 360 - 16 - 2 * navPad; // nav a calc(100vw - 16px)
+    const btnW = (innerW - 5 * 4) / 6; // gap 4px entre 6 botones
+    check(btnW >= 48,
+      `v7.78: botón de navegación a 360px con objetivo táctil (${btnW.toFixed(1)}px)`);
+  }
+}
+
 if (problems.length) {
   console.error("Auditoría de solapes: " + problems.length + " problema(s)");
   for (const p of problems) console.error(" - " + p);
