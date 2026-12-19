@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.78.1");
+  assert.equal(h.version, "7.78.2");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -96,10 +96,10 @@ test("health y autenticación", async () => {
   await probe.text();
 });
 
-test("tools/list expone 35 herramientas y el conteo anunciado coincide", async () => {
+test("tools/list expone 38 herramientas y el conteo anunciado coincide", async () => {
   const { body } = await rpc("tools/list");
   const names = body.result.tools.map(t => t.name);
-  assert.equal(names.length, 35);
+  assert.equal(names.length, 38);
   // El log de arranque y /health anuncian el conteo dinámico: debe coincidir
   // con tools/list para que no vuelva a desincronizarse al añadir herramientas.
   for (let i = 0; i < 20 && !/herramientas/.test(startupLog); i++)
@@ -111,7 +111,8 @@ test("tools/list expone 35 herramientas y el conteo anunciado coincide", async (
   assert.equal(h.tools, names.length);
   for (const n of ["get_macrocycle", "analyze_threshold_test", "get_adaptation_proposal", "log_pain", "get_injury_risk", "get_long_run_analysis", "get_consistency_report",
     "get_race_prediction", "get_strength_review", "get_fueling_plan", "log_fueling",
-    "get_taper_check", "get_race_day_plan", "get_garmin_health", "update_app_profile"])
+    "get_taper_check", "get_race_day_plan", "get_garmin_health", "update_app_profile",
+    "update_pain_record", "delete_pain_record", "update_race_prep_notes"])
     assert.ok(names.includes(n), `falta ${n}`);
 });
 
@@ -858,9 +859,9 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
     // = 2 x (0.002 + 0.002 + 0.0005) = 0.009 USD
     assert.ok(Math.abs(d1.spend.usd - 0.009) < 0.0005, `gasto inesperado: ${d1.spend.usd}`);
     assert.equal(d1.spend.paused, false);
-    // La petición llevaba las 35 herramientas + web_search, contexto y caché
+    // La petición llevaba las 38 herramientas + web_search, contexto y caché
     const first = anthropicRequests[0];
-    assert.equal(first.tools.length, 36);
+    assert.equal(first.tools.length, 39);
     assert.ok(first.tools.some(t => t.name === "web_search" && t.type.startsWith("web_search_")));
     assert.ok(first.tools.some(t => t.name === "create_events" && t.input_schema.properties.events));
     assert.match(JSON.stringify(first.system), /Regla genérica/);
@@ -1777,7 +1778,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.78.1");
+  assert.equal(health.version, "7.78.2");
   mock.state.fail.length = 0;
 });
 
@@ -1960,7 +1961,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.78.1");
+    assert.equal(health.version, "7.78.2");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -3346,4 +3347,252 @@ test("v7.78.1: sin luz de borde y HRV media 7 días contra 4 semanas", async () 
   assert.ok(!serverSrc.includes("propio30"), "sin franja propia de 30 días");
   assert.ok(serverSrc.includes("HRV media 7 días:"), "briefing: media de 7 días");
   assert.ok(serverSrc.includes("Banda HRV 4 semanas:"), "briefing: franja de 4 semanas");
+});
+
+test("v7.78.2: sesión hecha visible para el entrenador y molestia del chat registrada", async () => {
+  const state = createState();
+  state.activities = []; state.events = [];
+  const act = (id, offset, name, type, secs) => state.activities.push({
+    id, name, type, trainer: type === "VirtualRide",
+    start_date_local: `${day(offset)}T18:00:00`, distance: type === "Swim" ? 750 : 0,
+    moving_time: secs, elapsed_time: secs, average_speed: 0,
+    average_heartrate: 120, max_heartrate: 140, icu_training_load: 40, _segments: [] });
+  const ev = (id, offset, name, type, secs) => state.events.push({
+    id, name, type, category: "WORKOUT",
+    start_date_local: `${day(offset)}T19:00:00`, description: "",
+    moving_time: secs, distance: null, load: 40, icu_training_load: 40 });
+  // El caso reportado: bici estática planificada ayer y hecha ayer.
+  ev("ev-bike", -1, "Bici estática 40 min", "Ride", 2400);
+  act("act-bike", -1, "Bici estática", "VirtualRide", 2400);
+  // Carrera movida al día siguiente, natación modificada, fuerza hecha.
+  ev("ev-run", -3, "Rodaje de ejemplo", "Run", 2700);
+  act("act-run", -2, "Rodaje de ejemplo", "Run", 2700);
+  ev("ev-swim", -4, "Natación de ejemplo", "Swim", 2400);
+  act("act-swim", -4, "Natación en piscina", "Swim", 1200);
+  ev("ev-strength", -5, "Fuerza de ejemplo", "WeightTraining", 2700);
+  act("act-strength", -5, "Fuerza de ejemplo", "WeightTraining", 2700);
+  // Saltada de verdad y duda de emparejamiento (actividad de otro tipo).
+  ev("ev-missed", -8, "Series de ejemplo", "Run", 3600);
+  ev("ev-doubt", -10, "Fuerza dudosa", "WeightTraining", 2700);
+  act("act-doubt", -10, "Sesión genérica", "Workout", 2700);
+  ev("ev-future", 2, "Rodaje futuro", "Run", 2700);
+
+  // Mock de Anthropic que NO llama a ninguna herramienta: si el registro
+  // de la molestia dependiera del modelo, no se registraría.
+  const anthropicRequests = [];
+  const anthropic = http.createServer(async (req, res) => {
+    let body = ""; for await (const c of req) body += c;
+    const json = JSON.parse(body || "{}");
+    anthropicRequests.push(json);
+    const send = (obj) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
+    const usage = { input_tokens: 100, output_tokens: 50,
+      cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+      server_tool_use: { web_search_requests: 0 } };
+    const all = JSON.stringify(json.messages || "");
+    const text = all.includes("Corrección interna")
+      ? "Mañana toca rodaje futuro."
+      : all.includes("mañana")
+        ? "La sesión de mañana (ID 987654321) sigue puesta."
+        : "Anotado. Hoy descanso y mañana reevaluamos.";
+    return send({ content: [{ type: "text", text }], stop_reason: "end_turn", usage });
+  });
+  await new Promise(r => anthropic.listen(0, "127.0.0.1", r));
+  const mockX = await startMock(state);
+  const port = await freePort();
+  const baseX = `http://127.0.0.1:${port}`;
+  const childX = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port), TIMEZONE: "UTC",
+      INTERVALS_API_KEY: "test-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mockX.url, INTERVALS_TIMEOUT_MS: "400",
+      INTERVALS_MIN_GAP_MS: "0", INTERVALS_SOFT_START_MS: "0",
+      MCP_AUTH_TOKEN: TOKEN, TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
+      ANTHROPIC_API_KEY: "test-anthropic-key-not-real",
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}` },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+    let sid = null, rid = 0;
+    const rpcX = async (method, params = {}) => {
+      const res = await fetch(`${baseX}/mcp/${TOKEN}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          ...(sid ? { "mcp-session-id": sid } : {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++rid, method, params }),
+      });
+      sid = res.headers.get("mcp-session-id") || sid;
+      const text = await res.text();
+      const line = text.split("\n").find(l => l.startsWith("data:"));
+      return line ? JSON.parse(line.slice(5)) : JSON.parse(text);
+    };
+    await rpcX("initialize", { protocolVersion: "2025-03-26", capabilities: {},
+      clientInfo: { name: "integration-test", version: "1.0.0" } });
+    await fetch(`${baseX}/mcp/${TOKEN}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream", "mcp-session-id": sid },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    });
+    const toolText = async (name, args) => {
+      const body = await rpcX("tools/call", { name, arguments: args });
+      return body.result.content.map(c => c.text || "").join("\n");
+    };
+
+    // get_events cruza con actividades: la bici hecha ya no parece pendiente.
+    const evText = await toolText("get_events",
+      { start_date: day(-10), end_date: day(2) });
+    assert.match(evText, /Bici estática 40 min.*✅ hecha el/,
+      "bici estática hecha visible para el entrenador");
+    assert.match(evText, new RegExp(`Rodaje de ejemplo.*✅ hecha el ${day(-2)} \\(movida al día siguiente`),
+      "carrera movida: hecha al día siguiente");
+    assert.match(evText, /Natación de ejemplo.*✅ hecha el .*modificada/,
+      "natación modificada");
+    assert.match(evText, /Fuerza de ejemplo.*✅ hecha el/, "fuerza hecha");
+    assert.match(evText, /Series de ejemplo.*❌ no hecha/, "saltada de verdad");
+    assert.match(evText, /Fuerza dudosa.*⚠️ sin emparejar.*Sesión genérica/,
+      "duda de emparejamiento dicha como duda");
+    assert.match(evText, /Rodaje futuro.*📅 planificada/, "futura planificada");
+    assert.match(evText, /no preguntes si se hizo ni ofrezcas moverla o borrarla/);
+
+    // Rango solo futuro: cero lecturas de actividades.
+    const actsReqs = () => mockX.requests.filter(r => r.path.endsWith("/activities")).length;
+    const beforeFuture = actsReqs();
+    await toolText("get_events", { start_date: day(1), end_date: day(7) });
+    assert.equal(actsReqs(), beforeFuture,
+      "get_events solo futuro no lee actividades");
+
+    // Molestia contada en el chat con intensidad: queda registrada en el
+    // panel aunque el modelo no llame a log_pain.
+    const chat = await fetch(`${baseX}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Tengo el tibial en 3/10" }) });
+    assert.equal(chat.status, 200);
+    const chatData = await chat.json();
+    assert.ok(chatData.tools_used.includes("log_pain"),
+      "el servidor registra la molestia contada");
+    const todayW = state.wellness.find(w => w.id === day(0));
+    assert.match(todayW.comments || "", /\[pain\] zone=tibial_anterior intensity=3/,
+      "registro [pain] en el wellness de hoy");
+    const ins = await (await fetch(`${baseX}/api/insights`,
+      { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+    const tibial = (ins.risk_panel.pain_zones || [])
+      .find(z => z.zone === "tibial_anterior");
+    assert.ok(tibial, "el panel muestra la zona tibial");
+    assert.equal(tibial.last, 3, "panel: tibial 3/10 de hoy");
+    assert.equal(tibial.last_date, day(0));
+    // El modelo recibió el registro verificado inyectado.
+    assert.match(JSON.stringify(anthropicRequests[0].system),
+      /Molestia registrada y verificada/);
+
+    // Sin intensidad no se inventa registro; en hipotético tampoco.
+    const painCount = () => (todayW.comments.match(/\[pain\]/g) || []).length;
+    const n0 = painCount();
+    for (const msg of ["Me duele el tibial", "¿Es normal tener el tibial en 3/10?"]) {
+      const r = await fetch(`${baseX}/api/chat/message`, { method: "POST", headers: auth,
+        body: JSON.stringify({ message: msg }) });
+      assert.equal(r.status, 200);
+    }
+    assert.equal(painCount(), n0, "sin intensidad o en hipotético no se registra");
+
+    // ID interno en la respuesta: la guarda lo retiene y se reescribe.
+    const idChat = await fetch(`${baseX}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "¿Qué toca mañana?" }) });
+    const idData = await idChat.json();
+    assert.doesNotMatch(idData.reply, /987654321|ID \d/,
+      "sin IDs internos en la respuesta al atleta");
+  } finally {
+    childX.kill(); await mockX.close();
+    await new Promise(r => anthropic.close(r));
+  }
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  assert.ok(html.includes("writeTools") && html.includes("loadInsights();load();"),
+    "tras escribir el chat, el panel se refresca sin recargar a mano");
+  const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  assert.match(srv, /Nunca preguntes si hizo una sesión que conste hecha\/modificada/);
+  assert.match(srv, /no se los enseñes al atleta salvo que te los pida/);
+});
+
+test("v7.78.2 auditoría: el chat añade y edita todos los campos de la app", async () => {
+  const { readFileSync } = await import("node:fs");
+  const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  // Matriz verificable: cada campo del perfil tiene cobertura de chat
+  // (update_app_profile) y cada superficie editable su herramienta. Un
+  // campo nuevo en PROFILE_SECTIONS sin cobertura rompe este test.
+  const sectionsBlock = srv.slice(srv.indexOf("const PROFILE_SECTIONS"),
+    srv.indexOf("const PROFILE_LEGACY_MERGE"));
+  const fieldKeys = [...sectionsBlock.matchAll(/\[\"([a-z_]+)\", \"[^\"]+\", \"(?:text|textarea)\"\]/g)]
+    .map(m => m[1]);
+  assert.equal(fieldKeys.length, 27, "27 campos de perfil en 9 secciones");
+  assert.equal(new Set(fieldKeys).size, 27, "sin claves duplicadas");
+  const writeTools = [...srv.matchAll(/srv\.tool\("((?:update|create|delete|log)_[a-z_]+)"/g)]
+    .map(m => m[1]);
+  for (const tool of ["update_app_profile", "log_pain", "update_pain_record",
+      "delete_pain_record", "update_activity", "log_fueling", "create_events",
+      "update_event", "delete_event", "update_wellness", "update_sport_settings",
+      "update_race_prep_notes"])
+    assert.ok(writeTools.includes(tool), `superficie sin herramienta de chat: ${tool}`);
+  assert.match(srv, /Guarda lo que cuenta hablando, en el mismo turno/);
+
+  // Perfil: añadir los 27 campos de una vez y verlos en la app; editar
+  // uno conserva los demás.
+  const fields = Object.fromEntries(fieldKeys.map(k => [k, `Valor de ejemplo ${k}`]));
+  const upd = await callTool("update_app_profile", { fields });
+  assert.match(upd.text, /✅|actualizado/i);
+  const prof = await (await fetch(`${base}/api/profile`,
+    { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  for (const k of fieldKeys)
+    assert.equal(prof.profile[k], `Valor de ejemplo ${k}`, `perfil visible: ${k}`);
+  await callTool("update_app_profile", { fields: { peso_kg: "71,5" } });
+  const prof2 = await (await fetch(`${base}/api/profile`,
+    { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  assert.equal(prof2.profile.peso_kg, "71,5");
+  assert.equal(prof2.profile.nombre, "Valor de ejemplo nombre",
+    "editar un campo conserva el resto");
+
+  // Molestias: registrar, editar y borrar desde el chat.
+  const lp = await callTool("log_pain", { zone: "rodilla", intensity: 4 });
+  assert.match(lp.text, /registrada y verificada/);
+  const up = await callTool("update_pain_record",
+    { date: day(0), zone: "rodilla", intensity: 2 });
+  assert.match(up.text, /actualizado y verificado.*rodilla 2\/10/);
+  const del = await callTool("delete_pain_record", { date: day(0), zone: "rodilla" });
+  assert.match(del.text, /borrado y verificado/);
+
+  // Diario post-entreno: línea [diario] visible en la actividad.
+  const diary = await callTool("update_activity",
+    { activity_id: "quality1", rpe: 8, diary_note: "series: completadas · piernas: pesadas" });
+  assert.match(diary.text, /actualizada y verificada.*diario/);
+  const act = mock.state.activities.find(a => a.id === "quality1");
+  assert.match(act.description || "", /\[diario\] series: completadas/);
+
+  // Calendario: editar hora, tipo y distancia como el editor de la app.
+  const evUpd = await callTool("update_event",
+    { event_id: "ev-tomorrow", time: "07:30", type: "Ride", distance_km: 25 });
+  assert.match(evUpd.text, /actualizado y verificado/);
+  const evBack = mock.state.events.find(e => e.id === "ev-tomorrow");
+  assert.equal(evBack.type, "Ride");
+  assert.equal(evBack.distance, 25000);
+  assert.match(evBack.start_date_local, /T07:30/);
+
+  // Wellness, umbrales y nutrición: confirmación solo tras verificar.
+  const well = await callTool("update_wellness", { date: day(0), weight: 71.5 });
+  assert.match(well.text, /actualizado y verificado/);
+  const fuel = await callTool("log_fueling", { carbs_g: 80, gels: 2, gel_carbs_g: 40 });
+  assert.match(fuel.text, /registrada y verificada/);
+  const sport = await callTool("update_sport_settings", { lthr: 171 });
+  assert.match(sport.text, /actualizados y verificados/);
+  assert.match(sport.text, /Sincroniza también el perfil/);
+
+  // Notas del histórico de carrera.
+  const notes = await callTool("update_race_prep_notes",
+    { race_date: day(-30), notes: "Lección de ejemplo: salir conservador." });
+  assert.match(notes.text, /actualizadas y verificadas/);
+  const stored = mock.state.wellness.find(w => w.id === "2000-01-03");
+  assert.match(stored?.comments || "", /salir conservador/);
 });
