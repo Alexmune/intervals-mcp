@@ -3176,6 +3176,14 @@ async function sendChat(){
   scrollChat();
   if(r.spend)setSpend(r.spend);
   refreshChatMeta();
+  // Si el entrenador escribió algo (molestia, evento, perfil…), el panel
+  // se refresca en segundo plano: al volver a Hoy/Gráficas ya está lo
+  // nuevo sin recargar a mano (antes cada pestaña solo cargaba una vez).
+  const writeTools=['log_pain','update_pain_record','delete_pain_record','log_fueling','create_events','update_event','delete_event','update_activity','update_wellness','update_sport_settings','update_app_profile','update_race_prep_notes'];
+  if((r.tools_used||[]).some(t=>writeTools.includes(t))){
+   tabLoaded.hoy=false;tabLoaded.graficas=false;tabLoaded.perfil=false;tabLoaded.calendario=false;
+   loadInsights();load();
+  }
  }else{
   $('chatMsg').textContent=cap(r.error||'Algo ha fallado. Prueba de nuevo.');
   // Devuelve texto y fotos al compositor: nada se pierde al fallar.
