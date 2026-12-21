@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.78.2");
+  assert.equal(h.version, "7.79.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1778,7 +1778,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.78.2");
+  assert.equal(health.version, "7.79.0");
   mock.state.fail.length = 0;
 });
 
@@ -1961,7 +1961,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.78.2");
+    assert.equal(health.version, "7.79.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -3595,4 +3595,57 @@ test("v7.78.2 auditoría: el chat añade y edita todos los campos de la app", as
   assert.match(notes.text, /actualizadas y verificadas/);
   const stored = mock.state.wellness.find(w => w.id === "2000-01-03");
   assert.match(stored?.comments || "", /salir conservador/);
+});
+
+
+test("v7.79.0: carga de impacto, freno por nivel absoluto y molestia a 0", async () => {
+  const jsonOf = (text) => JSON.parse(text.slice(text.lastIndexOf("\n{") + 1));
+  const act = (id, off, type, load) => ({ id, name: `Sesión de ejemplo ${id}`, type,
+    start_date_local: `${day(off)}T18:00:00`, distance: 10000, moving_time: 3600,
+    elapsed_time: 3600, icu_training_load: load, description: "" });
+  // Semana previa casi parada + semana de bici/natación (carga 50, sin
+  // running): el % se dispara pero el nivel de impacto es bajo, sin ámbar.
+  mock.state.activities.push(
+    act("impact-prev-ride", -170, "Ride", 10),
+    act("impact-ride", -163, "Ride", 30),
+    act("impact-swim", -161, "Swim", 20));
+  // Molestia: media reciente mayor que la anterior pero último registro 0/10.
+  mock.state.wellness.push(
+    { id: day(-180), comments: "[pain] zone=tibial_anterior intensity=1" },
+    { id: day(-178), comments: "[pain] zone=tibial_anterior intensity=1" },
+    { id: day(-165), comments: "[pain] zone=tibial_anterior intensity=3" },
+    { id: day(-163), comments: "[pain] zone=tibial_anterior intensity=3" },
+    { id: day(-160), comments: "[pain] zone=tibial_anterior intensity=0" });
+  const low = await callTool("get_injury_risk", { days: 28, date: day(-160) });
+  const lowJson = jsonOf(low.text);
+  assert.equal(lowJson.metrics.weekly_load, 50);
+  assert.equal(lowJson.metrics.impact_load, 13, "bici 30×0,3 + natación 20×0,2");
+  assert.ok(lowJson.metrics.impact_load < lowJson.metrics.weekly_load / 3);
+  assert.equal(lowJson.metrics.run_load, 0);
+  assert.deepEqual(lowJson.metrics.load_by_sport, { ride: 30, swim: 20 });
+  assert.ok(!lowJson.reasons.some(r => /tensión/i.test(r)),
+    `sin motivo de tensión con nivel bajo: ${lowJson.reasons}`);
+  assert.equal(lowJson.risk, "green", `sin ámbar por retomar sin impacto: ${lowJson.reasons}`);
+  const tibial = lowJson.pain.find(z => z.zone === "tibial_anterior");
+  assert.equal(tibial.last, 0);
+  assert.notEqual(tibial.trend, "empeora", "con último 0/10 la tendencia no empeora");
+  assert.ok(!lowJson.reasons.some(r => /va a peor/.test(r)), "sin punto por va a peor a 0/10");
+  assert.match(low.text, /tensión de impacto/);
+  assert.match(low.text, /por deporte: bici 30 · natación 20/);
+
+  // Salto real de running con tensión de impacto alta: sí suma.
+  mock.state.activities.push(
+    act("impact-run-prev-1", -142, "Run", 30),
+    act("impact-run-prev-2", -140, "Run", 30),
+    act("impact-run-prev-3", -138, "Run", 30),
+    act("impact-run-1", -135, "Run", 60),
+    act("impact-run-2", -133, "Run", 60),
+    act("impact-run-3", -131, "Run", 60));
+  const high = jsonOf((await callTool("get_injury_risk", { days: 28, date: day(-130) })).text);
+  assert.equal(high.metrics.run_load, 180);
+  assert.equal(high.metrics.impact_load, 180, "running pondera 1,0");
+  assert.ok(high.metrics.strain_impact >= 100 && high.metrics.strain_impact_prev >= 30,
+    `niveles relevantes: ${high.metrics.strain_impact}/${high.metrics.strain_impact_prev}`);
+  assert.ok(high.reasons.some(r => /^Tensión de impacto \+\d+%/.test(r)),
+    `salto real de impacto suma: ${high.reasons}`);
 });
