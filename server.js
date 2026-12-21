@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.78.2";
+const VERSION    = "7.79.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -2356,6 +2356,11 @@ function painByZone(records, ref) {
       trend = meanRecent - meanOlder >= 1 ? "empeora" : meanOlder - meanRecent >= 1 ? "mejora" : "estable";
     else if (rs.length >= 2)
       trend = last.intensity - rs[0].intensity >= 2 ? "empeora" : rs[0].intensity - last.intensity >= 2 ? "mejora" : "estable";
+    // Con el último registro a 0/10 la molestia no «va a peor» aunque la
+    // media reciente supere a la anterior (v7.79.0): mejora si hubo valores
+    // positivos antes, estable si siempre fue 0.
+    if (last.intensity === 0)
+      trend = rs.some(r => r.intensity > 0) ? "mejora" : "estable";
     return { zone, count: rs.length, first: rs[0], last, max: Math.max(...rs.map(r => r.intensity)),
              meanRecent, meanOlder, trend, daysSinceLast: daysBetween(last.date, ref),
              aliases: [...new Set(rs.map(r => r.zone_raw).filter(z => z && z !== zone))],
@@ -2363,12 +2368,20 @@ function painByZone(records, ref) {
   }).sort((a, b) => b.max - a.max);
 }
 
-// Monotonía y strain de Foster sobre la carga diaria de una ventana de 7 días
-function fosterMetrics(acts, endDate) {
+// Peso de impacto mecánico por familia deportiva (v7.79.0): la carga de
+// impacto pondera cuánto castiga cada deporte el aparato locomotor, para
+// que una semana de bici/natación no parezca un salto de riesgo como una
+// de running con la misma carga total. Genérico, sin datos del atleta.
+const IMPACT_WEIGHTS = { run: 1.0, walk: 0.6, strength: 0.45, ride: 0.3, swim: 0.2 };
+const impactLoadOf = (a) => loadOf(a) * (IMPACT_WEIGHTS[sportFamily(a.type)] ?? 0.5);
+
+// Monotonía y strain de Foster sobre la carga diaria de una ventana de 7 días.
+// loadFn permite calcular lo mismo sobre la carga de impacto.
+function fosterMetrics(acts, endDate, loadFn = loadOf) {
   const daily = [];
   for (let k = 6; k >= 0; k--) {
     const ds = addDays(endDate, -k);
-    daily.push(acts.filter(a => actDate(a) === ds).reduce((s, a) => s + loadOf(a), 0));
+    daily.push(acts.filter(a => actDate(a) === ds).reduce((s, a) => s + loadFn(a), 0));
   }
   const total = daily.reduce((a, b) => a + b, 0);
   const mu = mean(daily);
@@ -4160,6 +4173,15 @@ function createServer() {
         L.push(``, `📊 CARGA (Foster, últimos 7 días)`);
         L.push(`   Carga semanal ${m.weekly_load} · monotonía ${m.monotony != null ? fmt1(m.monotony) : "N/A"} · tensión ${m.strain ?? "N/A"}` +
           `${m.strain_prev != null ? ` (semana anterior: tensión ${m.strain_prev})` : ""}`);
+        if (m.impact_load != null) {
+          const sportNames = { run: "running", ride: "bici", swim: "natación", strength: "fuerza", walk: "caminar" };
+          const bySport = Object.entries(m.load_by_sport || {})
+            .map(([k, v]) => `${sportNames[k] || k} ${v}`).join(" · ");
+          L.push(`   Carga de impacto ${m.impact_load} (anterior ${m.impact_load_prev}) · tensión de impacto ${m.strain_impact ?? "N/A"}` +
+            `${m.strain_impact_prev != null ? ` (anterior: ${m.strain_impact_prev})` : ""}` +
+            `${bySport ? ` · por deporte: ${bySport}` : ""}`);
+          L.push(`   La carga de impacto pondera por deporte (running 1,0 · caminar 0,6 · fuerza 0,45 · bici 0,3 · natación 0,2 · otros 0,5); el punto por salto de tensión usa la de impacto y solo suma con nivel absoluto relevante (actual >= 100 y anterior >= 30).`);
+        }
         L.push(`   Días consecutivos sin descanso: ${m.rest_streak_days}`);
         panel.weeks.forEach(w => L.push(`   sem ${w.mon}: ${w.km.toFixed(1)} km · tirada larga ${w.longest_km.toFixed(1)} km${w.share_pct != null ? ` (${w.share_pct}% del volumen)` : ""} · carga ${w.load}`));
         const subjKeys = Object.keys(subj);
@@ -5358,6 +5380,15 @@ function riskPanel(acts, wl, ref, days = 28) {
   const zones = painByZone(records, ref);
   const foster = fosterMetrics(acts, ref);
   const fosterPrev = fosterMetrics(acts, addDays(ref, -7));
+  const fosterImpact = fosterMetrics(acts, ref, impactLoadOf);
+  const fosterImpactPrev = fosterMetrics(acts, addDays(ref, -7), impactLoadOf);
+  const loadBySport = {};
+  for (const a of acts) {
+    const d = actDate(a);
+    if (!d || d <= addDays(ref, -7) || d > ref || !(loadOf(a) > 0)) continue;
+    const fam = sportFamily(a.type) || "otros";
+    loadBySport[fam] = (loadBySport[fam] || 0) + loadOf(a);
+  }
   const weeks = weeklyTotals(acts, ref, 4).map(w => {
     const wa = acts.filter(a => isRun(a) && actDate(a) >= w.mon && actDate(a) <= addDays(w.mon, 6) && actDate(a) <= ref);
     const longest = wa.length ? Math.max(...wa.map(a => (a.distance || 0) / 1000)) : 0;
@@ -5375,13 +5406,18 @@ function riskPanel(acts, wl, ref, days = 28) {
     const zone = cap1(z.zone.replace(/_/g, " "));
     if (z.max >= 7) { score += 2; reasons.push(`${zone}: molestia alta (${z.max}/10) en ${days} días`); }
     else if (z.max >= 5) { score += 1; reasons.push(`${zone}: molestia ${z.max}/10`); }
-    if (z.trend === "empeora" && z.daysSinceLast <= 7) { score += 1; reasons.push(`${zone}: va a peor`); }
+    if (z.trend === "empeora" && z.daysSinceLast <= 7 && z.last.intensity >= 2) { score += 1; reasons.push(`${zone}: va a peor`); }
     if (z.count >= 5 && z.daysSinceLast <= 3 && z.last.intensity >= 3) { score += 0.5; reasons.push(`${zone}: molestia persistente`); }
   }
   if (foster.monotony != null && foster.monotony > 2) { score += 1; reasons.push(`Monotonía alta (${fmt1(foster.monotony)}): faltan días fáciles reales`); }
   else if (foster.monotony != null && foster.monotony > 1.5) { score += 0.5; reasons.push(`Monotonía ${fmt1(foster.monotony)}: vigila la variedad de carga`); }
-  if (foster.strain != null && fosterPrev.strain > 0 && foster.strain > fosterPrev.strain * 1.3) {
-    score += 1; reasons.push(`Tensión semanal +${Math.round((foster.strain / fosterPrev.strain - 1) * 100)}% frente a la anterior`);
+  // Salto de tensión de impacto (v7.79.0): solo suma si sube >30 % Y el
+  // nivel absoluto es relevante (actual >= 100 y anterior >= 30), para que
+  // retomar carga sin impacto tras una semana casi parada no dispare ámbar.
+  if (fosterImpact.strain != null && fosterImpactPrev.strain > 0
+      && fosterImpact.strain > fosterImpactPrev.strain * 1.3
+      && fosterImpact.strain >= 100 && fosterImpactPrev.strain >= 30) {
+    score += 1; reasons.push(`Tensión de impacto +${Math.round((fosterImpact.strain / fosterImpactPrev.strain - 1) * 100)}% frente a la anterior`);
   }
   const curW = weeks[weeks.length - 1], prevW = weeks[weeks.length - 2];
   if (prevW && prevW.longest_km > 0 && curW.longest_km > prevW.longest_km * 1.2) {
@@ -5403,6 +5439,17 @@ function riskPanel(acts, wl, ref, days = 28) {
       weekly_load_prev: Math.round(fosterPrev.total),
       weekly_load_change_pct: fosterPrev.total > 0
         ? Math.round((foster.total / fosterPrev.total - 1) * 100) : null,
+      impact_load: Math.round(fosterImpact.total),
+      impact_load_prev: Math.round(fosterImpactPrev.total),
+      impact_load_change_pct: fosterImpactPrev.total > 0
+        ? Math.round((fosterImpact.total / fosterImpactPrev.total - 1) * 100) : null,
+      strain_impact: fosterImpact.strain != null ? Math.round(fosterImpact.strain) : null,
+      strain_impact_prev: fosterImpactPrev.strain != null ? Math.round(fosterImpactPrev.strain) : null,
+      strain_impact_change_pct: fosterImpact.strain != null && fosterImpactPrev.strain > 0
+        ? Math.round((fosterImpact.strain / fosterImpactPrev.strain - 1) * 100) : null,
+      load_by_sport: Object.fromEntries(Object.entries(loadBySport)
+        .filter(([, v]) => v > 0).map(([k, v]) => [k, Math.round(v)])),
+      run_load: Math.round(loadBySport.run || 0),
       rest_streak_days: streak,
       longest_km: curW.longest_km, longest_share_pct: curW.share_pct,
       tsb: tsb != null ? Math.round(tsb * 10) / 10 : null,
