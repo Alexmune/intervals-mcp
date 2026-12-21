@@ -168,10 +168,14 @@ check(html.includes(".goal-name{flex:1;min-width:0;font-weight:750;white-space:n
 check(html.includes("function riskMetric") && html.includes(".risk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))")
   && html.includes(".risk-state.good") && html.includes(".risk-state.mid") && html.includes(".risk-state.high"),
   "Cada métrica de riesgo debe llevar estado Bien/Atención/Alto con color");
-for (const phrase of ["Carga variada, con días fáciles", "Carga × monotonía",
+for (const phrase of ["Carga variada, con días fáciles", "Carga de impacto × monotonía",
   "Suma de carga de la semana", "de tu volumen semanal", "Molestia máxima en 28 días",
   "Sin factores que sumen riesgo"])
   check(html.includes(phrase), `Falta la interpretación de riesgo: ${phrase}`);
+for (const phrase of ["Sube desde una semana casi parada; nivel absoluto bajo",
+  "Semana ligera sin impacto", "Impacto ", "Running ",
+  "carga de impacto pondera"])
+  check(html.includes(phrase), `Falta la explicación de impacto v7.79: ${phrase}`);
 check(html.includes("d+(d===1?' día':' días')"),
   "«Sin descanso» debe decir 1 día, no 1 días");
 // Engranaje solo donde configura: Gráficas, con doble defensa.
