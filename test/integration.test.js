@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.79.0");
+  assert.equal(h.version, "7.79.1");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1778,7 +1778,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.79.0");
+  assert.equal(health.version, "7.79.1");
   mock.state.fail.length = 0;
 });
 
@@ -1961,7 +1961,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.79.0");
+    assert.equal(health.version, "7.79.1");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -3598,7 +3598,7 @@ test("v7.78.2 auditoría: el chat añade y edita todos los campos de la app", as
 });
 
 
-test("v7.79.0: carga de impacto, freno por nivel absoluto y molestia a 0", async () => {
+test("v7.79.1: carga de impacto, freno por nivel absoluto y molestia a 0", async () => {
   const jsonOf = (text) => JSON.parse(text.slice(text.lastIndexOf("\n{") + 1));
   const act = (id, off, type, load) => ({ id, name: `Sesión de ejemplo ${id}`, type,
     start_date_local: `${day(off)}T18:00:00`, distance: 10000, moving_time: 3600,

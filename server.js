@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.79.0";
+const VERSION    = "7.79.1";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -6807,20 +6807,27 @@ async function computeInsights() {
 }
 app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
   const TTL = 10 * 60 * 1000;
-  const refresh = () => {
-    if (!insightsCache.promise) {
-      const gen = insightsGeneration;
-      insightsCache.promise = computeInsights()
-        .then(data => {
-          // Si hubo una escritura durante el cálculo, el resultado puede
-          // ser anterior a ella: se devuelve pero no se da por fresco.
-          insightsCache = { at: gen === insightsGeneration ? Date.now() : 0,
-            data, promise: null };
-          return data;
-        })
-        .catch(err => { insightsCache.promise = null; throw err; });
+  const refresh = async () => {
+    // Si el cálculo en vuelo empezó antes de una escritura (p. ej. una
+    // molestia registrada en el chat), su resultado es anterior a ella:
+    // se espera a que acabe y se recalcula, nunca se sirve como fresco.
+    // Antes se devolvía esa copia vieja y el panel no mostraba lo nuevo.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!insightsCache.promise) {
+        const gen = insightsGeneration;
+        insightsCache.promise = computeInsights()
+          .then(data => {
+            insightsCache = { at: gen === insightsGeneration ? Date.now() : 0,
+              data, promise: null };
+            return data;
+          })
+          .catch(err => { insightsCache.promise = null; throw err; });
+      }
+      const genAtStart = insightsGeneration;
+      const data = await insightsCache.promise;
+      if (insightsCache.at !== 0 || genAtStart === insightsGeneration) return data;
     }
-    return insightsCache.promise;
+    return insightsCache.data;
   };
   const send = (data) => res.json({ ...data,
     ...limitedFields(),

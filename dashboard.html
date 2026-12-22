@@ -2307,9 +2307,13 @@ function renderInsights(d){d=d||{};d.predictions=d.predictions||[];d.best_effort
   safeCard($('adherence'),()=>renderAdherence(d.adherence));
   safeCard($('sleepDebt'),()=>renderSleepDebt(d.sleep_debt));
 }
-let insightsLoading=false;
+let insightsLoading=false,insightsQueued=false;
 async function loadInsights(){
- if(insightsLoading)return;insightsLoading=true;
+ // Si ya hay una carga en vuelo (p. ej. la de abrir la app) y llega otra
+ // petición tras escribir en el chat, no se descarta: se repite al acabar,
+ // que la primera puede ser anterior a la escritura.
+ if(insightsLoading){insightsQueued=true;return}
+ insightsLoading=true;
  let rendered=false;
  const cached=cacheRead('insights_cache');
  if(cached?.data){try{renderInsights(cached.data);rendered=true;showCacheNote(cached.at)}catch(e){}}
@@ -2328,7 +2332,8 @@ async function loadInsights(){
    for(const id of ['predHist','vo2','zoneWeeks','resting','calWeeks'])
     if($(id)&&!$(id).innerHTML.trim())$(id).innerHTML=err;
   }
- }finally{insightsLoading=false}
+ }finally{insightsLoading=false;
+  if(insightsQueued){insightsQueued=false;loadInsights()}}
 }
 
 let detailReturn=null;
