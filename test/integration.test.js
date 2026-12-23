@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.79.1");
+  assert.equal(h.version, "7.80.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1778,7 +1778,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.79.1");
+  assert.equal(health.version, "7.80.0");
   mock.state.fail.length = 0;
 });
 
@@ -1961,7 +1961,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.79.1");
+    assert.equal(health.version, "7.80.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -3598,7 +3598,7 @@ test("v7.78.2 auditoría: el chat añade y edita todos los campos de la app", as
 });
 
 
-test("v7.79.1: carga de impacto, freno por nivel absoluto y molestia a 0", async () => {
+test("v7.79.0: carga de impacto, freno por nivel absoluto y molestia a 0", async () => {
   const jsonOf = (text) => JSON.parse(text.slice(text.lastIndexOf("\n{") + 1));
   const act = (id, off, type, load) => ({ id, name: `Sesión de ejemplo ${id}`, type,
     start_date_local: `${day(off)}T18:00:00`, distance: 10000, moving_time: 3600,
@@ -3648,4 +3648,67 @@ test("v7.79.1: carga de impacto, freno por nivel absoluto y molestia a 0", async
     `niveles relevantes: ${high.metrics.strain_impact}/${high.metrics.strain_impact_prev}`);
   assert.ok(high.reasons.some(r => /^Tensión de impacto \+\d+%/.test(r)),
     `salto real de impacto suma: ${high.reasons}`);
+});
+
+
+test("v7.80.0: bici sin distancia, editar notas y chat que no pregunta el RPE", async () => {
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  mock.state.activities.push({ id: "bike-static-1", name: "Bici estática de ejemplo",
+    type: "VirtualRide", start_date_local: `${day(-1)}T18:00:00`, distance: 0,
+    moving_time: 3600, elapsed_time: 3600, icu_training_load: 40,
+    description: "Nota previa que no se toca" });
+  // Sin distancia introducida no se inventa nada.
+  let d = await (await fetch(`${base}/api/activity/bike-static-1`, { headers: auth })).json();
+  assert.ok(!d.fields.distance, "sin distancia manual no hay distancia");
+  assert.equal(d.manual_distance_km, null);
+  // Formulario con 25 km en 60 min.
+  let r = await fetch(`${base}/api/review`, { method: "POST", headers: auth,
+    body: JSON.stringify({ activity_id: "bike-static-1", sport: "bici", rpe: 6, feel: 3,
+      series: "Como estaba previsto", answers: { legs: "Bien", comfort: "Bien" },
+      distance_km: 25, note: "Primera nota" }) });
+  assert.equal(r.status, 200);
+  const saved = await r.json();
+  assert.equal(saved.distance_km, 25);
+  assert.equal(saved.avg_speed_kmh, 25, "25 km en 60 min = 25,0 km/h");
+  d = await (await fetch(`${base}/api/activity/bike-static-1`, { headers: auth })).json();
+  assert.equal(d.fields.distance, 25000, "detalle: 25,0 km");
+  assert.equal(Math.round(d.fields.average_speed * 3.6 * 10) / 10, 25,
+    "detalle: velocidad media 25,0 km/h");
+  assert.equal(d.manual_distance_km, 25);
+  assert.equal(d.review_prefill.rpe, 6, "precarga con el RPE guardado");
+  assert.equal(d.review_prefill.answers.legs, "Bien");
+  assert.match(d.notes.diary, /distancia manual: 25 km/);
+  assert.match(d.notes.notes, /Nota previa que no se toca/);
+  // El chat lee lo mismo: distancia manual, velocidad, RPE y diario.
+  const acts = await callTool("get_activities", { limit: 5 });
+  assert.match(acts.text, /25\.00 km \(manual\)/);
+  assert.match(acts.text, /RPE 6/);
+  assert.match(acts.text, /diario:/);
+  // Editar: cambia nota y RPE, misma distancia; sin duplicar líneas.
+  r = await fetch(`${base}/api/review`, { method: "POST", headers: auth,
+    body: JSON.stringify({ activity_id: "bike-static-1", sport: "bici", edit: true,
+      rpe: 7, feel: 2, series: "Como estaba previsto",
+      answers: { legs: "Cargadas", comfort: "Bien" }, distance_km: 25,
+      note: "Nota corregida" }) });
+  assert.equal(r.status, 200);
+  d = await (await fetch(`${base}/api/activity/bike-static-1`, { headers: auth })).json();
+  assert.equal(d.review_prefill.rpe, 7, "RPE editado");
+  assert.equal(d.review_prefill.answers.legs, "Cargadas");
+  assert.match(d.notes.diary, /Nota corregida/);
+  assert.doesNotMatch(d.notes.diary, /Primera nota/, "la nota vieja se sustituye");
+  assert.match(d.notes.notes, /Nota previa que no se toca/, "notas ajenas intactas");
+  const stored = mock.state.activities.find(a => a.id === "bike-static-1");
+  assert.equal((stored.description.match(/\[diario\]/g) || []).length, 1,
+    "una sola línea [diario] tras editar");
+  const w = mock.state.wellness.find(x => x.id === day(-1));
+  assert.equal(((w?.comments || "").match(/\[review\] activity=bike-static-1/g) || []).length, 1,
+    "una sola línea [review] tras editar");
+  // Regla del chat en el prompt servido y botón de edición en el detalle.
+  const dash = await (await fetch(`${base}/app`, { headers: auth })).text();
+  assert.match(dash, /Editar notas/);
+  assert.match(dash, /Distancia \(km\)/);
+  const { readFileSync } = await import("node:fs");
+  const serverSrc = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  assert.match(serverSrc, /Antes de preguntar, consulta la app/);
+  assert.match(serverSrc, /Preguntar el RPE de una sesión cuyo formulario ya rellenó es un error/);
 });
