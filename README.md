@@ -74,6 +74,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.80.0
+
+- El entrenador del chat consulta antes de preguntar: regla expresa de no pedir RPE, sensaciones, diario, notas, nutrición ni molestias que ya consten en la app, con prefetch de las actividades recientes (RPE y diario incluidos) cuando el mensaje habla de una sesión.
+- Bici estática/virtual sin distancia: el formulario post-entreno acepta la distancia manual en km, guardada como token estructurado en la línea `[diario]`; detalle, tarjeta, calendario y chat muestran esa distancia y la velocidad media (distancia/tiempo en movimiento) con la misma cifra.
+- Editar notas de entrenos ya realizados desde el detalle: el formulario se reabre precargado (RPE, sensaciones, respuestas por deporte, distancia manual y nota) y guarda sobre la misma línea `[diario]`/`[review]` sin duplicar ni borrar notas ajenas.
+
 ## Novedades v7.79.0
 
 - **Carga y riesgo con impacto por deporte**: el panel calcula además la carga de impacto, que pondera cada deporte por su impacto mecánico (running 1,0, caminar 0,6, fuerza 0,45, bici 0,3, natación 0,2, otros 0,5). La tarjeta Tensión muestra la tensión de impacto y la de Carga 7 días añade impacto, running y desglose por deporte; `get_injury_risk` dice lo mismo desde el mismo cálculo. El punto de riesgo por salto de tensión usa la tensión de impacto y solo suma si sube más del 30 % con nivel absoluto relevante (actual de 100 o más y anterior de 30 o más), así retomar carga sin impacto tras una semana casi parada ya no dispara ámbar por el porcentaje. En las tarjetas, alto/atención por salto lleva el mismo freno y, si el nivel es bajo, se explica que la subida viene de una semana casi parada.
