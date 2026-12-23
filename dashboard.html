@@ -1609,28 +1609,31 @@ function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly|
  safeCard(null,()=>ensureTab(document.body.dataset.view||'hoy'));
 }
 
-function showReview(d){
- let reviewedLocal=[];try{reviewedLocal=JSON.parse(localStorage.getItem('reviewed')||'[]')}catch(e){} if(!Array.isArray(reviewedLocal))reviewedLocal=[];
- const done=new Set([...(d.reviewed_ids||[]),...reviewedLocal.map(String)]);
- const a=(d.activities||[]).find(x=>!done.has(String(x.id)) && x.date>=new Date(Date.now()-3*864e5).toISOString().slice(0,10));
- if(!a){$('review').hidden=true;return}
- const sport=/weight|strength|gym/i.test(a.type||'')?'fuerza':isSwim(a.type)?'natacion'
+function reviewSportOf(a){
+ return /weight|strength|gym/i.test(a.type||'')?'fuerza':isSwim(a.type)?'natacion'
   :/ride|bike|cycl/i.test(a.type||'')?'bici':/run/i.test(a.type||'')?'running':'otro';
- // Tirada larga: 90 min o 15 km. Solo entonces se pregunta por geles y sal.
+}
+// Formulario post-entreno reutilizable: alta en Hoy y edición desde el
+// detalle de un entreno ya hecho (precargado, guarda sobre lo mismo).
+function renderReviewForm(box,a,opts={}){
+ const pre=opts.prefill||{},edit=!!opts.edit;
+ const sport=pre.sport||reviewSportOf(a);
  const longRun=sport==='running'&&((a.moving_time||0)>=5400||(a.km||0)>=15);
- const sel=(id,opts)=>'<select id="'+id+'">'+opts.map(o=>'<option'+(o[1]?' selected':'')+'>'+o[0]+'</option>').join('')+'</select>';
- const seriesRow=label=>'<div><span>'+label+'</span>'+sel('series',[['Sin bloque / no aplica'],['Como estaba previsto'],['Mejor de lo previsto'],['Peor de lo previsto'],['No he podido completarlas']])+'</div>';
+ const sel=(id,opts2,val)=>'<select id="'+id+'">'+opts2.map(o=>'<option'+((val!=null?o[0]===val:o[1])?' selected':'')+'>'+o[0]+'</option>').join('')+'</select>';
+ const seriesRow=label=>'<div><span>'+label+'</span>'+sel('series',[['Sin bloque / no aplica'],['Como estaba previsto'],['Mejor de lo previsto'],['Peor de lo previsto'],['No he podido completarlas']],pre.series||null)+'</div>';
+ const ans=pre.answers||{};
  const sportRows={
-  fuerza:'<div><span>Grupos trabajados</span>'+sel('ans_groups',[['Pierna'],['Tren superior'],['Core'],['Cuerpo completo'],['Otro']])+'</div>'
-   +'<div><span>Sensación muscular</span>'+sel('ans_muscle_feel',[['Muy buena'],['Buena',1],['Normal'],['Cargado'],['Muy cargado']])+'</div>'
-   +'<div><span>Agujetas previstas</span>'+sel('ans_soreness',[['Ninguna'],['Ligeras',1],['Moderadas'],['Fuertes']])+'</div>',
+  fuerza:'<div><span>Grupos trabajados</span>'+sel('ans_groups',[['Pierna'],['Tren superior'],['Core'],['Cuerpo completo'],['Otro']],ans.groups)+'</div>'
+   +'<div><span>Sensación muscular</span>'+sel('ans_muscle_feel',[['Muy buena'],['Buena',1],['Normal'],['Cargado'],['Muy cargado']],ans.muscle_feel)+'</div>'
+   +'<div><span>Agujetas previstas</span>'+sel('ans_soreness',[['Ninguna'],['Ligeras',1],['Moderadas'],['Fuertes']],ans.soreness)+'</div>',
   running:seriesRow('¿Cómo han ido las series / el bloque?'),
   natacion:seriesRow('¿Cómo han ido los bloques / series?')
-   +'<div><span>Técnica</span>'+sel('ans_technique',[['Muy buena'],['Buena',1],['Normal'],['Regular'],['Mala']])+'</div>'
-   +'<div><span>Sensaciones en el agua</span>'+sel('ans_water_feel',[['Muy bien'],['Bien',1],['Normal'],['Pesado'],['Muy pesado']])+'</div>',
+   +'<div><span>Técnica</span>'+sel('ans_technique',[['Muy buena'],['Buena',1],['Normal'],['Regular'],['Mala']],ans.technique)+'</div>'
+   +'<div><span>Sensaciones en el agua</span>'+sel('ans_water_feel',[['Muy bien'],['Bien',1],['Normal'],['Pesado'],['Muy pesado']],ans.water_feel)+'</div>',
   bici:seriesRow('¿Cómo ha ido el bloque?')
-   +'<div><span>Piernas</span>'+sel('ans_legs',[['Muy frescas'],['Bien',1],['Normal'],['Cargadas'],['Vacías']])+'</div>'
-   +'<div><span>Comodidad / posición</span>'+sel('ans_comfort',[['Muy bien'],['Bien',1],['Normal'],['Molestias'],['Mal']])+'</div>',
+   +'<div><span>Distancia (km)</span><input id="distkm" type="number" min="0" step="0.1" placeholder="Km de la estática" style="width:130px" value="'+(pre.distance_km!=null?pre.distance_km:'')+'"></div>'
+   +'<div><span>Piernas</span>'+sel('ans_legs',[['Muy frescas'],['Bien',1],['Normal'],['Cargadas'],['Vacías']],ans.legs)+'</div>'
+   +'<div><span>Comodidad / posición</span>'+sel('ans_comfort',[['Muy bien'],['Bien',1],['Normal'],['Molestias'],['Mal']],ans.comfort)+'</div>',
   otro:seriesRow('¿Cómo ha ido la sesión?'),
  }[sport];
  const nutritionRows=longRun
@@ -1641,46 +1644,58 @@ function showReview(d){
   +'<div><span>Nutrición en carrera</span>'+sel('nutrition',[['Muy bien'],['Bien',1],['Regular'],['Mal']])+'</div>'
   +'<div><span>Líquidos (ml) · molestias GI (0-10)</span><span class="row"><input id="fluids" type="number" min="0" placeholder="ml" style="width:90px"><input id="gi" type="number" min="0" max="10" placeholder="GI" style="width:70px"></span></div>'
   :'';
- $('review').hidden=false;
- $('review').innerHTML=`<h2>✅ Entrenamiento completado</h2>
- <p class="review-head" style="margin:4px 0 12px"><b>${esc(cap(a.name))}</b> · ${a.date}${a.km?' · '+distFmt(a.km,a.type):''}${a.pace?' · '+a.pace.replace(' min/km','/km').replace(' min/100m','/100m'):''}</p>
- <p class="sub">Un minuto para el entrenador.</p>
+ const rpeVal=pre.rpe!=null?pre.rpe:(a.rpe||5);
+ box.hidden=false;
+ box.innerHTML=`<h2>${edit?'✏️ Editar notas del entreno':'✅ Entrenamiento completado'}</h2>
+ <p class="review-head" style="margin:4px 0 12px"><b>${esc(cap(a.name))}</b> · ${a.date||''}${a.km?' · '+distFmt(a.km,a.type):''}${a.pace?' · '+String(a.pace).replace(' min/km','/km').replace(' min/100m','/100m'):''}</p>
+ <p class="sub">${edit?'Corrige o añade lo que faltaba; se guarda sobre lo mismo.':'Un minuto para el entrenador.'}</p>
  <div class="form-grid">
-  <div><span>RPE (1-10): <b id="rpev">5</b></span><input id="rpe" type="range" min="1" max="10" value="5"></div>
-  <div><span>Sensaciones</span><select id="feel"><option value="1">Muy fuerte</option><option value="2">Fuerte</option><option value="3" selected>Normal</option><option value="4">Flojo</option><option value="5">Muy flojo</option></select></div>
+  <div><span>RPE (1-10): <b id="rpev">${rpeVal}</b></span><input id="rpe" type="range" min="1" max="10" value="${rpeVal}"></div>
+  <div><span>Sensaciones</span><select id="feel">${[['1','Muy fuerte'],['2','Fuerte'],['3','Normal'],['4','Flojo'],['5','Muy flojo']].map(o=>'<option value="'+o[0]+'"'+(String(pre.feel||3)===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')}</select></div>
   ${sportRows}
   <div><span>¿Alguna molestia?</span><span class="row"><input id="painzone" placeholder="Zona" style="width:130px"><input id="painint" type="number" min="0" max="10" placeholder="0-10" style="width:70px"></span></div>
   ${nutritionRows}
  </div>
- <p><input id="note" placeholder="Nota para el entrenador (opcional)" style="width:100%"></p>
- <div class="row"><button id="sendReview">Guardar</button><button class="ghost" id="skipReview">Ahora no</button><span class="sub" id="reviewMsg"></span></div>`;
- $('rpe').oninput=e=>$('rpev').textContent=e.target.value;
- if(longRun){const upd=()=>{const g=+$('gels').value||0,c=+$('gelcarbs').value||0;
-   $('carbsTotal').textContent=g&&c?Math.round(g*c)+' g':'—'};
-  $('gels').oninput=upd;$('gelcarbs').oninput=upd}
- const mark=()=>{let r=[];try{r=JSON.parse(localStorage.getItem('reviewed')||'[]')}catch(e){} if(!Array.isArray(r))r=[]; if(!r.map(String).includes(String(a.id)))r.push(String(a.id)); try{localStorage.setItem('reviewed',JSON.stringify(r.slice(-200)))}catch(e){}};
- $('skipReview').onclick=()=>{mark();$('review').hidden=true};
- $('sendReview').onclick=async()=>{
-  const btn=$('sendReview');if(btn.disabled)return;btn.disabled=true;
-  $('reviewMsg').textContent='Guardando…';
+ <p><input id="note" placeholder="Nota para el entrenador (opcional)" style="width:100%" value="${esc(pre.note||'')}"></p>
+ <div class="row"><button id="sendReview">Guardar</button><button class="ghost" id="skipReview">${edit?'Cancelar':'Ahora no'}</button><span class="sub" id="reviewMsg"></span></div>`;
+ box.querySelector('#rpe').oninput=e=>box.querySelector('#rpev').textContent=e.target.value;
+ if(longRun){const upd=()=>{const g=+box.querySelector('#gels').value||0,c=+box.querySelector('#gelcarbs').value||0;
+   box.querySelector('#carbsTotal').textContent=g&&c?Math.round(g*c)+' g':'—'};
+  box.querySelector('#gels').oninput=upd;box.querySelector('#gelcarbs').oninput=upd}
+ box.querySelector('#skipReview').onclick=()=>{if(opts.onSkip)opts.onSkip();else box.hidden=true};
+ box.querySelector('#sendReview').onclick=async()=>{
+  const btn=box.querySelector('#sendReview');if(btn.disabled)return;btn.disabled=true;
+  const q=id=>box.querySelector('#'+id);
+  q('reviewMsg').textContent='Guardando…';
   const answers={};
   ['groups','muscle_feel','soreness','technique','water_feel','legs','comfort'].forEach(k=>{
-   const el=$('ans_'+k);if(el)answers[k]=el.value});
-  const body={activity_id:a.id,sport,rpe:+$('rpe').value,feel:+$('feel').value,
-   series:$('series')?$('series').value:'',answers,note:$('note').value,
-   pain_zone:$('painzone').value,pain_intensity:+($('painint').value||0),
-   gels_count:longRun?+($('gels').value||0)||null:null,
-   gel_carbs_g:longRun?+($('gelcarbs').value||0)||null:null,
-   salt_tablets:longRun?+($('salt').value||0)||null:null,
-   nutrition:longRun?$('nutrition').value:'',
-   fluids_ml:longRun?+($('fluids').value||0)||null:null,
-   gi_issues:longRun&&$('gi').value!==''?+$('gi').value:null};
+   const el=q('ans_'+k);if(el)answers[k]=el.value});
+  const body={activity_id:a.id,sport,edit,rpe:+q('rpe').value,feel:+q('feel').value,
+   series:q('series')?q('series').value:'',answers,note:q('note').value,
+   distance_km:q('distkm')&&q('distkm').value!==''?+q('distkm').value:null,
+   pain_zone:q('painzone').value,pain_intensity:+(q('painint').value||0),
+   gels_count:longRun?+(q('gels').value||0)||null:null,
+   gel_carbs_g:longRun?+(q('gelcarbs').value||0)||null:null,
+   salt_tablets:longRun?+(q('salt').value||0)||null:null,
+   nutrition:longRun?q('nutrition').value:'',
+   fluids_ml:longRun?+(q('fluids').value||0)||null:null,
+   gi_issues:longRun&&q('gi').value!==''?+q('gi').value:null};
   try{
    const r=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify(body)});
-   if(r.ok){mark();$('review').innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>'}
-   else{$('reviewMsg').textContent='Error al guardar, inténtalo otra vez.';btn.disabled=false}
-  }catch(e){$('reviewMsg').textContent='Sin conexión. Inténtalo otra vez.';btn.disabled=false}
+   if(r.ok){if(opts.onSaved)opts.onSaved();
+    else box.innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>'}
+   else{q('reviewMsg').textContent='Error al guardar, inténtalo otra vez.';btn.disabled=false}
+  }catch(e){q('reviewMsg').textContent='Sin conexión. Inténtalo otra vez.';btn.disabled=false}
  };
+}
+function showReview(d){
+ let reviewedLocal=[];try{reviewedLocal=JSON.parse(localStorage.getItem('reviewed')||'[]')}catch(e){} if(!Array.isArray(reviewedLocal))reviewedLocal=[];
+ const done=new Set([...(d.reviewed_ids||[]),...reviewedLocal.map(String)]);
+ const a=(d.activities||[]).find(x=>!done.has(String(x.id)) && x.date>=new Date(Date.now()-3*864e5).toISOString().slice(0,10));
+ if(!a){$('review').hidden=true;return}
+ const mark=()=>{let r=[];try{r=JSON.parse(localStorage.getItem('reviewed')||'[]')}catch(e){} if(!Array.isArray(r))r=[]; if(!r.map(String).includes(String(a.id)))r.push(String(a.id)); try{localStorage.setItem('reviewed',JSON.stringify(r.slice(-200)))}catch(e){}};
+ renderReviewForm($('review'),a,{onSkip:()=>{mark();$('review').hidden=true},
+  onSaved:()=>{mark();$('review').innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>';load()}});
 }
 
 
@@ -2412,7 +2427,7 @@ async function detail(id){
  const date=(f.start_date_local||'').slice(0,10);
  $('dtitle').textContent='Entrenamiento';
  const metrics=[];
- if(f.distance)metrics.push(swim?['Distancia',Math.round(f.distance),'<small>m</small>']:['Distancia',(f.distance/1000).toFixed(2),'<small>km</small>']);
+ if(f.distance)metrics.push(swim?['Distancia',Math.round(f.distance),'<small>m</small>']:['Distancia',(f.distance/1000).toFixed(1).replace('.',','),'<small>km</small>']);
  if(f.moving_time)metrics.push(['Tiempo',durFmt(f.moving_time),'']);
  if(!strength&&f.average_speed)metrics.push(ride?['Velocidad media',(f.average_speed*3.6).toFixed(1).replace('.',','),'<small>km/h</small>']:['Ritmo medio',paceFmt((swim?100:1000)/f.average_speed,swim).replace(swim?'/100m':'/km',''),'<small>'+(swim?'/100m':'/km')+'</small>']);
  if(f.average_heartrate)metrics.push(['FC media',Math.round(f.average_heartrate),'<small>ppm</small>']);
@@ -2424,6 +2439,8 @@ async function detail(id){
   +'<div class="detail-title">'+esc(f.name||id)+'</div></div></div>'
   +'<div class="metric-grid">'+metrics.slice(0,6).map((m,i)=>'<div class="metric" style="border-top-color:'+['#34d399','#38bdf8','#38bdf8','#fb7185','#fb7185','#fbbf24','#c084fc','#34d399'][i%8]+'"><span>'+m[0]+'</span><b>'+m[1]+' '+m[2]+'</b></div>').join('')+'</div>'
   +longRunHtml(d.long_run)+notesHtml(d.notes)
+  +'<div class="chart-block"><button type="button" class="ghost" id="editNotes">✏️ Editar notas</button>'
+  +'<div id="editNotesBox" style="margin-top:10px"></div></div>'
   +'<div id="dcharts"></div>';
  if(d.zones?.some(z=>z.secs>0)){const zt=d.zones.reduce((a,z)=>a+z.secs,0);
   h+='<div class="chart-block has-help">'+helpBtn('zonas-detalle')+'<div class="chart-head"><h3>Tiempo en zonas de FC</h3></div>'
@@ -2433,6 +2450,15 @@ async function detail(id){
    x.average_speed?(ride?kmhFmt(x.average_speed):paceFmt((swim?100:1000)/x.average_speed,swim)):'—',x.average_heartrate?Math.round(x.average_heartrate):'—']),'iv-table')+'</div>';
  $('dbody').innerHTML=h;$('detailOverlay').scrollTop=0;
  const gr=$('gotoReview');if(gr)gr.onclick=()=>{closeDetail();showView('hoy');$('review').scrollIntoView({behavior:'smooth'})};
+ const en=$('editNotes');
+ if(en)en.onclick=()=>{
+  const act={id:d.id,name:f.name||id,type:f.type||'',date,
+   km:f.distance?f.distance/1000:null,moving_time:f.moving_time||null,rpe:f.icu_rpe||null};
+  renderReviewForm($('editNotesBox'),act,{edit:true,prefill:d.review_prefill||{},
+   onSkip:()=>{$('editNotesBox').innerHTML=''},
+   onSaved:()=>{detail(id);load()}});
+  $('editNotesBox').scrollIntoView({behavior:'smooth'});
+ };
  if(!d.streams)return;
  const pts=d.streams.points,xl=pts.map(p=>p.km!=null?p.km.toFixed(1)+' km':Math.round(p.t/60)+' min');
  const hasData=vals=>vals.filter(v=>v!=null&&v!==0).length>8;

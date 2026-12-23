@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.79.1";
+const VERSION    = "7.80.0";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -655,8 +655,23 @@ const fmtCadence = (v, type = "") => {
 // average_speed de Intervals no siempre es eso (en piscina puede excluir
 // paradas dentro del bloque), y la media aritmética de los puntos del
 // stream tampoco: ritmo medio es tiempo/distancia, no media de ritmos.
-const avgSpeedOf = (a) => (a?.distance > 0 && a?.moving_time > 0)
-  ? a.distance / a.moving_time
+// Distancia manual (bici estática/virtual sin distancia del reloj): se
+// guarda como token estructurado en la línea [diario] de la descripción
+// (distancia_manual_km=25), la misma persistencia editable del formulario.
+// No se escribe el campo distance de Intervals: no consta que la API lo
+// acepte de forma fiable para actividades sincronizadas, y un PUT rechazado
+// o recalculado dejaría dos verdades. La distancia efectiva es la de
+// Intervals si existe; si no, la manual. Una sola cifra en todas las
+// superficies (tarjeta, detalle, calendario y chat).
+const manualDistanceKm = (a) => {
+  const m = String(a?.description || "").match(/distancia_manual_km=(\d+(?:[.,]\d+)?)/);
+  const km = m ? Number(m[1].replace(",", ".")) : null;
+  return km > 0 && km <= 1000 ? km : null;
+};
+const distOf = (a) => (a?.distance > 0 ? a.distance
+  : (manualDistanceKm(a) != null ? manualDistanceKm(a) * 1000 : null));
+const avgSpeedOf = (a) => (distOf(a) > 0 && a?.moving_time > 0)
+  ? distOf(a) / a.moving_time
   : (a?.average_speed > 0 ? a.average_speed : null);
 
 function fmtDuration(secs) {
@@ -1083,6 +1098,22 @@ async function appendWellnessLines(date, lines) {
   });
 }
 const appendWellnessLine = (date, line) => appendWellnessLines(date, [line]);
+// Sustituye la primera línea del comentario que casa con el patrón (o la
+// añade si no existe), sin tocar el resto. Para editar el [review] de una
+// actividad sin apilar líneas.
+async function replaceWellnessLine(date, pattern, line) {
+  return withWellnessLock(async () => {
+    const existing = toArray(await callIntervals(
+      `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: date, newest: date })}`), "wellness")[0] || {};
+    const current = existing.comments || existing.notes || "";
+    const lines = current ? current.split("\n") : [];
+    const i = lines.findIndex(l => pattern.test(l.trim()));
+    if (i >= 0) lines[i] = line; else lines.push(line);
+    await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT",
+      { id: date, comments: lines.join("\n") });
+    return { replaced: i >= 0 };
+  });
+}
 // Foto diaria [pred]: una sola línea por día. Si la de hoy difiere de la
 // predicción actual (p. ej. escrita antes de un cambio de modelo), se
 // reescribe esa línea conservando el resto de comentarios; si ya coincide
@@ -3005,7 +3036,7 @@ function createServer() {
   );
 
   srv.tool("get_activities",
-    "List activities (distance, pace, HR, load, RPE, IDs) — or, with by_week, weekly totals (km, sessions, time, load) Monday–Sunday.",
+    "List activities (distance incl. manual stationary-bike distance, pace/speed, HR, load, RPE and post-workout diary line when recorded, IDs) — check here before asking the athlete for RPE/feelings of a session. Or, with by_week, weekly totals (km, sessions, time, load) Monday–Sunday.",
     {
       oldest:  dateStr.optional().describe("YYYY-MM-DD (default: hace 30 días)"),
       newest:  dateStr.optional().describe("YYYY-MM-DD (default: hoy)"),
@@ -3033,9 +3064,10 @@ function createServer() {
         const range = safeRange(oldest || daysAgo(30), newest, 180);
         const acts = (await listActivities(range.oldest, range.newest)).slice().reverse().slice(0, limit);
         if (!acts.length) return { content: [{ type: "text", text: `No hay actividades (${range.oldest} → ${range.newest}).` }] };
-        const L = acts.map(a => `${actDate(a)} ${a.name || a.type} (${a.type}) [ID:${a.id}] · ${a.distance > 0 ? `${(a.distance / 1000).toFixed(2)} km · ` : ""}${fmtDuration(a.moving_time)}` +
+        const L = acts.map(a => `${actDate(a)} ${a.name || a.type} (${a.type}) [ID:${a.id}] · ${distOf(a) > 0 ? `${(distOf(a) / 1000).toFixed(2)} km${manualDistanceKm(a) != null && !(a.distance > 0) ? " (manual)" : ""} · ` : ""}${fmtDuration(a.moving_time)}` +
           `${avgSpeedOf(a) && (isRun(a) || isRideType(a.type) || isSwimType(a.type)) ? ` · ${fmtPace(avgSpeedOf(a), a.type)}` : ""}${a.average_heartrate ? ` · ${fmt0(a.average_heartrate)} bpm` : ""}` +
-          `${firstDefined(a.icu_training_load, a.tss) != null ? ` · carga ${fmt0(firstDefined(a.icu_training_load, a.tss))}` : ""}${firstDefined(a.icu_rpe, a.perceived_exertion) != null ? ` · RPE ${firstDefined(a.icu_rpe, a.perceived_exertion)}` : ""}`);
+          `${firstDefined(a.icu_training_load, a.tss) != null ? ` · carga ${fmt0(firstDefined(a.icu_training_load, a.tss))}` : ""}${firstDefined(a.icu_rpe, a.perceived_exertion) != null ? ` · RPE ${firstDefined(a.icu_rpe, a.perceived_exertion)}` : ""}` +
+          `${activityNotes(a)?.diary ? ` · diario: ${activityNotes(a).diary.slice(0, 160)}` : ""}`);
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ get_activities: ${err.message}` }] };
@@ -6000,7 +6032,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
       events,
       activities: acts.slice().sort((a, b) => actDate(b).localeCompare(actDate(a))).slice(0, 15).map(a => ({
         id: a.id, date: actDate(a), name: a.name || a.type || "Actividad", type: a.type || "",
-        km: a.distance ? a.distance / 1000 : null, pace: fmtPace(avgSpeedOf(a), a.type),
+        km: distOf(a) ? distOf(a) / 1000 : null, pace: fmtPace(avgSpeedOf(a), a.type),
         hr: a.average_heartrate ?? null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null, moving_time: a.moving_time ?? null,
       })),
       goals: goalsCountdown(appProfile,
@@ -6065,11 +6097,45 @@ function activityNotes(a) {
   for (const line of raw.split(/\r?\n/)) {
     const t = line.trim();
     if (!t) continue;
-    if (t.startsWith("[diario]")) diary.push(t.replace(/^\[diario\]\s*/, ""));
+    if (t.startsWith("[diario]")) diary.push(t.replace(/^\[diario\]\s*/, "")
+      .replace(/distancia_manual_km=(\d+(?:[.,]\d+)?)/,
+        (_, v) => `distancia manual: ${String(v).replace(".", ",")} km`));
     else notes.push(t.replace(/^📝\s*/, ""));
   }
   if (!diary.length && !notes.length) return null;
   return { notes: notes.join("\n") || null, diary: diary.join("\n") || null };
+}
+
+// Precarga del formulario post-entreno para editar un entreno ya hecho:
+// RPE/sensación de la actividad y respuestas parseadas de la última línea
+// [diario] (etiquetas del propio formulario). Lo no reconocido queda como
+// nota libre, para no perder nada al regrabar.
+const REVIEW_ANSWER_LABELS = { groups: "grupos", muscle_feel: "sensación muscular",
+  soreness: "agujetas previstas", technique: "técnica",
+  water_feel: "sensaciones en el agua", legs: "piernas", comfort: "comodidad" };
+function reviewPrefill(a) {
+  const sport = /weight|strength|gym/i.test(a?.type || "") ? "fuerza"
+    : isSwimType(a?.type) ? "natacion"
+    : isRideType(a?.type) ? "bici" : isRun(a) ? "running" : "otro";
+  const diaryLines = String(a?.description || "").split(/\r?\n/)
+    .map(l => l.trim()).filter(l => l.startsWith("[diario]"));
+  const last = diaryLines.length
+    ? diaryLines[diaryLines.length - 1].replace(/^\[diario\]\s*/, "") : "";
+  const answers = {}; let series = ""; const noteBits = [];
+  const labelToKey = Object.fromEntries(
+    Object.entries(REVIEW_ANSWER_LABELS).map(([k, v]) => [v, k]));
+  for (const bit of last.split(" · ").map(x => x.trim()).filter(Boolean)) {
+    if (/^distancia_manual_km=/.test(bit)) continue;
+    const m = bit.match(/^([^:]+):\s*(.+)$/);
+    if (m && labelToKey[m[1].trim()]) answers[labelToKey[m[1].trim()]] = m[2].trim();
+    else if (m && m[1].trim() === "series") series = m[2].trim();
+    else if (/^(geles|pastillas de sal|nutrición en carrera):/.test(bit)) noteBits.push(bit);
+    else noteBits.push(bit);
+  }
+  return { sport, rpe: a?.icu_rpe ?? null, feel: a?.feel ?? null,
+    series, answers, note: noteBits.join(" · "),
+    distance_km: manualDistanceKm(a),
+    has_diary: diaryLines.length > 0 };
 }
 
 app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
@@ -6121,7 +6187,9 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
     // La tarjeta de ritmo/velocidad media usa la cifra canónica
     // (distancia/tiempo en movimiento), la misma que gráfica y chat.
     if (avgSpeedOf(a)) fields.average_speed = avgSpeedOf(a);
+    if (distOf(a)) fields.distance = distOf(a);
     res.json({ id, fields, streams, zones, long_run: longRun, notes: activityNotes(a),
+      manual_distance_km: manualDistanceKm(a), review_prefill: reviewPrefill(a),
       elevation: elevationTotals(a, st?.alt),
       intervals: displayIntervals(ivList, a.type).map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (v == null || typeof v !== "object") o[k] = v; return o; }) });
   } catch (err) { res.status(502).json({ error: err.message }); }
@@ -6149,7 +6217,7 @@ app.get("/api/calendar", requireApp, requireAuth, async (req, res) => {
     const payload = { year, partial,
       ...limitedFields(),
       activities: acts.map(a => ({ id: a.id, date: actDate(a), name: a.name || a.type || "", type: a.type || "",
-        km: a.distance ? +(a.distance / 1000).toFixed(2) : null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null })),
+        km: distOf(a) ? +(distOf(a) / 1000).toFixed(2) : null, load: loadOf(a) || null, rpe: a.icu_rpe ?? null })),
       events: toArray(eData, "events").map(e => ({ id: e.id ?? null, date: (e.start_date_local || "").split("T")[0], time: (e.start_date_local || "").split("T")[1]?.slice(0, 5) || null,
         name: e.name || "", type: e.type || e.category || "", description: e.description || "",
         moving_time: e.moving_time ?? null, distance: e.distance ?? null, load: firstDefined(e.icu_training_load, e.load) ?? null,
@@ -6193,8 +6261,10 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     if (feel != null) upd.feel = feel;
     // Formulario personalizado por deporte: respuestas con clave conocida.
     const sport = ["fuerza", "running", "natacion", "bici", "otro"].includes(b.sport) ? b.sport : "otro";
-    const ANSWER_LABELS = { groups: "grupos", muscle_feel: "sensación muscular", soreness: "agujetas previstas",
-      technique: "técnica", water_feel: "sensaciones en el agua", legs: "piernas", comfort: "comodidad" };
+    const ANSWER_LABELS = REVIEW_ANSWER_LABELS;
+    // Edición de un entreno ya revisado: se sustituye la línea [diario]
+    // anterior en vez de apilar otra, y el resto de notas no se toca.
+    const edit = b.edit === true;
     const answers = {};
     for (const k of Object.keys(ANSWER_LABELS)) {
       const v = sanitizeNote(b.answers?.[k] || "");
@@ -6213,10 +6283,28 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     if (salt != null) noteBits.push(`pastillas de sal: ${salt}`);
     if (nutrition) noteBits.push(`nutrición en carrera: ${nutrition}`);
     if (b.note) noteBits.push(sanitizeNote(b.note));
-    if (noteBits.length) upd.description = [a.description, `[diario] ${noteBits.join(" · ")}`].filter(Boolean).join("\n");
+    // Distancia manual de bici (estática/virtual sin distancia): token
+    // estructurado en la misma línea [diario]. En edición, vacío = borrarla;
+    // sin edición y sin valor, se conserva la que hubiera.
+    const distKmRaw = b.distance_km;
+    const distKm = distKmRaw != null && distKmRaw !== "" && Number(distKmRaw) > 0
+      ? Math.min(1000, Math.round(Number(distKmRaw) * 100) / 100) : null;
+    if (sport === "bici" && distKm != null) noteBits.push(`distancia_manual_km=${distKm}`);
+    else if (!edit && manualDistanceKm(a) != null)
+      noteBits.push(`distancia_manual_km=${manualDistanceKm(a)}`);
+    if (edit) {
+      const kept = String(a.description || "").split(/\r?\n/)
+        .filter(l => !l.trim().startsWith("[diario]"));
+      upd.description = [...kept, ...(noteBits.length ? [`[diario] ${noteBits.join(" · ")}`] : [])]
+        .filter(l => l.trim()).join("\n");
+    } else if (noteBits.length) {
+      upd.description = [a.description, `[diario] ${noteBits.join(" · ")}`].filter(Boolean).join("\n");
+    }
     if (Object.keys(upd).length) await callIntervals(`/activity/${id}`, "PUT", upd);
     const ansStr = Object.entries(answers).map(([k, v]) => ` ${k}="${v}"`).join("");
-    await appendWellnessLine(date, `[review] activity=${id} sport=${sport}${rpe != null ? ` rpe=${rpe}` : ""}${feel != null ? ` feel=${feel}` : ""}${b.series ? ` series="${sanitizeNote(b.series)}"` : ""}${ansStr}`);
+    const reviewLine = `[review] activity=${id} sport=${sport}${rpe != null ? ` rpe=${rpe}` : ""}${feel != null ? ` feel=${feel}` : ""}${b.series ? ` series="${sanitizeNote(b.series)}"` : ""}${ansStr}${distKm != null ? ` distancia_manual_km=${distKm}` : ""}`;
+    if (edit) await replaceWellnessLine(date, new RegExp(`^\\[review\\] activity=${id}\\b`), reviewLine);
+    else await appendWellnessLine(date, reviewLine);
     if (b.pain_zone && Number(b.pain_intensity) > 0)
       await appendWellnessLine(date, painLine({ zone: b.pain_zone, intensity: Math.min(10, Number(b.pain_intensity)), moment: "despues", note: b.pain_note || "" }));
     if (carbsTotal != null && carbsTotal > 0)
@@ -6226,7 +6314,13 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     else if (salt != null || nutrition)
       await appendWellnessLine(date, `[fuel] carbs_g=0${salt != null ? ` salt_tablets=${salt}` : ""} activity=${id}${nutrition ? ` note="nutrición en carrera: ${nutrition}"` : ""}`);
     invalidateActivity(id);
-    res.json({ ok: true, date });
+    // El prefetch del chat (actividades recientes con RPE/diario) no debe
+    // servir la copia anterior al formulario: el entrenador preguntaría
+    // justo lo que se acaba de rellenar.
+    try { chatPrefetchCache.clear(); } catch (_) {}
+    res.json({ ok: true, date, distance_km: distKm,
+      avg_speed_kmh: distKm != null && a.moving_time > 0
+        ? Math.round(distKm / (a.moving_time / 3600) * 10) / 10 : null });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
@@ -7021,7 +7115,11 @@ function chatMessageIntent(message) {
   // (registro + notas de entrenos) para que el entrenador no responda de
   // memoria y pueda registrar el feedback del chat con log_pain.
   const injury = /\b(molestia|molestias|lesion|lesiones|dolor|duele|pinchazo|sobrecarga|tibial|espinilla|fascitis|aquiles)\b/.test(m);
-  return { prediction, briefing: dayAsk || greetingOnly, injury };
+  // Sesión hecha / RPE / sensaciones: el servidor inyecta las actividades
+  // recientes con su RPE y diario post-entreno ya registrados, para que el
+  // entrenador no pregunte lo que el atleta ya metió en el formulario.
+  const session = /\b(rpe|sensaciones|diario|entreno de hoy|entrenamiento de hoy|sesion de hoy|lo de hoy|ayer|anteayer|ultima sesion|ultimo entreno|como ha ido|como fue)\b/.test(m);
+  return { prediction, briefing: dayAsk || greetingOnly, injury, session };
 }
 // Molestia contada en el chat con zona e intensidad explícitas («tengo el
 // tibial en 3/10»): el servidor la registra él mismo con log_pain antes
@@ -7096,6 +7194,8 @@ function chatPrefetchIntent(message) {
   const painReport = parsePainReport(message);
   if (painReport) intents.push({ name: "log_pain", input: painReport });
   if (intent.briefing) intents.push({ name: "get_daily_briefing", input: {} });
+  if (intent.session && !intent.briefing)
+    intents.push({ name: "get_activities", input: { limit: 7 } });
   if (intent.injury || painReport) intents.push({ name: "get_injury_risk", input: {} });
   return intents;
 }
@@ -7403,6 +7503,7 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     "8. Alcance estricto: responde solo a lo que el atleta pregunta en este mensaje. No añadas el informe de hoy, predicciones ni secciones ya dichas en la conversación si no las pide ahora, aunque el contexto inyectado (perfil, histórico, adherencia, cuenta atrás) las contenga: ese contexto es referencia, no el guion de la respuesta. No llames get_daily_briefing ni get_race_prediction salvo petición expresa de informe/predicciones o que sea imprescindible para responder lo preguntado. Un saludo a secas sí es petición del informe del día; saludo con pregunta concreta, solo la pregunta. No corrijas cifras anteriores salvo error real comprobado con la herramienta en este turno.",
     "9. Lesiones y molestias, una sola verdad: el estado sale de get_injury_risk, que cruza el registro editable de molestias de la app ([pain], zonas canónicas: tibial = tibial anterior, una sola molestia con su histórico), las notas y el diario de los entrenos recientes y lo que el atleta te cuenta en el chat, nunca del perfil: el perfil no tiene campo de lesiones y no debes buscarlo ni escribirlo ahí con update_app_profile. Si el atleta te cuenta en el chat una molestia nueva o un cambio (incluido que está a 0), regístralo en ese mismo turno con log_pain usando la zona e intensidad que él dé; si el servidor ya te inyectó el log_pain verificado de este turno, ya está registrada: confírmalo en una frase y no la registres otra vez; si el registro falló, dilo en vez de darlo por hecho; si no da intensidad, pregúntasela en una frase y no la inventes ni registres sin ella. Si pide cambiar algo de lesiones o molestias, se registra en el registro con log_pain, no en el perfil. Si una nota de entreno y el registro difieren, manda la fecha más reciente y dilo con su fecha y fuente. Nunca des por resuelta una molestia solo porque no haya registro reciente.",
     "10. Sesiones pasadas, una sola verdad con la app: que un evento planificado siga en el calendario no significa que no se hiciera. El estado sale de get_events (ya cruzado con las actividades: ✅ hecha/modificada con su fecha, también si se hizo al día siguiente, ❌ no hecha, ⚠️ sin emparejar con actividad cercana), de get_consistency_report o del bloque de adherencia. Nunca preguntes si hizo una sesión que conste hecha/modificada ni ofrezcas moverla o borrarla. Si consta ⚠️ sin emparejar, dilo como duda con la actividad que sí ves, no como hecho. Si no has consultado el estado, consúltalo antes de hablar de una sesión pasada.",
+    "10 bis. Antes de preguntar, consulta la app: nunca preguntes al atleta un dato de una sesión que ya pueda constar registrado (RPE, sensaciones/feel, diario post-entreno, notas, nutrición, molestias, distancia manual de bici). Antes de preguntar, consulta en este turno get_activities o get_post_workout_report (traen RPE y diario del formulario post-entreno), get_injury_risk para molestias o la herramienta que toque; si el servidor ya te inyectó las actividades recientes, eso cuenta como consulta. Si el dato consta, úsalo y no lo preguntes; solo pregunta si tras consultar de verdad no consta, y dilo así («no me consta el RPE de hoy, ¿cuánto fue?»). Preguntar el RPE de una sesión cuyo formulario ya rellenó es un error.",
     "11. Guarda lo que cuenta hablando, en el mismo turno y donde toca, sin esperar a que pida «guárdalo»: datos y cambios del atleta (peso, disponibilidad, semana tipo, protocolos, límites, objetivos, marcas, material, nutrición, sueño, preferencias, umbrales) van al perfil con update_app_profile, leyendo antes el campo y mandando su texto completo actualizado sin perder lo que ya decía; molestias al registro con log_pain (editar/borrar registros con update_pain_record/delete_pain_record solo si corrige o pide quitar uno); sensaciones y datos de una sesión hecha al diario con update_activity (rpe, feel, diary_note) y su nutrición con log_fueling; planes y cambios de sesiones al calendario con create_events/update_event/delete_event; lecciones de una carrera pasada a update_race_prep_notes; peso o wellness de un día concreto con update_wellness. Si un umbral cambia, sincroniza Intervals (update_sport_settings) y el perfil, para que no queden dos verdades. Límites: no guardes charla sin importancia ni datos pasajeros; no inventes valores; si falta un dato necesario (intensidad, fecha, qué sesión), pregúntalo en una frase y no guardes a medias; antes de escribir cambios importantes en el calendario confirma, salvo petición expresa. Al confirmar di en una frase qué has guardado y dónde («Guardado en tu perfil, en disponibilidad»), sin IDs internos, y solo tras el resultado verificado de la herramienta; si la escritura falla, dilo en vez de darlo por hecho.",
     "12. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
     "El perfil del atleta de la app, que recibes en cada conversación clasificado por secciones, es la fuente de verdad para todos sus datos (datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, protocolos y límites, nutrición e hidratación, sueño y recuperación, material y preferencias). Esos datos se mantienen solo como inputs de la app, nunca desde Intervals. Las lesiones y molestias no están en el perfil: su única fuente es el registro editable de molestias, cruzado con notas de entrenos y feedback del chat. Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
