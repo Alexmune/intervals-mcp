@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.80.0");
+  assert.equal(h.version, "7.80.1");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -588,7 +588,7 @@ test("PWA instalable", async () => {
 });
 test("Garmin: Body Battery al despertar distinto del actual y sueño 7h59m -> 8h00", async () => {
   const todayStr = day(0);
-  const wakeTs = Date.parse(`${todayStr}T07:00:00Z`);
+  const wakeTs = Date.now() - 6 * 3600e3; // relativo: a primera hora, una hora fija UTC aun seria futuro
   const garminMock = http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (req.url.includes("personal-api-key/token")) return res.end(JSON.stringify({ access_token: "tok-test" }));
@@ -648,6 +648,89 @@ test("Garmin: Body Battery al despertar distinto del actual y sueño 7h59m -> 8h
     assert.ok(gtext.includes('"sueno":"8h00"'), `sueño mal formateado: ${gtext.slice(0, 300)}`);
     assert.ok(gtext.includes('"despertado_pct":42') && gtext.includes('"actual_pct":90'));
   } finally { child2.kill(); garminMock.close(); }
+});
+
+test("v7.80.1: Body Battery 0 placeholder tras dormir no se muestra; sin muestra válida, sin dato", async () => {
+  const todayStr = day(0);
+  const wakeTs = Date.now() - 30 * 60e3;
+  let serie = [[wakeTs - 7 * 3600e3, 0], [wakeTs - 3600e3, 70],
+    [wakeTs + 5 * 60e3, 82], [wakeTs + 24 * 60e3, 0], [Date.now() + 3600e3, 55]];
+  const garminMock = http.createServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url.includes("personal-api-key/token")) return res.end(JSON.stringify({ access_token: "tok" }));
+    if (req.url.includes("dailySleepSummariesByDate")) return res.end(JSON.stringify([
+      { dailySleepDTO: { calendarDate: todayStr, sleepTimeSeconds: 8 * 3600 + 46 * 60,
+        sleepEndTimestampGMT: wakeTs, sleepScores: { overall: { value: 88 } } } }]));
+    if (req.url.includes("bodyBattery/reports/daily")) return res.end(JSON.stringify([
+      { date: todayStr, charged: 60, drained: 5, bodyBatteryValuesArray: serie }]));
+    return res.end(JSON.stringify([]));
+  });
+  await new Promise(r => garminMock.listen(0, "127.0.0.1", r));
+  const spawnChild = async () => {
+    const port = await freePort();
+    const child = spawn(process.execPath, ["server.js"], {
+      cwd: new URL("..", import.meta.url).pathname,
+      env: { ...process.env, PORT: String(port), INTERVALS_API_KEY: "test-api-key-not-real",
+        INTERVALS_ATHLETE_ID: "athlete-test", INTERVALS_BASE_URL: mock.url, INTERVALS_TIMEOUT_MS: "400",
+        MCP_AUTH_TOKEN: TOKEN, GARMIN_API_KEY: "garmin-test-key",
+        GARMIN_API_BASE: `http://127.0.0.1:${garminMock.address().port}` },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    const baseX = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return { child, baseX };
+  };
+  const briefingText = async (baseX) => {
+    let sid = null, rid = 0;
+    const rpc = async (method, params = {}) => {
+      const res = await fetch(`${baseX}/mcp/${TOKEN}`, { method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream",
+          ...(sid ? { "mcp-session-id": sid } : {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++rid, method, params }) });
+      sid = res.headers.get("mcp-session-id") || sid;
+      const text = await res.text();
+      const line = text.split("\n").find(l => l.startsWith("data:"));
+      return line ? JSON.parse(line.slice(5)) : JSON.parse(text);
+    };
+    await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {},
+      clientInfo: { name: "bb-test", version: "1.0.0" } });
+    await fetch(`${baseX}/mcp/${TOKEN}`, { method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "mcp-session-id": sid },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
+    const g = await rpc("tools/call", { name: "get_daily_briefing", arguments: {} });
+    return g.result.content.map(c => c.text || "").join("\n");
+  };
+  try {
+    // Sueño 8h46 ya sincronizado, última muestra un 0 placeholder y una
+    // futura: «ahora» es la última válida (82), al despertar también 82.
+    let { child, baseX } = await spawnChild();
+    try {
+      const d = await (await fetch(`${baseX}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+      assert.equal(d.garmin.body_battery_pct, 82, "el 0 placeholder no pisa la última muestra válida");
+      assert.equal(d.garmin.body_battery_wake_pct, 82, "al despertar, primera muestra válida tras el sueño");
+      assert.ok(d.garmin.body_battery_at, "hora de la muestra expuesta");
+      const bt = await briefingText(baseX);
+      assert.ok(bt.includes("Body Battery ahora: 82%"), `chat y app, misma cifra: ${bt.slice(0, 400)}`);
+      assert.ok(!bt.includes("Body Battery ahora: 0%"), "el chat nunca dice 0%");
+    } finally { child.kill(); }
+    // Sin ninguna muestra válida: null en la app (chip «— sin dato aún») y
+    // «sin dato aún» en el chat, nunca 0%.
+    serie = [[wakeTs - 7 * 3600e3, 0], [wakeTs + 24 * 60e3, 0]];
+    ({ child, baseX } = await spawnChild());
+    try {
+      const d = await (await fetch(`${baseX}/api/dashboard`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+      assert.equal(d.garmin.body_battery_pct, null, "sin muestra válida no hay 0%: hay null");
+      assert.equal(d.garmin.body_battery_wake_pct, null);
+      const bt = await briefingText(baseX);
+      assert.ok(bt.includes("Body Battery ahora: sin dato aún"), `sin dato honesto en el chat: ${bt.slice(0, 400)}`);
+      const page = await (await fetch(`${baseX}/app`)).text();
+      assert.ok(page.includes("sin dato aún") && page.includes("body_battery_pct>0"),
+        "el cliente muestra «— sin dato aún» y descarta un 0 cacheado");
+    } finally { child.kill(); }
+  } finally { garminMock.close(); }
 });
 
 test("v7.32/v7.50: predicciones en Hoy, sin molestias, natación en min/100m y formulario por deporte", async () => {
@@ -1778,7 +1861,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.80.0");
+  assert.equal(health.version, "7.80.1");
   mock.state.fail.length = 0;
 });
 
@@ -1961,7 +2044,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.80.0");
+    assert.equal(health.version, "7.80.1");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
