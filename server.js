@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.80.1";
+const VERSION    = "7.80.2";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -486,24 +486,34 @@ async function callIntervalsRaw(path, method = "GET", body = null, opts = {}) {
   }
 }
 
-// Deduplicación de lecturas idénticas a Intervals en vuelo. Si una lectura
+// Deduplicación de lecturas idénticas a Intervals en vuelo, solo dentro
+// de la misma generación de escritura (v7.80.2). Si una lectura
 // prioritaria se suma a otra idéntica ya encolada en baja prioridad, el
 // hueco en cola sube de prioridad en vez de esperar detrás del trabajo
-// pesado. Las escrituras invalidan insights sin cancelar lo que ya vuela:
-// borrar la deduplicación en vuelo solo lanzaba lecturas duplicadas.
+// pesado.
 const getCache = new Map(); // path -> {promise, queueRef}
 let insightsGeneration = 0;
-function invalidateReadCaches(path = "", body = null) {
+function invalidateReadCaches(path = "", body = null, opts = {}) {
   // Persistencia (perfil/chat/notas) y el snapshot [pred] no cambian
   // los insights: invalidarlos forzaba un recálculo tras cada guardado.
+  // El snapshot se marca explícitamente (opts.predSnapshot): detectarlo
+  // por «los comentarios contienen [pred]» era la causa raíz de que una
+  // molestia registrada hoy no apareciera en el panel — el comentario
+  // de hoy ya lleva la línea [pred] del día, así que TODO append de hoy
+  // (molestia del chat, app, formulario) se tomaba por snapshot y no
+  // invalidaba insights ni subía la generación (v7.80.2).
   if (isPersistencePath(path)) return;
-  if (/\/wellness\//.test(path) && String(body?.comments || "").includes("[pred]")) {
+  if (opts.predSnapshot) {
     for (const k of [...getResponseCache.keys()])
       if (/\/wellness(\?|$)/.test(k)) getResponseCache.delete(k);
     return;
   }
   insightsGeneration++;
   try { if (insightsCache) insightsCache.at = 0; } catch (_) {}
+  // Ninguna escritura (chat, app o herramienta externa) puede dejar el
+  // prefetch del chat sirviendo el estado anterior: briefing, molestias
+  // y actividades recientes se releen tras escribir.
+  try { chatPrefetchCache.clear(); } catch (_) {}
   // El snapshot diario de predicciones solo se invalida si cambia una
   // actividad o la configuración deportiva; eventos, notas y persistencia
   // no deben hacer que las cifras bailen unos segundos el mismo día.
@@ -529,11 +539,17 @@ function invalidateReadCaches(path = "", body = null) {
 async function callIntervals(path, method = "GET", body = null, opts = {}) {
   if (method !== "GET") {
     const out = await callIntervalsRaw(path, method, body, opts);
-    invalidateReadCaches(path, body);
+    invalidateReadCaches(path, body, opts);
     return out;
   }
+  // Generación de escritura al empezar la lectura: una lectura que
+  // empezó antes de una escritura nunca se comparte con quien pide
+  // después de ella ni repuebla la caché de respuestas con datos
+  // anteriores a la escritura (v7.80.2: era la vía por la que el panel
+  // podía seguir sin mostrar una molestia recién registrada).
+  const genAtStart = insightsGeneration;
   const hit = getCache.get(path);
-  if (hit?.promise) {
+  if (hit?.promise && hit.gen === genAtStart) {
     const wanted = PRIORITY[inferPriority(path, method, opts)] ?? 1;
     const waiter = hit.queueRef?.waiter;
     if (waiter && !waiter.settled && wanted < waiter.priority) {
@@ -550,16 +566,21 @@ async function callIntervals(path, method = "GET", body = null, opts = {}) {
   }
   const ttl = getCacheTtlMs(path);
   const copy = ttl ? getResponseCache.get(path) : null;
-  if (copy && !opts.fresh && Date.now() - copy.at < ttl) return cloneData(copy.data);
-  if (copy && (intervalsRateLimited() || budgetSoftReached()
+  // La copia solo vale si es de la generación actual: tras una escritura,
+  // servir la anterior como lectura actual esconde lo recién guardado.
+  // En enfriamiento se prefiere el error de límite (el panel sirve su
+  // copia etiquetada con hora) a disfrazar datos viejos de frescos.
+  if (copy && copy.gen === genAtStart && !opts.fresh && Date.now() - copy.at < ttl)
+    return cloneData(copy.data);
+  if (copy && copy.gen === genAtStart && (intervalsRateLimited() || budgetSoftReached()
       || quotaLow15() || quotaLowDaily()))
     return cloneData(copy.data);
   const queueRef = {};
   const promise = callIntervalsRaw(path, method, body, { ...opts, _queueRef: queueRef })
     .then(data => {
       if (getCache.get(path)?.promise === promise) getCache.delete(path);
-      if (ttl) {
-        getResponseCache.set(path, { at: Date.now(), data: cloneData(data) });
+      if (ttl && genAtStart === insightsGeneration) {
+        getResponseCache.set(path, { at: Date.now(), gen: genAtStart, data: cloneData(data) });
         if (getResponseCache.size > 300)
           getResponseCache.delete(getResponseCache.keys().next().value);
       }
@@ -567,12 +588,13 @@ async function callIntervals(path, method = "GET", body = null, opts = {}) {
     })
     .catch(err => {
       if (getCache.get(path)?.promise === promise) getCache.delete(path);
-      // En enfriamiento se sirve la copia aunque esté caducada.
-      if (copy && (err.rateLimited || intervalsRateLimited()))
+      // En enfriamiento se sirve la copia aunque esté caducada, pero
+      // nunca una anterior a la última escritura.
+      if (copy && copy.gen === genAtStart && (err.rateLimited || intervalsRateLimited()))
         return cloneData(copy.data);
       throw err;
     });
-  getCache.set(path, { promise, queueRef });
+  getCache.set(path, { promise, queueRef, gen: genAtStart });
   return promise;
 }
 // Plazo para trabajo auxiliar (Garmin, histórico en el chat): si no llega,
@@ -1098,6 +1120,45 @@ async function appendWellnessLines(date, lines) {
   });
 }
 const appendWellnessLine = (date, line) => appendWellnessLines(date, [line]);
+// Registro de molestia compartido por chat (log_pain), app (/api/pain) y
+// formulario post-entreno: UNA sola vía serializada con el resto de
+// escrituras wellness. Antes log_pain leía y escribía fuera del cerrojo:
+// un append simultáneo (snapshot [pred], formulario, otra molestia)
+// podía pisar su línea al guardar el comentario completo, y el chat
+// confirmaba algo que ya no estaba en el panel. Duplicado solo si el
+// ÚLTIMO registro de esa zona ese día ya es este valor (3 → 0 → 3 debe
+// dejar el nuevo 3 como último, no perderse por existir antes).
+// Devuelve verified solo si la línea exacta se lee de vuelta dentro del
+// mismo cerrojo, desde la misma fuente que muestra el panel.
+async function appendPainRecord(date, record) {
+  return withWellnessLock(async () => {
+    const readDay = async () => toArray(await callIntervals(
+      `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: date, newest: date })}`),
+      "wellness")[0] || {};
+    const existing = await readDay();
+    const current = existing.comments || existing.notes || "";
+    const line = painLine(record);
+    const prev = parsePainRecords([{ id: date, comments: current }])
+      .filter(r => r.zone === painGroupKey(record.zone));
+    const lastPrev = prev[prev.length - 1];
+    const duplicate = !!(lastPrev && lastPrev.intensity === Number(record.intensity)
+      && (lastPrev.moment || null) === (record.moment || null));
+    if (!duplicate) {
+      const comments = current ? `${current.replace(/\s+$/, "")}\n${line}` : line;
+      await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT",
+        { id: date, comments });
+    }
+    const back = await readDay();
+    const backText = back.comments || back.notes || "";
+    const saved = parsePainRecords([{ id: date, comments: backText }])
+      .filter(r => r.zone === painGroupKey(record.zone));
+    const lastSaved = saved[saved.length - 1];
+    const verified = !!lastSaved && lastSaved.intensity === Number(record.intensity)
+      && (lastSaved.moment || null) === (record.moment || null)
+      && backText.split("\n").some(l => l.trim() === line || duplicate);
+    return { duplicate, verified, line };
+  });
+}
 // Sustituye la primera línea del comentario que casa con el patrón (o la
 // añade si no existe), sin tocar el resto. Para editar el [review] de una
 // actividad sin apilar líneas.
@@ -1136,7 +1197,7 @@ async function upsertPredSnapshot(date, snap) {
       next = [...lines.filter(l => l.trim()), snap];
     }
     await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${date}`, "PUT",
-      { id: date, comments: next.join("\n") });
+      { id: date, comments: next.join("\n") }, { predSnapshot: true });
     return { duplicate: false, added: 1 };
   });
 }
@@ -2322,6 +2383,9 @@ function canonicalZone(z) {
     isquiotibial: "isquiotibiales", isquios: "isquiotibiales",
     cuadricep: "cuadriceps", gluteos: "gluteo",
     zona_lumbar: "espalda_baja", lumbar: "espalda_baja",
+    soleos: "soleo", peroneos: "peroneo", aductores: "aductor",
+    rotula: "tendon_rotuliano", cintilla: "cintilla_iliotibial",
+    fascia: "fascia_plantar", trapecios: "trapecio", dorsales: "dorsal",
   }[base] || base;
   return alias + side;
 }
@@ -4055,36 +4119,17 @@ function createServer() {
         const d = date || today();
         const zNorm = canonicalZone(zone);
         if (zNorm.length < 2) return { content: [{ type: "text", text: "❌ Zona no válida: usa una zona corporal genérica o texto libre acotado." }] };
-        const line = painLine({ zone: zNorm, intensity, moment, note });
-        // Leer antes de escribir: append sobre el comentario existente, sin borrar nada
-        const existing = toArray(await callIntervals(
-          `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: d, newest: d })}`), "wellness")[0] || {};
-        const current = existing.comments || existing.notes || "";
-        // Duplicado solo si el último registro de esa zona ese día ya es
-        // este mismo valor: si entre medias hubo otro (3 → 0 → 3), el
-        // nuevo 3 debe quedar como último, no perderse por existir antes.
-        const prevRecords = parsePainRecords([{ id: d, comments: current }])
-          .filter(r => r.zone === painGroupKey(zNorm));
-        const lastPrev = prevRecords[prevRecords.length - 1];
-        if (lastPrev && lastPrev.intensity === Number(intensity)
-            && (lastPrev.moment || null) === (moment || null))
-          return { content: [{ type: "text", text: `ℹ️ Ese registro ya era el último de ${d}, no se duplica:\n   ${line}` }] };
-        const comments = current ? `${current.replace(/\s+$/, "")}\n${line}` : line;
-        await callIntervals(`/athlete/${ATHLETE_ID}/wellness/${d}`, "PUT", { id: d, comments });
-        // Lectura de vuelta (1 GET, solo en escritura): ✅ solo si el
-        // registro se lee en el wellness del día, que es lo que el panel
-        // de la app muestra. Sin verificar, no se da por hecho.
-        const back = toArray(await callIntervals(
-          `/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: d, newest: d })}`), "wellness")[0] || {};
-        const saved = parsePainRecords([back])
-          .filter(r => r.zone === painGroupKey(zNorm));
-        const lastSaved = saved[saved.length - 1];
-        if (!lastSaved || lastSaved.intensity !== Number(intensity))
+        const { duplicate, verified, line } = await appendPainRecord(d,
+          { zone: zNorm, intensity, moment, note });
+        if (!verified)
           return { content: [{ type: "text", text:
             `❌ log_pain: la escritura de ${zNorm} ${intensity}/10 del ${d} no se verificó al leer de vuelta; no des por registrado el cambio y dilo así.` }] };
+        if (duplicate)
+          return { content: [{ type: "text", text:
+            `ℹ️ Ese registro ya era el último de ${d} y se ha verificado en el panel, no se duplica:\n   ${line}` }] };
         return { content: [{ type: "text", text:
           `✅ Molestia registrada y verificada ${d}: ${zNorm} ${intensity}/10${moment ? ` (${moment})` : ""}${note ? ` — ${sanitizeNote(note)}` : ""}\n` +
-          `   Guardado en el registro de molestias de la app (append, sin borrar lo anterior) y leído de vuelta. Seguimiento con get_injury_risk.` }] };
+          `   Guardado en el registro de molestias de la app y leído de vuelta desde la misma fuente que muestra el panel. Seguimiento con get_injury_risk.` }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ log_pain: ${err.message}` }] };
       }
@@ -5924,13 +5969,16 @@ app.get("/manifest.json", requireApp, (_, res) => res.json({ name: "Mi entrenami
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }] }));
 app.get("/icon.svg", (_, res) => { res.type("image/svg+xml").send(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#0b1119"/><polyline points="8,62 30,62 40,34 52,76 62,50 92,50" fill="none" stroke="#41c77d" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>'); });
+// Caché del shell versionada con la versión del servidor: al desplegar,
+// el service worker cambia, borra la caché anterior y el móvil no se
+// queda ejecutando un dashboard viejo con lógica de refresco antigua.
 const SERVICE_WORKER_JS = `
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
   // Fuera cachés de versiones anteriores: la app no debe quedarse en una
   // versión vieja tras desplegar.
   const keys = await caches.keys();
-  await Promise.all(keys.filter(k => k !== 'app-shell-v1').map(k => caches.delete(k)));
+  await Promise.all(keys.filter(k => k !== 'app-shell-${VERSION}').map(k => caches.delete(k)));
   await clients.claim();
 })()));
 self.addEventListener('fetch', e => {
@@ -5939,7 +5987,7 @@ self.addEventListener('fetch', e => {
     try {
       const r = await fetch(e.request);
       if (r.ok && e.request.method === 'GET') {
-        const c = await caches.open('app-shell-v1');
+        const c = await caches.open('app-shell-${VERSION}');
         c.put(e.request, r.clone());
       }
       return r;
@@ -6324,7 +6372,9 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     if (edit) await replaceWellnessLine(date, new RegExp(`^\\[review\\] activity=${id}\\b`), reviewLine);
     else await appendWellnessLine(date, reviewLine);
     if (b.pain_zone && Number(b.pain_intensity) > 0)
-      await appendWellnessLine(date, painLine({ zone: b.pain_zone, intensity: Math.min(10, Number(b.pain_intensity)), moment: "despues", note: b.pain_note || "" }));
+      await appendPainRecord(date, { zone: b.pain_zone,
+        intensity: Math.min(10, Number(b.pain_intensity)), moment: "despues",
+        note: b.pain_note || "" });
     if (carbsTotal != null && carbsTotal > 0)
       await appendWellnessLine(date, fuelLine({ carbs_g: carbsTotal, gels, gel_carbs_g: gelCarbs, salt_tablets: salt,
         fluids_ml: b.fluids_ml || null, sodium_mg: b.sodium_mg || null, gi_issues: b.gi_issues ?? null, activity_id: id,
@@ -6375,8 +6425,10 @@ app.post("/api/pain", requireApp, requireAuth, async (req, res) => {
   try {
     const v = validatePainInput(req.body || {});
     if (v.error) return res.status(400).json({ error: v.error });
-    const { duplicate } = await appendWellnessLine(v.date, painLine(v));
-    res.json({ ok: true, date: v.date, zone: v.zone, intensity: v.intensity, moment: v.moment, duplicate });
+    const { duplicate, verified } = await appendPainRecord(v.date, v);
+    if (!verified) return res.status(502).json({
+      error: "La molestia no se verificó al leerla de vuelta; no se da por guardada." });
+    res.json({ ok: true, date: v.date, zone: v.zone, intensity: v.intensity, moment: v.moment, duplicate, verified });
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 app.put("/api/pain", requireApp, requireAuth, async (req, res) => {
@@ -6801,17 +6853,17 @@ app.post("/api/profile/import", requireApp, requireAuth, async (req, res) => {
 // Caché de insights: el cálculo (mejores esfuerzos de 60 actividades) es
 // pesado con la caché fría tras cada despliegue. Se sirve el último resultado
 // al instante y se refresca en segundo plano; en frío se espera con límite.
-let insightsCache = { at: 0, data: null, promise: null };
+let insightsCache = { at: 0, dataAt: 0, data: null, promise: null, promiseGen: null };
 async function computeInsights() {
     const d = today();
     const acts = await listActivities(addDays(d, -252), d, { priority: "low" });
-    let eventsOk = true;
+    let eventsOk = true, wellnessOk = true;
     const [be, cfg, eData, wData] = await Promise.all([
       computeBestEfforts(180, 60, acts), getRunConfig().catch(() => null),
       callIntervals(`/athlete/${ATHLETE_ID}/events?${new URLSearchParams({ oldest: addDays(d, -56), newest: d })}`,
         "GET", null, { priority: "low" }).catch(() => { eventsOk = false; return []; }),
       callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams({ oldest: addDays(d, -180), newest: d })}`,
-        "GET", null, { priority: "low" }).catch(() => []),
+        "GET", null, { priority: "low" }).catch(() => { wellnessOk = false; return []; }),
     ]);
     const entries = Object.entries(be.best).map(([m, b]) => ({ m: Number(m), t: b.t, date: b.date,
       activity_id: b.a?.id ?? null, activity_name: b.a?.name || b.a?.type || null })).sort((a, b) => a.m - b.m);
@@ -6863,6 +6915,10 @@ async function computeInsights() {
     else if (!history.some(h => h.date === d)) history.push(todayPoint);
     return {
       date: d,
+      // Si wellness no se pudo leer, el panel de molestias saldría vacío
+      // sin ser verdad: se marca parcial y la caché no lo sirve como
+      // fresco (v7.80.2); la app lo etiqueta como copia y reintenta.
+      ...(wellnessOk ? {} : { partial: ["wellness"] }),
       vo2max, vo2_source: garminVo2 ? "Garmin" : "estimado",
       vo2_date: garminVo2Entry?.id ?? null, vo2_history: toArray(wData, "wellness").filter(w => w.vo2max > 0).map(w => ({ date: w.id, vo2: w.vo2max })), history: history.sort((a, b) => a.date.localeCompare(b.date)),
       predictions: preds,
@@ -6920,37 +6976,48 @@ async function computeInsights() {
 app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
   const TTL = 10 * 60 * 1000;
   const refresh = async () => {
-    // Si el cálculo en vuelo empezó antes de una escritura (p. ej. una
-    // molestia registrada en el chat), su resultado es anterior a ella:
-    // se espera a que acabe y se recalcula, nunca se sirve como fresco.
-    // Antes se devolvía esa copia vieja y el panel no mostraba lo nuevo.
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Un cálculo que empezó antes de una escritura (p. ej. una molestia
+    // registrada en el chat) es anterior a ella: se espera a que acabe
+    // y se recalcula, nunca se sirve como fresco. La generación que
+    // manda es la del cálculo en vuelo, no la del momento de pedirlo:
+    // pedir el panel DESPUÉS de escribir sumándose a un cálculo de
+    // antes devolvía la copia vieja sin etiquetar (v7.80.2).
+    for (let attempt = 0; attempt < 4; attempt++) {
       if (!insightsCache.promise) {
         const gen = insightsGeneration;
+        insightsCache.promiseGen = gen;
         insightsCache.promise = computeInsights()
           .then(data => {
-            insightsCache = { at: gen === insightsGeneration ? Date.now() : 0,
-              data, promise: null };
+            const fresh = gen === insightsGeneration && !data.partial;
+            insightsCache = { at: fresh ? Date.now() : 0, dataAt: Date.now(),
+              data, promise: null, promiseGen: null };
             return data;
           })
-          .catch(err => { insightsCache.promise = null; throw err; });
+          .catch(err => { insightsCache.promise = null; insightsCache.promiseGen = null; throw err; });
       }
-      const genAtStart = insightsGeneration;
+      const promiseGen = insightsCache.promiseGen;
       const data = await insightsCache.promise;
-      if (insightsCache.at !== 0 || genAtStart === insightsGeneration) return data;
+      if (promiseGen === insightsGeneration) return data;
+      // Hubo una escritura durante el cálculo: recalcular ya.
     }
     return insightsCache.data;
   };
+  // stale_at solo cuando lo servido NO es el cálculo fresco de la
+  // generación actual, y lleva la hora de ese cálculo: la app lo
+  // etiqueta «copia de las HH:MM» y reintenta, nunca como actual.
   const send = (data) => res.json({ ...data,
     ...limitedFields(),
-    stale_at: insightsCache.at ? new Date(insightsCache.at).toISOString() : null });
+    computed_at: insightsCache.dataAt ? new Date(insightsCache.dataAt).toISOString() : null,
+    stale_at: insightsCache.at ? null
+      : (insightsCache.dataAt ? new Date(insightsCache.dataAt).toISOString() : null) });
   try {
     if (insightsCache.data) {
       // En enfriamiento no se recalcula: sin streams el resultado sería
-      // peor que la copia guardada. Se sirve la copia con aviso.
+      // peor que la copia guardada. Se sirve la copia con su hora.
       if (intervalsRateLimited()) return send(insightsCache.data);
       if (insightsCache.at === 0) {
-        // Invalidado por una escritura: dato fresco con plazo o copia.
+        // Invalidado por una escritura: dato fresco con plazo o copia
+        // etiquetada con la hora de su cálculo.
         try {
           const data = await Promise.race([refresh(), new Promise((_, reject) =>
             setTimeout(() => reject(new Error("timeout")), 12000))]);
@@ -7150,47 +7217,83 @@ const PAIN_REPORT_ZONES = [
   [/\btibial(?: anterior)?(?: (izquierdo|izquierda|derecho|derecha))?\b/, "tibial_anterior"],
   [/\bespinilla(?: (izquierda|derecha))?\b/, "tibial_anterior"],
   [/\b(?:tendon de |tendon )?aquiles\b/, "aquiles"],
-  [/\b(?:fascitis plantar|fascia plantar|planta del pie)\b/, "fascia_plantar"],
+  [/\b(?:fascitis plantar|fascia plantar|planta del pie|fascia)\b/, "fascia_plantar"],
   [/\b(?:gemelos?|pantorrilla)\b/, "pantorrilla"],
+  [/\bsoleos?\b/, "soleo"], [/\bperoneos?\b/, "peroneo"],
   [/\b(?:isquiotibiales?|isquios)\b/, "isquiotibiales"],
   [/\bcuadriceps\b/, "cuadriceps"],
+  [/\baductores?\b/, "aductor"], [/\bpiramidal\b/, "piramidal"],
   [/\bgluteos?\b/, "gluteo"],
-  [/\b(?:espalda baja|zona lumbar|lumbar)\b/, "espalda_baja"],
+  [/\b(?:espalda baja|zona lumbar|lumbar|sacro)\b/, "espalda_baja"],
   [/\bespalda alta\b/, "espalda_alta"],
-  [/\brodilla\b/, "rodilla"], [/\btobillo\b/, "tobillo"],
-  [/\btalon\b/, "talon"], [/\bpie\b/, "pie"],
-  [/\bmuslo\b/, "muslo"], [/\bcadera\b/, "cadera"],
-  [/\bhombro\b/, "hombro"], [/\bbrazo\b/, "brazo"],
+  [/\b(?:tendon rotuliano|rotula)\b/, "tendon_rotuliano"],
+  [/\b(?:cintilla iliotibial|cintilla)\b/, "cintilla_iliotibial"],
+  [/\bmetatarso\b/, "metatarso"],
+  [/\brodilla(?: (izquierda|derecha))?\b/, "rodilla"],
+  [/\btobillo(?: (izquierdo|derecho))?\b/, "tobillo"],
+  [/\btalon(?: (izquierdo|derecho))?\b/, "talon"],
+  [/\bpie(?: (izquierdo|derecho))?\b/, "pie"],
+  [/\bmuslo\b/, "muslo"], [/\bcadera\b/, "cadera"], [/\bingle\b/, "ingle"],
+  [/\bhombro\b/, "hombro"], [/\bbrazo\b/, "brazo"], [/\bantebrazo\b/, "antebrazo"],
+  [/\bcodo\b/, "codo"], [/\bmuneca\b/, "muneca"],
+  [/\btrapecios?\b/, "trapecio"], [/\bdorsales?\b/, "dorsal"],
   [/\bpecho\b/, "pecho"], [/\babdomen\b/, "abdomen"],
   [/\bcuello\b/, "cuello"], [/\bcabeza\b/, "cabeza"],
 ];
-function parsePainReport(message) {
+// Una o varias molestias contadas («pie derecho 4/10 y tibial 3/10»):
+// cada intensidad se empareja con la zona conocida más cercana que la
+// precede (o la que sigue si no hay ninguna antes). Antes, dos zonas o
+// dos intensidades anulaban la captura y el registro dependía del
+// modelo, que podía decir «anotado» sin haber escrito nada (v7.80.2).
+function parsePainReports(message) {
   const m = normalizeChatText(message);
-  const intensities = [...m.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:\/|de|sobre)\s*10\b/g)]
-    .map(x => Number(x[1].replace(",", ".")))
-    .filter(v => v >= 0 && v <= 10);
-  if (intensities.length !== 1) return null;
-  if (!/\b(tengo|me duele|duele|molestia|dolor|esta en|lo tengo|la tengo|noto|siento|hoy|ayer)\b/.test(m))
-    return null;
   if (/\b(si tuviera|si me doliera|que significa|es normal|deberia preocuparme)\b/.test(m))
-    return null;
-  const zones = [];
-  for (const [re, zone] of PAIN_REPORT_ZONES) {
-    const hit = m.match(re);
-    if (hit) zones.push(hit[1] ? `${zone}_${hit[1].startsWith("izq") ? "izquierdo" : "derecho"}` : zone);
+    return [];
+  const intensities = [...m.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:\/|de|sobre)\s*10\b/g)]
+    .map(x => ({ value: Number(x[1].replace(",", ".")), index: x.index }))
+    .filter(x => x.value >= 0 && x.value <= 10);
+  if (!intensities.length) {
+    const alt = m.match(/\bintensidad\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\b/);
+    if (alt && Number(alt[1].replace(",", ".")) <= 10)
+      intensities.push({ value: Number(alt[1].replace(",", ".")), index: alt.index });
   }
-  const unique = [...new Set(zones.map(z => painGroupKey(z)))];
-  if (unique.length !== 1) return null;
+  if (!intensities.length) return [];
+  if (!/\b(tengo|me duele|duele|molestia|molesta|dolor|esta en|esta a|sigue|continua|lo tengo|la tengo|noto|siento|hoy|ayer|anteayer|anoche|al levantarme|despues|durante)\b/.test(m))
+    return [];
+  const zoneHits = [];
+  for (const [re, zone] of PAIN_REPORT_ZONES) {
+    const g = new RegExp(re.source, "g");
+    let hit;
+    while ((hit = g.exec(m))) {
+      const side = hit[1] ? (hit[1].startsWith("izq") ? "izquierdo" : "derecho") : null;
+      zoneHits.push({ zone: side ? `${zone}_${side}` : zone, index: hit.index,
+        end: hit.index + hit[0].length });
+    }
+  }
+  if (!zoneHits.length) return [];
+  zoneHits.sort((a, b) => a.index - b.index);
   const date = /\banteayer\b/.test(m) ? addDays(today(), -2)
-    : /\bayer\b/.test(m) ? addDays(today(), -1) : today();
+    : /\b(ayer|anoche)\b/.test(m) ? addDays(today(), -1) : today();
   const moment = /\b(al levantarme|al despertarme|esta manana|por la manana)\b/.test(m) ? "al_levantarse"
     : /\b(durante|corriendo|entrenando)\b/.test(m) ? "durante"
     : /\b(despues|tras el entreno|al terminar)\b/.test(m) ? "despues"
     : /\ben reposo\b/.test(m) ? "en_reposo"
-    : /\b(esta noche|por la noche)\b/.test(m) ? "noche" : undefined;
-  return { date, zone: zones[0], intensity: intensities[0],
-    ...(moment ? { moment } : {}), note: "Contado en el chat" };
+    : /\b(esta noche|por la noche|anoche)\b/.test(m) ? "noche" : undefined;
+  const reports = [], seen = new Set();
+  for (const inten of intensities) {
+    const before = zoneHits.filter(z => z.end <= inten.index + 1);
+    const hit = before.length ? before[before.length - 1]
+      : zoneHits.find(z => z.index >= inten.index);
+    if (!hit) continue;
+    const key = `${painGroupKey(hit.zone)}|${inten.value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    reports.push({ date, zone: hit.zone, intensity: inten.value,
+      ...(moment ? { moment } : {}), note: "Contado en el chat" });
+  }
+  return reports;
 }
+const parsePainReport = (message) => parsePainReports(message)[0] || null;
 function chatPrefetchIntent(message) {
   const m = normalizeChatText(message).trim();
   const intent = chatMessageIntent(message);
@@ -7209,12 +7312,13 @@ function chatPrefetchIntent(message) {
   }
   // Registro determinista de la molestia contada, antes de leer el
   // panel: así el get_injury_risk inyectado ya la incluye.
-  const painReport = parsePainReport(message);
-  if (painReport) intents.push({ name: "log_pain", input: painReport });
+  const painReports = parsePainReports(message);
+  for (const painReport of painReports)
+    intents.push({ name: "log_pain", input: painReport });
   if (intent.briefing) intents.push({ name: "get_daily_briefing", input: {} });
   if (intent.session && !intent.briefing)
     intents.push({ name: "get_activities", input: { limit: 7 } });
-  if (intent.injury || painReport) intents.push({ name: "get_injury_risk", input: {} });
+  if (intent.injury || painReports.length) intents.push({ name: "get_injury_risk", input: {} });
   return intents;
 }
 async function chatPrefetch(message) {
@@ -7226,6 +7330,7 @@ async function chatPrefetch(message) {
       out.push({ ...intent, text: hit.text, cached: true, at: hit.at });
       continue;
     }
+    const genAtFetch = insightsGeneration;
     let text;
     if (intent.distances?.length) {
       const parts = [];
@@ -7236,7 +7341,11 @@ async function chatPrefetch(message) {
       text = await runChatTool(intent.name, intent.input);
     }
     const at = Date.now();
-    if (intent.name !== "log_pain" && chatToolOk(text)) chatPrefetchCache.set(key, { at, text });
+    // Si hubo una escritura mientras se leía, el resultado es anterior a
+    // ella: se inyecta en este turno pero no se cachea para el siguiente.
+    if (intent.name !== "log_pain" && chatToolOk(text)
+        && genAtFetch === insightsGeneration)
+      chatPrefetchCache.set(key, { at, text });
     if (intent.name === "log_pain" && chatToolOk(text)) chatPrefetchCache.clear();
     out.push({ ...intent, text, cached: false, at });
   }
@@ -7270,7 +7379,14 @@ function chatReplyViolations(reply, turnTools, userMessage) {
   const violations = [];
   const text = String(reply || "");
   const okTools = turnTools.filter(t => t.ok);
-  const writeClaim = /\b(he|ya he|lo he|la he|queda|quedo|esta|está)\s+(creado|borrado|eliminado|actualizado|registrado|guardado|movido|anadido|añadido|programado)\b|\bevento (creado|borrado|eliminado|actualizado)\b|\bregistro (guardado|creado)\b/i;
+  // «Anotado» y «registrada» también son afirmaciones de escritura: la
+  // guarda anterior no las veía y el chat podía decir «ya lo he
+  // anotado» sin haber escrito nada (v7.80.2).
+  const participle = "(?:creado|creada|borrado|borrada|eliminado|eliminada|actualizado|actualizada|registrado|registrada|guardado|guardada|movido|movida|anadido|anadida|programado|programada|anotado|anotada|apuntado|apuntada)";
+  const writeClaim = new RegExp(
+    `\\b(?:he|ya he|lo he|la he|queda|quedo|esta|lo dejo|la dejo|dejo)\\s+${participle}\\b`
+    + `|^\\s*(?:anotado|anotada|apuntado|apuntada|registrado|registrada|guardado|guardada)\\b`
+    + `|\\b(?:evento|registro|molestia)\\s+${participle}\\b`, "i");
   if (writeClaim.test(normalizeChatText(text)) || writeClaim.test(text)) {
     if (!okTools.some(t => CHAT_WRITE_TOOLS.has(t.name)))
       violations.push("afirmas una escritura hecha sin resultado correcto de una herramienta de escritura en este turno");
@@ -7293,9 +7409,18 @@ function chatReplyViolations(reply, turnTools, userMessage) {
         .test(normalizeChatText(userMessage || ""))
       && !okTools.some(t => CHAT_WRITE_TOOLS.has(t.name)))
     violations.push("el atleta ha pedido guardar/registrar algo y no consta ninguna escritura correcta en este turno: guárdalo ahora donde toque (perfil, registro de molestias, diario, calendario) con la herramienta correspondiente y confirma solo con su resultado verificado, o di que no se pudo guardar");
-  if (parsePainReport(userMessage)
-      && !okTools.some(t => t.name === "log_pain"))
+  const painReports = parsePainReports(userMessage);
+  const painLogged = okTools.filter(t => t.name === "log_pain").length;
+  if (painReports.length && painLogged < painReports.length)
     violations.push("el atleta ha contado una molestia con intensidad y no consta registrada con log_pain en este turno: regístrala ahora con la zona e intensidad que ha dado y confirma solo con el resultado verificado, o di que no se pudo registrar");
+  // Molestia con intensidad aunque la zona se escapara a la captura
+  // determinista: afirmar «anotado» sin log_pain verificado no vale,
+  // aunque otra herramienta de escritura sí corriera.
+  const painMention = /\b(molestia|molesta|dolor|duele|lesion)\b/.test(normalizeChatText(userMessage || ""))
+    && /\b\d+(?:[.,]\d+)?\s*(?:\/|de|sobre)\s*10\b/.test(normalizeChatText(userMessage || ""));
+  if (painMention && !painLogged
+      && (writeClaim.test(normalizeChatText(text)) || writeClaim.test(text)))
+    violations.push("afirmas que la molestia queda anotada sin log_pain verificado en este turno: regístrala con log_pain o di que no consta guardada");
   const intent = chatMessageIntent(userMessage);
   const predictionTable = /\bprediccion/i.test(normalizeChatText(text))
     && /\b\d{1,2}:\d{2}(:\d{2})?\b/.test(text);
@@ -7792,6 +7917,15 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
         // interna (no se guarda en el historial) y el modelo reescribe
         // o consulta de verdad; máximo dos.
         const violations = chatReplyViolations(reply, turnTools, message);
+        if (violations.length && corrections >= 2) {
+          // Tras dos correcciones sigue afirmando una escritura sin
+          // respaldo verificado: esa respuesta no se entrega tal cual.
+          // Se dice que no consta guardado, nunca «anotado» sin prueba.
+          const writeViolation = violations.some(v =>
+            /escritura|registrada con log_pain|guardar\/registrar|anotada sin log_pain/.test(v));
+          if (writeViolation)
+            reply = "No he podido verificar que quedara guardado en la app, así que no lo doy por anotado. Repítemelo y lo registro de nuevo, o míralo en el panel de molestias de Gráficas.";
+        }
         if (violations.length && corrections < 2 && !spendView(state).paused) {
           corrections++;
           messages.push({ role: "assistant", content: blocks.length ? blocks : reply });
@@ -7807,6 +7941,17 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
       const results = [];
       for (const tu of toolUses) {
         toolsUsed.push(tu.name);
+        // La fecha que manda es la que dice el atleta («hoy», «ayer»):
+        // si el modelo pasa otra a log_pain, el registro caería en otro
+        // día y el panel de hoy no lo mostraría.
+        if (tu.name === "log_pain" && tu.input && typeof tu.input === "object") {
+          const mNorm = normalizeChatText(message);
+          const saidDate = /\banteayer\b/.test(mNorm) ? addDays(today(), -2)
+            : /\b(ayer|anoche)\b/.test(mNorm) ? addDays(today(), -1)
+            : /\bhoy\b/.test(mNorm) ? today() : null;
+          if (saidDate && tu.input.date && tu.input.date !== saidDate)
+            tu.input = { ...tu.input, date: saidDate };
+        }
         let content = await runChatTool(tu.name, tu.input);
         turnTools.push({ name: tu.name, ok: chatToolOk(content), text: content });
         if (CHAT_WRITE_TOOLS.has(tu.name) && chatToolOk(content)) {
@@ -7831,7 +7976,11 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
     try { await maybeSummarize(state, conv, model); } catch (_) { /* el resumen no bloquea */ }
     await saveChatState(state);
     res.json({ conversation_id: conv.id, title: conv.title, reply,
-      tools_used: [...new Set(toolsUsed)], spend: spendView(state), model });
+      tools_used: [...new Set(toolsUsed)],
+      // Escritura verificada en este turno: la app refresca el panel al
+      // instante solo si de verdad se escribió algo.
+      wrote: turnTools.some(t => t.ok && CHAT_WRITE_TOOLS.has(t.name)),
+      spend: spendView(state), model });
   } catch (err) {
     res.status(err.status === 401 ? 502 : 502).json({ error: err.message });
   }
