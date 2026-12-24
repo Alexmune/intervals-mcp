@@ -1395,7 +1395,7 @@ async function api(path,timeoutMs=15000){
 // Caché-primero (v7.67.0): cada copia del dispositivo lleva su hora; al
 // abrir se pinta al instante y el refresco de siempre llega detrás sin
 // vaciar tarjetas. Copias antiguas sin hora se aceptan tal cual.
-function cacheSave(key,data){try{localStorage.setItem(key,JSON.stringify({saved_at:Date.now(),data}))}catch(e){}}
+function cacheSave(key,data,at){try{localStorage.setItem(key,JSON.stringify({saved_at:at||Date.now(),data}))}catch(e){}}
 function cacheRead(key){
  try{const raw=localStorage.getItem(key);if(!raw)return null;
   const parsed=JSON.parse(raw);
@@ -1437,7 +1437,9 @@ async function load(){
  ensureTab(document.body.dataset.view||'hoy');
  try{
   const d=await api('/api/dashboard',18000);
-  cacheSave('dash_cache',d);renderDashboard(d);if(!d.rate_limited)hideCacheNote();
+  cacheSave('dash_cache',d,d.stale_at?Date.parse(d.stale_at):null);renderDashboard(d);
+  if(d.stale_at)showCacheNote(Date.parse(d.stale_at));
+  else if(!d.rate_limited)hideCacheNote();
   if(d.rate_limited)scheduleRetry('dash',load,{retryAfterMs:d.retry_after_ms});
  }catch(e){
   if(e.status===401){localStorage.removeItem('panel_token');$('login').hidden=false;$('lerr').textContent='Token no válido.';return}
@@ -2328,7 +2330,7 @@ function renderInsights(d){d=d||{};d.predictions=d.predictions||[];d.best_effort
   safeCard($('adherence'),()=>renderAdherence(d.adherence));
   safeCard($('sleepDebt'),()=>renderSleepDebt(d.sleep_debt));
 }
-let insightsLoading=false,insightsQueued=false;
+let insightsLoading=false,insightsQueued=false,insightsLastFetch=0;
 async function loadInsights(){
  // Si ya hay una carga en vuelo (p. ej. la de abrir la app) y llega otra
  // petición tras escribir en el chat, no se descarta: se repite al acabar,
@@ -2340,7 +2342,15 @@ async function loadInsights(){
  if(cached?.data){try{renderInsights(cached.data);rendered=true;showCacheNote(cached.at)}catch(e){}}
  try{
   const d=await api('/api/insights',14000);
-  cacheSave('insights_cache',d);renderInsights(d);if(!d.rate_limited)hideCacheNote();
+  insightsLastFetch=Date.now();
+  cacheSave('insights_cache',d,d.stale_at?Date.parse(d.stale_at):null);
+  renderInsights(d);
+  // Copia anterior a la última escritura (refresco en curso o fallido):
+  // se etiqueta con su hora y se reintenta, nunca se presenta como
+  // actual ni se queda así hasta recargar a mano.
+  if(d.stale_at){showCacheNote(Date.parse(d.stale_at));
+   if(!d.rate_limited)scheduleRetry('insights',loadInsights,{});}
+  else{hideCacheNote();clearRetry('insights');}
   if(d.rate_limited)scheduleRetry('insights',loadInsights,{retryAfterMs:d.retry_after_ms});
  }catch(e){
   const wait=scheduleRetry('insights',loadInsights,e);
@@ -2643,8 +2653,17 @@ $('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
 const tabLoaded={};
 function ensureTab(v){
  // Carga progresiva: cada pestaña pide sus datos al abrirla, no todas a la
- // vez compitiendo al arrancar (causa de la lentitud general).
- if(tabLoaded[v])return;
+ // vez compitiendo al arrancar (causa de la lentitud general). Al volver
+ // a Hoy/Gráficas/Perfil se revalida insights si la última lectura no es
+ // de hace un momento: lo registrado en el chat (o fuera) se ve al abrir
+ // la pestaña sin cerrar ni recargar la app. El servidor sirve su caché
+ // si está fresca, así que revalidar no gasta cuota de Intervals.
+ if(tabLoaded[v]){
+  if((v==='hoy'||v==='graficas'||v==='perfil')
+     &&localStorage.getItem('panel_token')
+     &&Date.now()-insightsLastFetch>15000)loadInsights();
+  return;
+ }
  if(!localStorage.getItem('panel_token'))return;
  tabLoaded[v]=true;
  if(v==='hoy'||v==='graficas'||v==='perfil')loadInsights();
@@ -2679,6 +2698,13 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.data
 function openHashView(){const v=(location.hash||'').replace('#','');
  if(['hoy','graficas','entrenos','calendario','chat','perfil'].includes(v))showView(v)}
 addEventListener('hashchange',openHashView);
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState!=='visible')return;
+ const v=document.body.dataset.view;
+ if((v==='hoy'||v==='graficas'||v==='perfil')
+    &&localStorage.getItem('panel_token')
+    &&Date.now()-insightsLastFetch>15000)loadInsights();
+});
 
 // Auditoría de solapes en navegador real: ejecuta auditOverlaps() en la
 // consola (ideal a ~390px de ancho, en cada pestaña y en el detalle).
@@ -3234,7 +3260,7 @@ async function sendChat(){
   // se refresca en segundo plano: al volver a Hoy/Gráficas ya está lo
   // nuevo sin recargar a mano (antes cada pestaña solo cargaba una vez).
   const writeTools=['log_pain','update_pain_record','delete_pain_record','log_fueling','create_events','update_event','delete_event','update_activity','update_wellness','update_sport_settings','update_app_profile','update_race_prep_notes'];
-  if((r.tools_used||[]).some(t=>writeTools.includes(t))){
+  if(r.wrote||(r.tools_used||[]).some(t=>writeTools.includes(t))){
    tabLoaded.hoy=false;tabLoaded.graficas=false;tabLoaded.perfil=false;tabLoaded.calendario=false;
    loadInsights();load();
   }
@@ -3544,6 +3570,15 @@ addEventListener('touchstart',e=>{ptrY=scrollY===0?e.touches[0].clientY:null},{p
 addEventListener('touchend',e=>{if(ptrY!=null&&e.changedTouches[0].clientY-ptrY>90)load();ptrY=null},{passive:true});
 // PWA instalable: service worker solo para el shell de la app (sin push,
 // retirado a petición del atleta en v7.67.0).
-if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js')
- .then(r=>r.update().catch(()=>{})).catch(()=>{});
+if('serviceWorker' in navigator){
+ const hadController=!!navigator.serviceWorker.controller;
+ let swReloaded=false;
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{
+  // Service worker nuevo (versión nueva del servidor): recargar una vez
+  // para no seguir ejecutando el dashboard anterior en el móvil.
+  if(hadController&&!swReloaded){swReloaded=true;location.reload()}
+ });
+ navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'})
+  .then(r=>r.update().catch(()=>{})).catch(()=>{});
+}
 </script></body></html>

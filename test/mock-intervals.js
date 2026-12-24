@@ -147,7 +147,7 @@ export function createState() {
       { id: "g5", name: "Material sin kilometraje de ejemplo", type: "Other", retired: false },
     ],
     activities, wellness, events,
-    fail: [],        // [{method, includes, status, remaining, delayMs}]
+    fail: [],        // [{method, includes, status, remaining, delayMs, snapshot}]
     nextEventId: 1000,
   };
 }
@@ -194,7 +194,7 @@ export function startMock(state) {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(/^\/api\/v1/, "");
     const q = Object.fromEntries(url.searchParams);
-    requests.push({ method: req.method, path, at: Date.now() });
+    requests.push({ method: req.method, path, url: req.url, at: Date.now() });
     let body = "";
     for await (const chunk of req) body += chunk;
     const json = body ? JSON.parse(body) : null;
@@ -210,7 +210,13 @@ export function startMock(state) {
       q.remainingDaily = Math.max(0, q.remainingDaily - 1);
       return headers;
     };
-    const f = state.fail.find(x => x.remaining > 0 && x.method === req.method && path.includes(x.includes));
+    const f = state.fail.find(x => x.remaining > 0 && x.method === req.method
+      && (path + url.search).includes(x.includes));
+    // snapshot: la respuesta se captura al llegar la petición y se
+    // entrega tras el retardo, como una lectura real que empezó antes
+    // de una escritura concurrente (para reproducir carreras).
+    const snap = f?.snapshot ? JSON.parse(JSON.stringify({
+      wellness: state.wellness, activities: state.activities, events: state.events })) : null;
     if (f) {
       f.remaining--;
       if (f.delayMs) await new Promise(r => setTimeout(r, f.delayMs));
@@ -228,7 +234,8 @@ export function startMock(state) {
     if (req.method === "PUT" && /\/sport-settings\/\d+$/.test(path)) { Object.assign(state.sportSettings[0], json); return send(state.sportSettings[0]); }
     if (req.method === "GET" && /\/gear$/.test(path)) return send(state.gear);
     if (req.method === "GET" && /\/activities$/.test(path))
-      return send(state.activities.filter(a => inRange(a.start_date_local.split("T")[0], q)).map(pub));
+      return send((snap?.activities || state.activities)
+        .filter(a => inRange(a.start_date_local.split("T")[0], q)).map(pub));
     if (req.method === "GET" && (m = path.match(/^\/activity\/([^/]+)$/))) {
       const a = state.activities.find(x => String(x.id) === m[1]);
       return a ? send(pub(a)) : send({ error: "not found" }, 404);
@@ -247,14 +254,15 @@ export function startMock(state) {
       return a ? send(intervalsFor(a)) : send({ error: "not found" }, 404);
     }
     if (req.method === "GET" && /\/wellness$/.test(path))
-      return send(state.wellness.filter(w => inRange(w.id, q)));
+      return send((snap?.wellness || state.wellness).filter(w => inRange(w.id, q)));
     if (req.method === "PUT" && (m = path.match(/\/wellness\/([\d-]+)$/))) {
       let w = state.wellness.find(x => x.id === m[1]);
       if (!w) { w = { id: m[1] }; state.wellness.push(w); }
       Object.assign(w, json); return send(w);
     }
     if (req.method === "GET" && /\/events$/.test(path))
-      return send(state.events.filter(e => inRange(e.start_date_local.split("T")[0], q)));
+      return send((snap?.events || state.events)
+        .filter(e => inRange(e.start_date_local.split("T")[0], q)));
     if (req.method === "POST" && /\/events\/bulk$/.test(path)) {
       const created = json.map(e => ({ ...e, id: `ev-${state.nextEventId++}` }));
       state.events.push(...created);
