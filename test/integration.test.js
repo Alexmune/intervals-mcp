@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.80.1");
+  assert.equal(h.version, "7.80.2");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1739,7 +1739,7 @@ test("v7.67: push retirado por completo y PWA instalable intacta", async () => {
   const sw = await (await fetch(`${base}/sw.js`)).text();
   assert.ok(!sw.includes("addEventListener('push'") && !sw.includes("notificationclick")
     && !sw.includes("showNotification"), "service worker sin push");
-  assert.ok(sw.includes("app-shell-v1"), "service worker sigue cacheando el shell");
+  assert.ok(sw.includes("app-shell-7.80.2"), "service worker cachea el shell versionado");
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   assert.equal(manifest.display, "standalone", "PWA instalable se queda");
   const page = await (await fetch(`${base}/app`)).text();
@@ -1861,7 +1861,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.80.1");
+  assert.equal(health.version, "7.80.2");
   mock.state.fail.length = 0;
 });
 
@@ -2044,7 +2044,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.80.1");
+    assert.equal(health.version, "7.80.2");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -2110,7 +2110,7 @@ test("v7.63 auditoría: cuenta atrás única, calendario local, sin tope 65 s", 
   const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
   assert.match(srv, /chatstore2/, "chat con doble buffer");
   assert.doesNotMatch(srv, /PUSH_CHECK|web-push/, "sin temporizador push");
-  assert.match(srv, /app-shell-v1/, "service worker cachea el shell");
+  assert.match(srv, /app-shell-\$\{VERSION\}/, "service worker cachea el shell versionado");
 });
 
 test("v7.63: create_events idempotente al reintentar e isError en fallos", async () => {
@@ -3794,4 +3794,139 @@ test("v7.80.0: bici sin distancia, editar notas y chat que no pregunta el RPE", 
   const serverSrc = readFileSync(new URL("../server.js", import.meta.url), "utf8");
   assert.match(serverSrc, /Antes de preguntar, consulta la app/);
   assert.match(serverSrc, /Preguntar el RPE de una sesión cuyo formulario ya rellenó es un error/);
+});
+
+test("v7.80.2: molestia del chat visible en el panel al instante, sin reapertura", async () => {
+  const state = createState();
+  // Modelo que afirma «anotado» sin llamar a ninguna herramienta, y que
+  // ni con la corrección interna cambia: la guarda final debe impedir
+  // entregar esa afirmación sin respaldo.
+  const anthropic = http.createServer(async (req, res) => {
+    let body = ""; for await (const c of req) body += c;
+    const json = JSON.parse(body || "{}");
+    const send = (obj) => { res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(obj)); };
+    const usage = { input_tokens: 100, output_tokens: 50,
+      cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+      server_tool_use: { web_search_requests: 0 } };
+    return send({ content: [{ type: "text", text: "Ya lo he anotado." }],
+      stop_reason: "end_turn", usage });
+  });
+  await new Promise(r => anthropic.listen(0, "127.0.0.1", r));
+  const mockX = await startMock(state);
+  const port = await freePort();
+  const baseX = `http://127.0.0.1:${port}`;
+  const childX = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port), TIMEZONE: "UTC",
+      INTERVALS_API_KEY: "test-key", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mockX.url, INTERVALS_TIMEOUT_MS: "3000",
+      INTERVALS_MIN_GAP_MS: "0", INTERVALS_SOFT_START_MS: "0",
+      MCP_AUTH_TOKEN: TOKEN, ANTHROPIC_API_KEY: "test-anthropic-key",
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}` },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const getInsights = async () => (await fetch(`${baseX}/api/insights`,
+    { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+  const zoneOf = (ins, zone) => (ins.risk_panel.pain_zones || []).find(z => z.zone === zone);
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseX}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    // Panel ya cargado una vez (pestaña Gráficas abierta).
+    const ins0 = await getInsights();
+    assert.ok(!zoneOf(ins0, "pie"), "sin molestia de pie al principio");
+
+    // Carrera que cazó el fallo: un cálculo de insights empieza ANTES de
+    // registrar (su lectura de wellness captura el estado anterior y
+    // tarda), el chat registra durante ese cálculo, y el panel pedido
+    // justo después debe incluir lo nuevo, no la copia anterior como
+    // fresca. Dos molestias en un mensaje, una con «sigue a».
+    state.fail.push({ method: "GET", includes: `oldest=${day(-180)}`,
+      remaining: 1, delayMs: 2500, snapshot: true });
+    // Invalida insights con una escritura de app para forzar recálculo.
+    const warm = await fetch(`${baseX}/api/pain`, { method: "POST", headers: auth,
+      body: JSON.stringify({ date: day(0), zone: "rodilla", intensity: 1 }) });
+    assert.equal(warm.status, 200);
+    const slowInsights = getInsights(); // cálculo en vuelo, wellness retenido
+    // Espera a que la lectura retenida llegue al mock: así el registro
+    // del chat ocurre seguro durante ese cálculo.
+    for (let i = 0; i < 100 && !mockX.requests.some(r =>
+      r.method === "GET" && r.url.includes(`oldest=${day(-180)}`)); i++)
+      await new Promise(r => setTimeout(r, 50));
+    const chat = await fetch(`${baseX}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Hoy el pie derecho está a 4/10 y el tibial sigue a 3/10" }) });
+    assert.equal(chat.status, 200);
+    const chatData = await chat.json();
+    assert.equal(chatData.wrote, true, "escritura verificada en el turno");
+    assert.equal(chatData.tools_used.filter(t => t === "log_pain").length >= 1, true);
+    const todayW = state.wellness.find(w => w.id === day(0));
+    assert.match(todayW.comments || "", /\[pain\] zone=pie_derecho intensity=4/,
+      "pie registrado hoy");
+    assert.match(todayW.comments || "", /\[pain\] zone=tibial_anterior intensity=3/,
+      "tibial registrado hoy");
+    // El cálculo que empezó antes y el pedido inmediatamente después:
+    // ambos deben acabar mostrando lo nuevo, sin reapertura.
+    const insSlow = await slowInsights;
+    assert.equal(zoneOf(insSlow, "pie")?.last, 4,
+      "el cálculo en vuelo no sirve la copia anterior como fresca");
+    assert.equal(zoneOf(insSlow, "tibial_anterior")?.last, 3);
+    const ins1 = await getInsights();
+    assert.equal(zoneOf(ins1, "pie")?.last, 4, "panel inmediato: pie 4/10");
+    assert.equal(zoneOf(ins1, "pie")?.last_date, day(0), "panel: fecha de hoy");
+    assert.equal(ins1.stale_at, null, "panel fresco, sin etiqueta de copia");
+
+    // Zona nueva en la captura determinista («sóleo»).
+    const chat2 = await fetch(`${baseX}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Me molesta el sóleo, un 4/10" }) });
+    assert.equal(chat2.status, 200);
+    const ins2 = await getInsights();
+    assert.equal(zoneOf(ins2, "soleo")?.last, 4, "sóleo registrado y visible");
+
+    // Frase que se escapa (sin zona conocida) + modelo que afirma
+    // «anotado» sin escribir: la respuesta entregada no lo afirma y no
+    // aparece ningún registro inventado.
+    const painBefore = (todayW.comments.match(/\[pain\]/g) || []).length;
+    const chat3 = await fetch(`${baseX}/api/chat/message`, { method: "POST", headers: auth,
+      body: JSON.stringify({ message: "Tengo una molestia rara 5/10" }) });
+    assert.equal(chat3.status, 200);
+    const chat3Data = await chat3.json();
+    assert.doesNotMatch(chat3Data.reply, /ya lo he anotado/i,
+      "sin afirmación de registro sin respaldo");
+    assert.match(chat3Data.reply, /no lo doy por anotado|no consta/i,
+      "dice que no consta guardado");
+    assert.equal((todayW.comments.match(/\[pain\]/g) || []).length, painBefore,
+      "ningún registro inventado");
+
+    // Escrituras concurrentes por vías distintas no se pisan.
+    const [c1, c2] = await Promise.all([
+      fetch(`${baseX}/api/pain`, { method: "POST", headers: auth,
+        body: JSON.stringify({ date: day(0), zone: "tobillo", intensity: 2 }) }),
+      fetch(`${baseX}/api/pain`, { method: "POST", headers: auth,
+        body: JSON.stringify({ date: day(0), zone: "cadera", intensity: 1 }) }),
+    ]);
+    assert.equal(c1.status, 200); assert.equal(c2.status, 200);
+    const ins3 = await getInsights();
+    assert.equal(zoneOf(ins3, "tobillo")?.last, 2, "tobillo concurrente presente");
+    assert.equal(zoneOf(ins3, "cadera")?.last, 1, "cadera concurrente presente");
+    assert.equal(zoneOf(ins3, "pie")?.last, 4, "lo anterior sigue presente");
+  } finally {
+    childX.kill(); await mockX.close();
+    await new Promise(r => anthropic.close(r));
+  }
+  // Cliente: copia etiquetada con hora y reintento, revalidación al
+  // abrir la pestaña y service worker versionado con recarga al cambiar.
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+  assert.match(html, /if\(d\.stale_at\)\{showCacheNote\(Date\.parse\(d\.stale_at\)\)/,
+    "copia de insights etiquetada con su hora");
+  assert.match(html, /insightsLastFetch>15000\)loadInsights\(\)/,
+    "revalida al volver a la pestaña");
+  assert.match(html, /r\.wrote\|\|/, "refresco tras escritura verificada");
+  assert.match(html, /controllerchange/, "recarga al cambiar el service worker");
+  const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  assert.match(srv, /app-shell-\$\{VERSION\}/, "shell versionado por versión");
+  assert.match(srv, /appendPainRecord/, "una sola vía de registro de molestias");
 });
