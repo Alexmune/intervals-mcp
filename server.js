@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.80.0";
+const VERSION    = "7.80.1";
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -2462,13 +2462,22 @@ const TOOL_REGISTRY = new Map();
 // Garmin Personal API (opcional): solo datos que no llegan a intervals.
 // Body Battery: la serie intradía de Garmin es [epoch_ms, nivel] (en algunos
 // endpoints [epoch_ms, estado, nivel, versión]). Se normaliza a {ts, pct}.
+// Un 0 nunca es un nivel real (Garmin no baja de 5): a primera hora, antes
+// de calcular el día, la serie puede traer 0 como placeholder (p. ej. la
+// muestra de medianoche o una final a cero tras el sueño ya sincronizado) y
+// tomarlo como «ahora» pintaba 0% tras dormir toda la noche. Se descartan
+// los 0, los >100 y las muestras futuras: «ahora» es la última muestra
+// válida y, si no hay ninguna, no hay dato (null), nunca 0%.
 function parseBodyBatterySeries(values) {
   if (!Array.isArray(values)) return [];
+  const maxTs = Date.now() + 10 * 60e3;
   return values.map(v => {
     if (!Array.isArray(v)) return null;
     const pct = typeof v[1] === "string" ? v[2] : v[1];
     const ts = Number(v[0]);
-    return Number.isFinite(ts) && Number.isFinite(Number(pct)) ? { ts, pct: Number(pct) } : null;
+    const n = Number(pct);
+    return Number.isFinite(ts) && ts <= maxTs && Number.isFinite(n) && n > 0 && n <= 100
+      ? { ts, pct: n } : null;
   }).filter(Boolean).sort((a, b) => a.ts - b.ts);
 }
 // Valor al despertar: primera muestra tras el fin del sueño (máx. 2 h después);
@@ -2550,6 +2559,7 @@ async function fetchGarminSummaryRaw(days, to) {
       return { fecha: x.date || x.calendarDate, cargado: x.charged ?? null,
         drenado: x.drained ?? null, valores: serie.length ? serie.map(v => v.pct) : null,
         actual_pct: serie.length ? serie[serie.length - 1].pct : null,
+        actual_ts: serie.length ? new Date(serie[serie.length - 1].ts).toISOString() : null,
         feedback: x.bodyBatteryDynamicFeedbackEvent?.feedbackShortType ?? null, _serie: serie };
     }),
     diario: arr(daily).map(x => ({ fecha: x.calendarDate, pasos: x.steps?.value ?? x.steps ?? null,
@@ -2691,7 +2701,10 @@ function createServer() {
             if (siestaAyer && siestaAyer !== "0h00") L.push(`   Siesta ayer: ${siestaAyer}`);
             const bbHoy = g.body_battery.find(x => x.fecha === d);
             if (bbHoy?.despertado_pct != null) L.push(`   🔋 Body Battery al despertar: ${bbHoy.despertado_pct}%`);
-            if (bbHoy?.actual_pct != null) L.push(`   🔋 Body Battery ahora: ${bbHoy.actual_pct}%`);
+            if (bbHoy?.actual_pct != null) {
+              const muestraVieja = bbHoy.actual_ts && Date.now() - Date.parse(bbHoy.actual_ts) > 45 * 60e3;
+              L.push(`   🔋 Body Battery ahora: ${bbHoy.actual_pct}%${muestraVieja ? ` (última muestra ${localTimeText(bbHoy.actual_ts)})` : ""}`);
+            } else if (bbHoy) L.push(`   🔋 Body Battery ahora: sin dato aún (Garmin aún no lo ha calculado hoy; nunca digas 0%)`);
             if (bbHoy?.actual_pct == null && garminSleepScore == null)
               L.push(`   Preparación estimada (app, sin Garmin): ${preparationEstimate(rd.score)}`);
             if (bbAyer) L.push(`   Body Battery ayer: cargado +${bbAyer.cargado} · drenado -${bbAyer.drenado}`);
@@ -5987,15 +6000,20 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
     // datos se dice, nunca se disfraza de lectura actual.
     const garminAt = garmin ? (garminDataAt.get(garmin) || lastFetchAt.garmin) : lastFetchAt.garmin;
     const garminEntry = garminCache.get(`2:${d}`);
+    // Copia servida mientras el refresco va en segundo plano: se dice como
+    // tal («actualizando») y no como lectura fresca; si el refresco falló,
+    // «copia». La hora mostrada es la de la lectura de esos datos.
     const garminStale = !!garmin && garminAt != null
-      && Date.now() - garminAt > 5 * 60 * 1000
-      && garminEntry?.refreshErrorAt > garminAt;
+      && Date.now() - garminAt > 5 * 60 * 1000;
     const garminStatus = !process.env.GARMIN_API_KEY ? "sin_clave"
-      : !garmin ? "error" : garminStale ? "copia" : "ok";
+      : !garmin ? "error"
+      : garminStale ? (garminEntry?.refreshErrorAt > garminAt ? "copia" : "actualizando")
+      : "ok";
     const mainToday = mainSessionOf(events, d);
     const readiness = assessReadiness({ d, wl, sessionType: mainToday ? mainToday.t : "rest", yRpe: yesterdayRpeOf(acts, d), garmin });
     const garminToday = garmin ? {
       body_battery_pct: garmin.body_battery?.find(x => x.fecha === d)?.actual_pct ?? null,
+      body_battery_at: garmin.body_battery?.find(x => x.fecha === d)?.actual_ts ?? null,
       body_battery_wake_pct: garmin.body_battery?.find(x => x.fecha === d)?.despertado_pct ?? null,
       sleep_score: garmin.sleep?.find(x => x.fecha === d)?.puntuacion ?? null,
       stress_level: garmin.diario?.find(x => x.fecha === addDays(d, -1))?.estres_nivel ?? null,

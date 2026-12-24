@@ -74,6 +74,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.80.1
+
+- Body Battery a primera hora: un 0 en la serie intradía de Garmin es un placeholder antes de calcular el día, nunca un nivel real. Se descartan los 0, los valores imposibles y las muestras futuras; «ahora» es la última muestra válida (con su hora si es de hace más de 45 min) y, si no hay ninguna, la app muestra «— sin dato aún» y el chat dice lo mismo, nunca 0%. La misma cifra en anillo, chip y briefing. Además, la copia de Garmin servida mientras refresca en segundo plano se etiqueta como copia en actualización, no como lectura fresca.
+
 ## Novedades v7.80.0
 
 - El entrenador del chat consulta antes de preguntar: regla expresa de no pedir RPE, sensaciones, diario, notas, nutrición ni molestias que ya consten en la app, con prefetch de las actividades recientes (RPE y diario incluidos) cuando el mensaje habla de una sesión.

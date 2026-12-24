@@ -1469,6 +1469,7 @@ function renderUpdated(u){
  if(info.rate_limited)txt='Intervals está limitando · reintentando '
   +retryInText(Math.max(0,rateNoticeUntil-Date.now()));
  else if(info.garmin_status==='ok'&&info.garmin_at)txt='Garmin actualizado '+rel(info.garmin_at);
+ else if(info.garmin_status==='actualizando')txt='Garmin · copia de '+rel(info.garmin_at)+' · actualizando…';
  else if(info.garmin_status==='copia')txt='Garmin no respondió · copia de '+rel(info.garmin_at)+(info.intervals_at?' · Intervals '+rel(info.intervals_at):'');
  else if(info.garmin_status==='error')txt='Garmin no respondió'+(info.garmin_at?' · última lectura '+rel(info.garmin_at):'')+(info.intervals_at?' · Intervals '+rel(info.intervals_at):'');
  else txt=(info.stale_at?'Datos guardados · Intervals actualizado ':'Intervals actualizado ')+rel(info.stale_at||info.intervals_at);
@@ -1527,8 +1528,10 @@ function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly|
  document.documentElement.style.setProperty('--state',stateHex);
  document.documentElement.style.setProperty('--state-soft',stateHex+'38');
  const g=d.garmin||{};
- const bb=g.body_battery_pct, sleepScore=g.sleep_score;
- const garminCopy=d.updated&&d.updated.garmin_status==='copia';
+ // Un 0% de Body Battery nunca es real (placeholder de Garmin a primera
+ // hora o copia cacheada en el móvil de antes del arreglo): sin dato.
+ const bb=g.body_battery_pct>0?g.body_battery_pct:null, sleepScore=g.sleep_score;
+ const garminCopy=d.updated&&(d.updated.garmin_status==='copia'||d.updated.garmin_status==='actualizando');
  const garminHora=d.updated&&d.updated.garmin_at
   ?new Date(d.updated.garmin_at).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}):null;
  // Sin Body Battery ni sueño de Garmin, el anillo es una puntuación propia
@@ -1540,7 +1543,9 @@ function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly|
  const ringHelp=bb!=null?'body-battery':(sleepScore!=null?'sueno-hoy':'preparacion');
  const ringSource=garminCopy?'Copia de Garmin · '+(garminHora||'sin hora')
   :(bb==null&&sleepScore==null)?'Estimada sin Garmin · cálculo propio':null;
- const bbWake=g.body_battery_wake_pct;
+ const bbWake=g.body_battery_wake_pct>0?g.body_battery_wake_pct:null;
+ const bbHora=g.body_battery_at&&Date.now()-Date.parse(g.body_battery_at)>45*60e3
+  ?new Date(g.body_battery_at).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}):null;
  const C=2*Math.PI*62;
  $('hero').innerHTML='<div class="ringwrap"><svg width="148" height="148" viewBox="0 0 148 148">'
   +'<circle class="ringbg" cx="74" cy="74" r="62"></circle>'
@@ -1550,7 +1555,8 @@ function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly|
   +'<div class="action">'+(rd.action||'Entrena según el plan')+'</div>'
   +'<div class="chips">'
   +(bbWake!=null?'<span class="chip">🌅 Al despertar <b>'+bbWake+'%</b></span>':'')
-  +(bb!=null?'<span class="chip">🔋 Ahora <b>'+bb+'%</b></span>':'')
+  +(bb!=null?'<span class="chip">🔋 Ahora <b>'+bb+'%</b>'+(bbHora?' · '+bbHora:'')+'</span>'
+    :(d.garmin&&(w.sleepSecs||sleepScore!=null)?'<span class="chip">🔋 Ahora <b>—</b> sin dato aún</span>':''))
   +(w.hrv!=null?'<span class="chip">HRV <b>'+w.hrv+' ms</b></span>':'')
   +(w.sleepSecs?'<span class="chip">😴 Sueño <b>'+fmtSleep(w.sleepSecs)+'</b>'+(sleepScore!=null?' · '+sleepScore+'/100':'')+'</span>':'')
   +(g.stress_level?'<span class="chip">Estrés ayer <b>'+cap(g.stress_level)+'</b></span>':'')
