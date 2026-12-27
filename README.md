@@ -74,6 +74,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.81.0
+
+- **Una carrera corta ya no es «tirada larga»**: el panel de carga y riesgo usa el mismo criterio que el formulario y el detalle (tirada larga = carrera de 15 km o 90 min o más). Por debajo se muestra como «Carrera más larga», en verde, y su porcentaje del volumen semanal no suma puntos ni genera motivo, aunque sea la única carrera de la semana; el salto frente a la semana anterior tampoco suma si la carrera actual no llega a tirada larga. La herramienta `get_injury_risk` dice lo mismo con las mismas cifras.
+- **Desplegable de molestias conocidas en el formulario post-entreno**: en vez de escribir la zona cada vez, se elige entre las molestias registradas en los últimos 28 días (con su última nota y fecha), se marca la nota 0–10 precargada con el último valor —incluido 0 para darla por resuelta— o se añade una zona nueva. Por defecto no se registra nada. El registro va por la misma vía verificada de siempre y la confirmación nombra zona y nota.
+- **Sin duplicados en Carga 7 días**: el desglose por deporte ya no repite Running junto a la carga de impacto.
+
 ## Novedades v7.80.2
 
 - **Lo que registra el chat se ve en el panel al instante, sin excepciones**: auditoría completa de la cadena escritura → invalidación → refresco. Causa raíz encontrada: la escritura del snapshot diario `[pred]` se detectaba porque «los comentarios contienen `[pred]`», y como el comentario de hoy ya lleva esa línea, todo registro de hoy (molestia del chat, app o formulario) se tomaba por snapshot y no invalidaba el panel; ahora el snapshot se marca explícitamente y cualquier otra escritura invalida siempre. Una lectura que empezó antes de una escritura ya no se comparte con quien pide después ni repuebla la caché con datos anteriores; el cálculo de insights que empezó antes de registrar una molestia se recalcula en vez de servirse como fresco (pedir el panel después de escribir sumándose a ese cálculo devolvía la copia vieja sin etiquetar); y si el refresco no llega, la copia se etiqueta con su hora y la app reintenta sola. Al volver a Gráficas o al reanudar la app se revalida, así lo registrado se ve al abrir la pestaña sin cerrar ni recargar.
