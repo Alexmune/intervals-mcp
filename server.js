@@ -17,7 +17,14 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.80.2";
+const VERSION    = "7.81.0";
+// Tirada larga: UN solo criterio en formulario, detalle, panel de riesgo
+// y herramientas (v7.81.0). Por debajo es solo la carrera más larga de la
+// semana: su porcentaje del volumen no suma riesgo por sí solo.
+const LONG_RUN_MIN_KM = 15;
+const LONG_RUN_MIN_MINUTES = 90;
+const isLongRun = (km, minutes) =>
+  Number(km) >= LONG_RUN_MIN_KM || Number(minutes) >= LONG_RUN_MIN_MINUTES;
 const TZ         = process.env.TIMEZONE || "UTC";               // zona horaria IANA del atleta; fijarla en el despliegue
 const TARGET_PACE = (process.env.TARGET_PACE || "").trim() || null; // ritmo objetivo m:ss/km (opcional)
 const RACE_DATE  = /^\d{4}-\d{2}-\d{2}$/.test(process.env.RACE_DATE || "") ? process.env.RACE_DATE : null;
@@ -2929,7 +2936,7 @@ function createServer() {
         }
 
         // Nutrición registrada en tiradas largas: mismo registro que el detalle
-        if (run && ((a.moving_time || 0) >= 5400 || (a.distance || 0) >= 15000)) {
+        if (run && isLongRun((a.distance || 0) / 1000, (a.moving_time || 0) / 60)) {
           const fuel = fuelingText(await fuelingForActivity(a).catch(() => null));
           L.push(fuel ? `🍌 Nutrición registrada: ${fuel}` : `🍌 Sin nutrición registrada en esta tirada`);
         }
@@ -4208,7 +4215,7 @@ function createServer() {
   );
 
   srv.tool("get_injury_risk",
-    "Injury-risk and discomfort-tracking panel. Same riskPanel calculation as the app's load-and-risk card (default 28 days): log_pain records crossed with Foster monotony/strain (7-day daily load), long-run week-to-week jumps and share of weekly volume, consecutive days without rest, TSB and ramp rate, with the same level, score and reasons as the app. It also returns recent workout notes/diary lines mentioning discomfort (activity description and [diario]) so registry, workout notes and chat feedback are read together; the most recent dated source wins if they differ. Subjective wellness trends (fatigue/soreness/mood/motivation) are reported as extra information and do not change the score. Prudent generic recommendations — it does not diagnose. Works without pain records too (load panel only, and says so).",
+    "Injury-risk and discomfort-tracking panel. Same riskPanel calculation as the app's load-and-risk card (default 28 days): log_pain records crossed with Foster monotony/strain (7-day daily load), long-run week-to-week jumps and share of weekly volume (a long run is a run of at least 15 km or 90 min; a shorter longest run of the week scores neither by share nor by jump), consecutive days without rest, TSB and ramp rate, with the same level, score and reasons as the app. It also returns recent workout notes/diary lines mentioning discomfort (activity description and [diario]) so registry, workout notes and chat feedback are read together; the most recent dated source wins if they differ. Subjective wellness trends (fatigue/soreness/mood/motivation) are reported as extra information and do not change the score. Prudent generic recommendations — it does not diagnose. Works without pain records too (load panel only, and says so).",
     {
       days: z.number().int().min(7).max(90).optional().describe("Días hacia atrás para molestias (default: 28, como la app)"),
       date: dateStr.optional().describe("Fecha de referencia YYYY-MM-DD (default: hoy)"),
@@ -4273,7 +4280,9 @@ function createServer() {
           L.push(`   La carga de impacto pondera por deporte (running 1,0 · caminar 0,6 · fuerza 0,45 · bici 0,3 · natación 0,2 · otros 0,5); el punto por salto de tensión usa la de impacto y solo suma con nivel absoluto relevante (actual >= 100 y anterior >= 30).`);
         }
         L.push(`   Días consecutivos sin descanso: ${m.rest_streak_days}`);
-        panel.weeks.forEach(w => L.push(`   sem ${w.mon}: ${w.km.toFixed(1)} km · tirada larga ${w.longest_km.toFixed(1)} km${w.share_pct != null ? ` (${w.share_pct}% del volumen)` : ""} · carga ${w.load}`));
+        panel.weeks.forEach(w => L.push(`   sem ${w.mon}: ${w.km.toFixed(1)} km · ${w.longest_km > 0
+          ? `${w.is_long_run ? "tirada larga" : "carrera más larga"} ${w.longest_km.toFixed(1)} km${w.longest_minutes ? ` · ${w.longest_minutes} min` : ""}${w.share_pct != null ? ` (${w.share_pct}% del volumen)` : ""}`
+          : "sin carrera"} · carga ${w.load}`));
         const subjKeys = Object.keys(subj);
         if (subjKeys.length) L.push(`   Subjetivo 7 días vs antes (informativo, no puntúa): ${subjKeys.map(k => `${k} ${fmt1(subj[k].recent)} vs ${fmt1(subj[k].older)}`).join(" · ")}`);
         if (m.tsb != null) L.push(`   TSB ${fmt1(m.tsb)} · frescura: ${freshnessLabel(m.tsb)}${m.ramp_rate != null ? ` · ramp ${m.ramp_rate}/sem` : ""}`);
@@ -5481,8 +5490,18 @@ function riskPanel(acts, wl, ref, days = 28) {
   }
   const weeks = weeklyTotals(acts, ref, 4).map(w => {
     const wa = acts.filter(a => isRun(a) && actDate(a) >= w.mon && actDate(a) <= addDays(w.mon, 6) && actDate(a) <= ref);
-    const longest = wa.length ? Math.max(...wa.map(a => (a.distance || 0) / 1000)) : 0;
+    // Carrera más larga de la semana (por km) con su duración: solo es
+    // «tirada larga» si llega a 15 km o 90 min (mismo criterio que el
+    // formulario y el detalle). Una carrera corta que es el 100 % de una
+    // semana casi sin running no es una tirada larga ni suma por share.
+    const longestAct = wa.length
+      ? wa.reduce((best, a) => (a.distance || 0) > (best.distance || 0) ? a : best, wa[0])
+      : null;
+    const longest = longestAct ? (longestAct.distance || 0) / 1000 : 0;
+    const longestMinutes = longestAct ? (longestAct.moving_time || 0) / 60 : 0;
     return { ...w, longest_km: Math.round(longest * 10) / 10,
+      longest_minutes: Math.floor(longestMinutes),
+      is_long_run: !!longestAct && isLongRun(longest, longestMinutes),
       share_pct: w.km > 0 ? Math.round(longest / w.km * 100) : null };
   });
   const activeDays = new Set(acts.filter(a => loadOf(a) > 0 || (a.moving_time || 0) > 0).map(actDate));
@@ -5510,10 +5529,10 @@ function riskPanel(acts, wl, ref, days = 28) {
     score += 1; reasons.push(`Tensión de impacto +${Math.round((fosterImpact.strain / fosterImpactPrev.strain - 1) * 100)}% frente a la anterior`);
   }
   const curW = weeks[weeks.length - 1], prevW = weeks[weeks.length - 2];
-  if (prevW && prevW.longest_km > 0 && curW.longest_km > prevW.longest_km * 1.2) {
+  if (curW.is_long_run && prevW && prevW.longest_km > 0 && curW.longest_km > prevW.longest_km * 1.2) {
     score += 1; reasons.push(`Salto de tirada larga: ${curW.longest_km} km frente a ${prevW.longest_km} km`);
   }
-  if (curW.share_pct != null && curW.share_pct > 40) { score += 0.5; reasons.push(`La tirada larga es el ${curW.share_pct}% del volumen semanal`); }
+  if (curW.is_long_run && curW.share_pct != null && curW.share_pct > 40) { score += 0.5; reasons.push(`La tirada larga es el ${curW.share_pct}% del volumen semanal`); }
   if (streak >= 10) { score += 1; reasons.push(`${streak} días seguidos sin descanso`); }
   else if (streak >= 7) { score += 0.5; reasons.push(`${streak} días seguidos sin descanso`); }
   if (tsb != null && tsb < -25) { score += 1; reasons.push(`Frescura muy baja (TSB ${fmt1(tsb)})`); }
@@ -5541,7 +5560,10 @@ function riskPanel(acts, wl, ref, days = 28) {
         .filter(([, v]) => v > 0).map(([k, v]) => [k, Math.round(v)])),
       run_load: Math.round(loadBySport.run || 0),
       rest_streak_days: streak,
-      longest_km: curW.longest_km, longest_share_pct: curW.share_pct,
+      longest_km: curW.longest_km, longest_minutes: curW.longest_minutes,
+      longest_share_pct: curW.share_pct,
+      weekly_run_km: Math.round(curW.km * 10) / 10,
+      longest_is_long_run: curW.is_long_run,
       tsb: tsb != null ? Math.round(tsb * 10) / 10 : null,
       ramp_rate: fit?.rampRate != null ? Math.round(Number(fit.rampRate) * 10) / 10 : null },
     pain_zones: zones.map(z => ({ zone: z.zone, max: z.max, last: z.last.intensity,
@@ -5550,7 +5572,9 @@ function riskPanel(acts, wl, ref, days = 28) {
         zone: r.zone, zone_raw: r.zone_raw, intensity: r.intensity,
         moment: r.moment, note: r.note })) })),
     weeks: weeks.map(w => ({ mon: w.mon, km: Math.round(w.km * 10) / 10,
-      longest_km: w.longest_km, share_pct: w.share_pct, load: Math.round(w.load) })) };
+      longest_km: w.longest_km, longest_minutes: w.longest_minutes,
+      is_long_run: w.is_long_run, share_pct: w.share_pct,
+      load: Math.round(w.load) })) };
 }
 // Estrategia de carrera genérica (misma idea que get_race_day_plan): salida
 // controlada, parciales por tramo y puntos de gel según la calculadora.
@@ -6235,7 +6259,7 @@ app.get("/api/activity/:id", requireApp, requireAuth, async (req, res) => {
     // formulario post-entreno): deriva cardiaca calculada de los streams y
     // nutrición registrada ([fuel] del día, la de esta actividad si consta).
     let longRun = null;
-    if (isRun(a) && ((a.moving_time || 0) >= 5400 || (a.distance || 0) >= 15000)) {
+    if (isRun(a) && isLongRun((a.distance || 0) / 1000, (a.moving_time || 0) / 60)) {
       const { dec, reason } = wholeRunDecoupling(a, st);
       longRun = {
         decoupling: dec ? {
@@ -6318,10 +6342,29 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     const b = req.body || {};
     const id = String(b.activity_id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
     if (!id) return res.status(400).json({ error: "activity_id requerido" });
+    // Molestia del formulario (v7.81.0): zona elegida del desplegable de
+    // conocidas o nueva, con nota 0-10 incluido el 0 (resuelta). Sin zona
+    // no se registra nada (compatibilidad con el cliente viejo, que
+    // mandaba zona vacía). Con zona, se valida ANTES de escribir nada:
+    // intensidad ausente o fuera de 0-10 es un 400 sin escrituras.
+    const painZoneRaw = b.pain_zone == null ? "" : b.pain_zone;
+    if (typeof painZoneRaw !== "string")
+      return res.status(400).json({ error: "Elige una zona o escribe una zona válida." });
+    let painInput = null;
+    if (painZoneRaw.trim()) {
+      if (typeof b.pain_intensity === "boolean" || Array.isArray(b.pain_intensity)
+          || (b.pain_intensity != null && typeof b.pain_intensity === "object"))
+        return res.status(400).json({ error: "La intensidad debe estar entre 0 y 10." });
+      const v = validatePainInput({ date: today(), zone: painZoneRaw,
+        intensity: b.pain_intensity, moment: "despues", note: b.pain_note || "" });
+      if (v.error) return res.status(400).json({ error: v.error });
+      painInput = v;
+    }
     const rpe = b.rpe != null ? Math.min(10, Math.max(1, Number(b.rpe))) : null;
     const feel = b.feel != null ? Math.min(5, Math.max(1, Number(b.feel))) : null;
     const a = await fetchActivity(id);
     const date = actDate(a) || today();
+    if (painInput) painInput = { ...painInput, date };
     const upd = {};
     if (rpe != null) upd.icu_rpe = rpe;
     if (feel != null) upd.feel = feel;
@@ -6364,17 +6407,34 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
       upd.description = [...kept, ...(noteBits.length ? [`[diario] ${noteBits.join(" · ")}`] : [])]
         .filter(l => l.trim()).join("\n");
     } else if (noteBits.length) {
-      upd.description = [a.description, `[diario] ${noteBits.join(" · ")}`].filter(Boolean).join("\n");
+      const diaryLine = `[diario] ${noteBits.join(" · ")}`;
+      const already = String(a.description || "").split(/\r?\n/)
+        .some(l => l.trim() === diaryLine);
+      if (!already)
+        upd.description = [a.description, diaryLine].filter(Boolean).join("\n");
+    }
+    // La molestia va primero y verificada: si no se lee de vuelta se
+    // responde error sin darla por guardada y sin haber escrito diario ni
+    // review; al reintentar, la deduplicación de appendPainRecord (último
+    // registro de la zona ese día) evita duplicar la línea [pain], y el
+    // diario/review exactos tampoco se duplican.
+    let pain = null;
+    if (painInput) {
+      const { duplicate, verified } = await appendPainRecord(date, painInput);
+      pain = { zone: painInput.zone, intensity: painInput.intensity,
+        date, duplicate, verified };
+      if (!verified) {
+        invalidateActivity(id);
+        try { chatPrefetchCache.clear(); } catch (_) {}
+        return res.status(502).json({ pain,
+          error: "La molestia no se verificó al leerla de vuelta; no se da por guardada. Vuelve a intentarlo." });
+      }
     }
     if (Object.keys(upd).length) await callIntervals(`/activity/${id}`, "PUT", upd);
     const ansStr = Object.entries(answers).map(([k, v]) => ` ${k}="${v}"`).join("");
     const reviewLine = `[review] activity=${id} sport=${sport}${rpe != null ? ` rpe=${rpe}` : ""}${feel != null ? ` feel=${feel}` : ""}${b.series ? ` series="${sanitizeNote(b.series)}"` : ""}${ansStr}${distKm != null ? ` distancia_manual_km=${distKm}` : ""}`;
     if (edit) await replaceWellnessLine(date, new RegExp(`^\\[review\\] activity=${id}\\b`), reviewLine);
     else await appendWellnessLine(date, reviewLine);
-    if (b.pain_zone && Number(b.pain_intensity) > 0)
-      await appendPainRecord(date, { zone: b.pain_zone,
-        intensity: Math.min(10, Number(b.pain_intensity)), moment: "despues",
-        note: b.pain_note || "" });
     if (carbsTotal != null && carbsTotal > 0)
       await appendWellnessLine(date, fuelLine({ carbs_g: carbsTotal, gels, gel_carbs_g: gelCarbs, salt_tablets: salt,
         fluids_ml: b.fluids_ml || null, sodium_mg: b.sodium_mg || null, gi_issues: b.gi_issues ?? null, activity_id: id,
@@ -6386,7 +6446,7 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     // servir la copia anterior al formulario: el entrenador preguntaría
     // justo lo que se acaba de rellenar.
     try { chatPrefetchCache.clear(); } catch (_) {}
-    res.json({ ok: true, date, distance_km: distKm,
+    res.json({ ok: true, date, pain, distance_km: distKm,
       avg_speed_kmh: distKm != null && a.moving_time > 0
         ? Math.round(distKm / (a.moving_time / 3600) * 10) / 10 : null });
   } catch (err) { res.status(502).json({ error: err.message }); }

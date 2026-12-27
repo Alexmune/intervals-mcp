@@ -331,6 +331,15 @@ nav button:active svg{transform:scale(.88)}
 .form-grid .row{justify-content:flex-end}
 .form-grid input[type=range]{width:150px;accent-color:var(--acc)}
 .review-head{text-align:left;line-height:1.45}
+/* v7.81: desplegable de molestias conocidas a todo el ancho del
+   formulario, selectores cómodos de tocar y sin truncar a 360/390px. */
+.form-grid>div.review-pain{grid-template-columns:minmax(0,1fr);gap:8px;align-items:stretch}
+.review-pain select,.review-pain input{width:100%;max-width:none;min-height:44px;justify-self:stretch}
+.review-pain [hidden]{display:none!important}
+.review-pain-int{display:grid;grid-template-columns:minmax(0,1fr) 132px;gap:10px;align-items:center}
+.review-pain-int>span{color:var(--mut)}
+.review-pain-hint{margin:0}
+@media(max-width:640px){.form-grid .review-pain select{max-width:none}}
 @media(max-width:640px){
  .form-grid>div{grid-template-columns:minmax(0,1fr) auto;gap:10px}
  .form-grid select{max-width:172px}
@@ -1027,6 +1036,81 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const durFmt=s=>{if(!s)return null;const t=Math.round(s/60);return t>=60?Math.floor(t/60)+' h '+String(t%60).padStart(2,'0')+' min':t+' min'};
 const typeEs=t=>({Run:'Carrera',WeightTraining:'Fuerza',Ride:'Ciclismo',Swim:'Natación',Walk:'Caminata',Hike:'Senderismo',VirtualRun:'Carrera virtual',VirtualRide:'Ciclismo virtual'}[t]||t||'Sesión');
 const metricPill=(icon,label,value,cls='')=>value==null||value===''?'':'<span class="pill '+cls+'"><span class="pi">'+icon+'</span><span class="pl">'+label+'</span><b>'+esc(value)+'</b></span>';
+// Molestias conocidas para el desplegable del formulario post-entreno
+// (v7.81.0): salen de lo ya cargado (dashboard `pain`, insights
+// `risk_panel.pain_zones`) o de las copias del dispositivo, sin pedir
+// nada nuevo a Intervals. Agrupadas por zona canónica, último registro
+// de cada una en 28 días; primero las que siguen >0 y más recientes.
+let knownPainRecords=[];
+let knownPainLoaded=false;
+const PAIN_ZONE_LABELS={pie:'Pie',tobillo:'Tobillo',pantorrilla:'Pantorrilla',
+ rodilla:'Rodilla',muslo:'Muslo',cadera:'Cadera',gluteo:'Glúteo',
+ espalda_baja:'Espalda baja',espalda_alta:'Espalda alta',hombro:'Hombro',
+ brazo:'Brazo',pecho:'Pecho',abdomen:'Abdomen',cuello:'Cuello',cabeza:'Cabeza',
+ tibial_anterior:'Tibial anterior',aquiles:'Aquiles',fascia_plantar:'Fascia plantar',
+ isquiotibiales:'Isquiotibiales',cuadriceps:'Cuádriceps',soleo:'Sóleo',
+ peroneo:'Peroneo',aductor:'Aductor',tendon_rotuliano:'Tendón rotuliano',
+ cintilla_iliotibial:'Cintilla iliotibial',trapecio:'Trapecio',dorsal:'Dorsal'};
+const painZoneLabel=zone=>PAIN_ZONE_LABELS[zone]||cap(String(zone||'').replace(/_/g,' '));
+const painDateText=date=>new Date(date+'T12:00:00')
+ .toLocaleDateString('es-ES',{day:'numeric',month:'short'});
+function normalizeKnownPain(records){
+ if(!Array.isArray(records))return[];
+ return records.filter(r=>r&&r.zone&&r.date&&Number.isFinite(Number(r.intensity)))
+  .map(r=>({zone:String(r.zone),date:String(r.date).slice(0,10),
+   intensity:Number(r.intensity),moment:r.moment||null,
+   occurrence:r.occurrence??null}));
+}
+function rememberKnownPain(records){
+ if(Array.isArray(records)){
+  knownPainRecords=normalizeKnownPain(records);knownPainLoaded=true;
+ }
+}
+function rememberKnownPainZones(zones){
+ if(!Array.isArray(zones))return;
+ const recs=[];
+ zones.forEach(z=>{
+  if(Array.isArray(z.records)&&z.records.length)recs.push(...z.records);
+  else if(z.zone&&z.last_date)
+   recs.push({zone:z.zone,date:z.last_date,intensity:z.last});
+ });
+ knownPainRecords=normalizeKnownPain(recs);knownPainLoaded=true;
+}
+function knownPainOptions(extra){
+ // Lo ya cargado manda sobre la copia del dispositivo: una zona borrada
+ // no debe resucitar desde la caché. La caché solo entra si aún no se
+ // ha cargado nada (p. ej. editar notas nada más abrir la app).
+ if(Array.isArray(extra))return knownPainFromPool(normalizeKnownPain(extra));
+ if(knownPainLoaded)return knownPainFromPool(knownPainRecords);
+ const pool=[];
+ try{
+  const dash=cacheRead('dash_cache');
+  if(dash?.data?.pain)pool.push(...normalizeKnownPain(dash.data.pain));
+  const ins=cacheRead('insights_cache');
+  (ins?.data?.risk_panel?.pain_zones||[]).forEach(z=>{
+   if(Array.isArray(z.records)&&z.records.length)
+    pool.push(...normalizeKnownPain(z.records));
+   else if(z.zone&&z.last_date)
+    pool.push({zone:z.zone,date:z.last_date,intensity:Number(z.last),occurrence:null});
+  });
+ }catch(e){}
+ if(pool.length){knownPainRecords=pool;knownPainLoaded=true}
+ return knownPainFromPool(pool);
+}
+function knownPainFromPool(pool){
+ const todayStr=new Date().toLocaleDateString('en-CA');
+ const cutoff=new Date(Date.now()-28*864e5).toLocaleDateString('en-CA');
+ const byZone=new Map();
+ pool.filter(r=>r.date>cutoff&&r.date<=todayStr).forEach(r=>{
+  const prev=byZone.get(r.zone);
+  if(!prev||r.date>prev.date
+     ||(r.date===prev.date&&(r.occurrence??0)>=(prev.occurrence??0)))
+   byZone.set(r.zone,r);
+ });
+ return [...byZone.values()].sort((a,b)=>
+  ((b.intensity>0)-(a.intensity>0))||b.date.localeCompare(a.date)
+  ||painZoneLabel(a.zone).localeCompare(painZoneLabel(b.zone),'es'));
+}
 // Ayuda por gráfica: textos genéricos, breves y sin diagnóstico.
 const HELP={
  'body-battery':['Body Battery','<p>Estimación de Garmin de tu energía disponible, de 0 a 100 %. Suele subir al dormir y bajar con actividad, estrés y el paso del día. Si pone «copia», Garmin no respondió y es el último valor leído, con su hora.</p><ul><li><b>Al despertar alto:</b> buena recarga nocturna.</li><li><b>Al despertar bajo:</b> sueño insuficiente o carga acumulada; conviene prudencia.</li><li><b>Qué mirar:</b> el valor al despertar y cómo cae durante el día, no un dato suelto.</li></ul>'],
@@ -1052,7 +1136,7 @@ const HELP={
  'deriva':['Deriva cardiaca','<p>También llamada desacoplamiento aeróbico. Compara tu eficiencia ritmo/frecuencia cardiaca de la primera mitad de la tirada con la segunda: si en la segunda necesitas más pulsaciones para el mismo ritmo (ajustado por pendiente), hay deriva.</p><ul><li><b>Menos del 5 %:</b> buena señal, base aeróbica sólida a ese ritmo.</li><li><b>5–8 %:</b> deriva moderada, habitual con calor o fatiga acumulada.</li><li><b>Más del 8 %:</b> deriva alta; puede influir calor, deshidratación, fatiga o un ritmo por encima de tu nivel aeróbico.</li><li><b>Qué mirar:</b> la tendencia entre tiradas parecidas, no una sesión aislada.</li></ul>'],
  'historico':['Histórico de preparación','<p>Cómo preparaste una carrera pasada: volumen semanal, tiradas largas, sesiones de calidad, semana pico, taper y resultado, calculado desde tus entrenamientos.</p><ul><li><b>Qué mirar:</b> la progresión de km por semana y la semana pico frente a tu preparación actual.</li><li><b>Notas:</b> apunta qué funcionó; tu entrenador las lee y las tiene en cuenta al planificar, sobre todo en bloque de maratón.</li></ul>'],
  'objetivos':['Cuenta atrás de objetivos','<p>Solo el nombre de cada carrera u objetivo y cuánto falta, desde tu perfil y las carreras del calendario. La barra de cercanía se llena en los últimos 180 días: mide lo cerca que está la fecha, no tu progreso de entrenamiento.</p><ul><li><b>Qué mirar:</b> si un objetivo no aparece, añade su fecha en tu perfil o crea la carrera en el calendario.</li></ul>'],
- 'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza carga, descanso y molestias registradas. No diagnostica: sirve para decidir si conviene vigilar o suavizar.</p><ul><li><b>Puntos de factores:</b> suma de señales; 0 sin factores, menos de 1,5 factores leves, de 1,5 a menos de 3 ámbar y 3 o más rojo.</li><li><b>Monotonía:</b> variedad de la carga diaria. Hasta 1,5 bien; 1,5–2 atención; más de 2 alto, faltan días fáciles reales.</li><li><b>Tensión:</b> carga de impacto de 7 días × monotonía. La carga de impacto pondera cada deporte por su impacto mecánico: running 1,0, caminar 0,6, fuerza 0,45, bici 0,3, natación 0,2 y otros 0,5, así una semana sin impacto no cuenta como una de running. Subir más del 30 % solo suma riesgo si el nivel absoluto es relevante (tensión de impacto actual de 100 o más y anterior de 30 o más): retomar tras una semana casi parada no dispara la alarma.</li><li><b>Carga 7 días:</b> suma de carga total de la semana, con su carga de impacto y el desglose por deporte. Tampoco hay un máximo universal; el salto frente a la semana anterior solo marca alto si la carga de impacto llega a 100.</li><li><b>Sin descanso:</b> días seguidos con actividad. Hasta 6 bien; 7–9 atención; 10 o más alto.</li><li><b>Tirada larga:</b> su peso en el volumen semanal. Hasta el 30 % bien; 30–40 % atención; más del 40 % alto.</li><li><b>Molestias:</b> máximo registrado en 28 días. 0–2 bien; 3–4 leve; 5–6 atención; 7–10 alto.</li></ul>'],
+ 'riesgo':['Carga y riesgo','<p>Semáforo genérico que cruza carga, descanso y molestias registradas. No diagnostica: sirve para decidir si conviene vigilar o suavizar.</p><ul><li><b>Puntos de factores:</b> suma de señales; 0 sin factores, menos de 1,5 factores leves, de 1,5 a menos de 3 ámbar y 3 o más rojo.</li><li><b>Monotonía:</b> variedad de la carga diaria. Hasta 1,5 bien; 1,5–2 atención; más de 2 alto, faltan días fáciles reales.</li><li><b>Tensión:</b> carga de impacto de 7 días × monotonía. La carga de impacto pondera cada deporte por su impacto mecánico: running 1,0, caminar 0,6, fuerza 0,45, bici 0,3, natación 0,2 y otros 0,5, así una semana sin impacto no cuenta como una de running. Subir más del 30 % solo suma riesgo si el nivel absoluto es relevante (tensión de impacto actual de 100 o más y anterior de 30 o más): retomar tras una semana casi parada no dispara la alarma.</li><li><b>Carga 7 días:</b> suma de carga total de la semana, con su carga de impacto y el desglose por deporte. Tampoco hay un máximo universal; el salto frente a la semana anterior solo marca alto si la carga de impacto llega a 100.</li><li><b>Sin descanso:</b> días seguidos con actividad. Hasta 6 bien; 7–9 atención; 10 o más alto.</li><li><b>Tirada larga:</b> solo cuenta como tirada larga una carrera de 15 km o 90 min o más (el mismo criterio del formulario y el detalle); su peso en el volumen semanal: hasta el 30 % bien, 30–40 % atención, más del 40 % alto. Por debajo de ese tamaño es la carrera más larga de la semana y no suma riesgo por porcentaje, aunque sea el 100 % de una semana con poco running.</li><li><b>Molestias:</b> máximo registrado en 28 días. 0–2 bien; 3–4 leve; 5–6 atención; 7–10 alto.</li></ul>'],
  'adherencia':['Adherencia al plan','<p>Cuánto del plan se cumple, semana a semana. Solo cuentan las sesiones ya vencidas.</p><ul><li><b>Cumplida:</b> hecha y parecida a lo planificado.</li><li><b>Modificada:</b> hecha, pero con más de un 25 % de desvío en distancia o duración, sustituida por otra sesión ese día o hecha al día siguiente (movida).</li><li><b>Saltada:</b> vencida sin actividad que la cubra.</li><li><b>Hoy y futuras:</b> pendientes, no penalizan. Los días de descanso tampoco.</li><li><b>Porcentaje:</b> sesiones hechas (cumplidas y modificadas) entre planificadas vencidas. La carga real incluye también lo no planificado.</li></ul>'],
  'deuda-sueno':['Deuda de sueño','<p>Diferencia acumulada entre lo dormido y tu objetivo en los últimos 7 días con registro. Dormir de más un día compensa solo en parte.</p><ul><li><b>Deuda pequeña:</b> semana razonable.</li><li><b>Deuda creciente:</b> adelanta la hora de acostarte unos días.</li><li><b>Qué mirar:</b> la media y la regularidad, no una noche.</li></ul>'],
  'modo-carrera':['Modo carrera','<p>Guarda el evento como carrera en Intervals y genera parciales por tramo, puntos de gel y checklist del día D.</p><ul><li><b>Salida controlada:</b> primer tramo algo más lento que el objetivo.</li><li><b>Geles:</b> repartidos según hidratos por hora.</li><li><b>Qué mirar:</b> el objetivo manda sobre el parcial si las sensaciones dicen otra cosa.</li></ul>'],
@@ -1521,6 +1605,7 @@ function hrvBandHtml(band){
   +'<div class="hrv-band-sub">4 semanas'+(Number.isFinite(band.today)?' · Hoy '+band.today+' ms':'')+'</div></div>';
 }
 function renderDashboard(d){d=d||{};d.wellness=d.wellness||[];d.weekly=d.weekly||[];d.events=d.events||[];d.activities=d.activities||[];
+ if(Array.isArray(d.pain))rememberKnownPain(d.pain);
  $('login').hidden=true;$('app').hidden=false;
  renderUpdated(d.updated?{...d.updated,rate_limited:d.rate_limited,stale_at:d.stale_at}:null);
  const w=d.today||{},f=d.fitness||{},rd=d.readiness||{};
@@ -1653,6 +1738,28 @@ function renderReviewForm(box,a,opts={}){
   +'<div><span>Líquidos (ml) · molestias GI (0-10)</span><span class="row"><input id="fluids" type="number" min="0" placeholder="ml" style="width:90px"><input id="gi" type="number" min="0" max="10" placeholder="GI" style="width:70px"></span></div>'
   :'';
  const rpeVal=pre.rpe!=null?pre.rpe:(a.rpe||5);
+ // Desplegable de molestias conocidas (v7.81.0): por defecto no se
+ // registra nada; elegir una conocida precarga su última nota (editable,
+ // incluido 0 = resuelta) y «Otra zona nueva…» abre texto libre.
+ const knownPain=knownPainOptions(opts.knownPain);
+ const painOpts=knownPain.map(r=>'<option value="'+esc(r.zone)
+  +'" data-last="'+esc(r.intensity)+'" data-date="'+esc(r.date)+'">'
+  +esc(painZoneLabel(r.zone)+' · '+r.intensity+'/10 · '+painDateText(r.date))
+  +'</option>').join('');
+ const painIntOpts=Array.from({length:11},(_,i)=>
+  '<option value="'+i+'">'+(i===0?'0 · resuelta':i+'/10')+'</option>').join('');
+ const painRows='<div class="review-pain"><span>¿Alguna molestia?</span>'
+  +'<select id="painzone" aria-label="Molestia a registrar">'
+  +'<option value="" selected>Sin molestia / no registrar</option>'
+  +painOpts
+  +'<option value="__otra">Otra zona nueva…</option></select>'
+  +'<div id="painFreeWrap" hidden><input id="painfreezone" maxlength="40"'
+  +' placeholder="Zona nueva" aria-label="Zona nueva"></div>'
+  +'<div class="review-pain-int" id="painIntWrap" hidden>'
+  +'<span>Nota de la molestia</span>'
+  +'<select id="painint" aria-label="Nota de la molestia de 0 a 10">'
+  +painIntOpts+'</select></div>'
+  +'<p class="sub review-pain-hint" id="painHint" hidden></p></div>';
  box.hidden=false;
  box.innerHTML=`<h2>${edit?'✏️ Editar notas del entreno':'✅ Entrenamiento completado'}</h2>
  <p class="review-head" style="margin:4px 0 12px"><b>${esc(cap(a.name))}</b> · ${a.date||''}${a.km?' · '+distFmt(a.km,a.type):''}${a.pace?' · '+String(a.pace).replace(' min/km','/km').replace(' min/100m','/100m'):''}</p>
@@ -1661,19 +1768,48 @@ function renderReviewForm(box,a,opts={}){
   <div><span>RPE (1-10): <b id="rpev">${rpeVal}</b></span><input id="rpe" type="range" min="1" max="10" value="${rpeVal}"></div>
   <div><span>Sensaciones</span><select id="feel">${[['1','Muy fuerte'],['2','Fuerte'],['3','Normal'],['4','Flojo'],['5','Muy flojo']].map(o=>'<option value="'+o[0]+'"'+(String(pre.feel||3)===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')}</select></div>
   ${sportRows}
-  <div><span>¿Alguna molestia?</span><span class="row"><input id="painzone" placeholder="Zona" style="width:130px"><input id="painint" type="number" min="0" max="10" placeholder="0-10" style="width:70px"></span></div>
+  ${painRows}
   ${nutritionRows}
  </div>
  <p><input id="note" placeholder="Nota para el entrenador (opcional)" style="width:100%" value="${esc(pre.note||'')}"></p>
  <div class="row"><button id="sendReview">Guardar</button><button class="ghost" id="skipReview">${edit?'Cancelar':'Ahora no'}</button><span class="sub" id="reviewMsg"></span></div>`;
  box.querySelector('#rpe').oninput=e=>box.querySelector('#rpev').textContent=e.target.value;
+ const painSel=box.querySelector('#painzone'),painInt=box.querySelector('#painint');
+ const painFreeWrap=box.querySelector('#painFreeWrap');
+ const painIntWrap=box.querySelector('#painIntWrap');
+ const painHint=box.querySelector('#painHint');
+ painSel.onchange=()=>{
+  const v=painSel.value,opt=painSel.selectedOptions[0];
+  painFreeWrap.hidden=v!=='__otra';
+  painIntWrap.hidden=!v;
+  if(!v){painHint.hidden=true;painHint.textContent='';return}
+  painHint.hidden=false;
+  if(v==='__otra'){
+   painInt.value='1';
+   painHint.textContent='Escribe la zona y marca su nota; 0 significa sin molestia.';
+   box.querySelector('#painfreezone').focus();
+   return;
+  }
+  painInt.value=String(opt?.dataset.last??0);
+  painHint.textContent='Último registro: '+(opt?.dataset.last??'—')+'/10'
+   +(opt?.dataset.date?' el '+painDateText(opt.dataset.date):'')
+   +'. Pon 0 si ya está resuelta.';
+ };
  if(longRun){const upd=()=>{const g=+box.querySelector('#gels').value||0,c=+box.querySelector('#gelcarbs').value||0;
    box.querySelector('#carbsTotal').textContent=g&&c?Math.round(g*c)+' g':'—'};
   box.querySelector('#gels').oninput=upd;box.querySelector('#gelcarbs').oninput=upd}
  box.querySelector('#skipReview').onclick=()=>{if(opts.onSkip)opts.onSkip();else box.hidden=true};
  box.querySelector('#sendReview').onclick=async()=>{
-  const btn=box.querySelector('#sendReview');if(btn.disabled)return;btn.disabled=true;
+  const btn=box.querySelector('#sendReview');if(btn.disabled)return;
   const q=id=>box.querySelector('#'+id);
+  const painSelVal=q('painzone').value;
+  const painZone=painSelVal==='__otra'?q('painfreezone').value.trim():painSelVal;
+  if(painSelVal==='__otra'
+     &&painZone.replace(/[^a-záéíóúñü0-9]/gi,'').length<2){
+   q('reviewMsg').textContent='Escribe la zona nueva o elige «Sin molestia».';
+   q('painfreezone').focus();return;
+  }
+  btn.disabled=true;
   q('reviewMsg').textContent='Guardando…';
   const answers={};
   ['groups','muscle_feel','soreness','technique','water_feel','legs','comfort'].forEach(k=>{
@@ -1681,7 +1817,7 @@ function renderReviewForm(box,a,opts={}){
   const body={activity_id:a.id,sport,edit,rpe:+q('rpe').value,feel:+q('feel').value,
    series:q('series')?q('series').value:'',answers,note:q('note').value,
    distance_km:q('distkm')&&q('distkm').value!==''?+q('distkm').value:null,
-   pain_zone:q('painzone').value,pain_intensity:+(q('painint').value||0),
+   pain_zone:painZone,pain_intensity:painZone?+q('painint').value:null,
    gels_count:longRun?+(q('gels').value||0)||null:null,
    gel_carbs_g:longRun?+(q('gelcarbs').value||0)||null:null,
    salt_tablets:longRun?+(q('salt').value||0)||null:null,
@@ -1690,9 +1826,18 @@ function renderReviewForm(box,a,opts={}){
    gi_issues:longRun&&q('gi').value!==''?+q('gi').value:null};
   try{
    const r=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('panel_token')},body:JSON.stringify(body)});
-   if(r.ok){if(opts.onSaved)opts.onSaved();
-    else box.innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>'}
-   else{q('reviewMsg').textContent='Error al guardar, inténtalo otra vez.';btn.disabled=false}
+   const data=await r.json().catch(()=>({}));
+   if(r.ok){
+    if(data.pain){knownPainRecords=[...knownPainRecords,
+     {zone:data.pain.zone,date:data.pain.date||a.date,
+      intensity:data.pain.intensity,moment:'despues',occurrence:null}];
+     knownPainLoaded=true}
+    const painTxt=data.pain?'<p class="sub">Molestia registrada: '
+     +esc(painZoneLabel(data.pain.zone))+' '+esc(data.pain.intensity)+'/10.</p>':'';
+    if(opts.onSaved)opts.onSaved(data);
+    else box.innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>'+painTxt;
+   }
+   else{q('reviewMsg').textContent=cap(data.error||'Error al guardar, inténtalo otra vez.');btn.disabled=false}
   }catch(e){q('reviewMsg').textContent='Sin conexión. Inténtalo otra vez.';btn.disabled=false}
  };
 }
@@ -1702,8 +1847,11 @@ function showReview(d){
  const a=(d.activities||[]).find(x=>!done.has(String(x.id)) && x.date>=new Date(Date.now()-3*864e5).toISOString().slice(0,10));
  if(!a){$('review').hidden=true;return}
  const mark=()=>{let r=[];try{r=JSON.parse(localStorage.getItem('reviewed')||'[]')}catch(e){} if(!Array.isArray(r))r=[]; if(!r.map(String).includes(String(a.id)))r.push(String(a.id)); try{localStorage.setItem('reviewed',JSON.stringify(r.slice(-200)))}catch(e){}};
- renderReviewForm($('review'),a,{onSkip:()=>{mark();$('review').hidden=true},
-  onSaved:()=>{mark();$('review').innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>';load()}});
+ renderReviewForm($('review'),a,{knownPain:d.pain,
+  onSkip:()=>{mark();$('review').hidden=true},
+  onSaved:(data)=>{mark();$('review').innerHTML='<h2>✅ Guardado</h2><p class="sub">Ya está en Intervals para Claude.</p>'
+   +(data?.pain?'<p class="sub">Molestia registrada: '+esc(painZoneLabel(data.pain.zone))
+     +' '+esc(data.pain.intensity)+'/10.</p>':'');load()}});
 }
 
 
@@ -1900,7 +2048,7 @@ function renderRisk(rp){
   const bySport=Object.entries(m.load_by_sport||{})
    .map(([k,v])=>(sportNames[k]||cap(k))+' '+v).join(' · ');
   const impactTxt=m.impact_load!=null
-   ?' · Impacto '+m.impact_load+' · Running '+(m.run_load||0)+(bySport?' · '+bySport:''):'';
+   ?' · Impacto '+m.impact_load+(bySport?' · '+bySport:''):'';
   const lowNote=pct!=null&&pct>10&&!relevant
    ?((m.run_load||0)<=5?' · Semana ligera sin impacto: el salto viene de una semana casi parada'
      :' · Nivel de impacto bajo'):'';
@@ -1916,11 +2064,24 @@ function renderRisk(rp){
  }
  if(m.longest_km){
   const share=m.longest_share_pct;
-  const s=share!=null&&share>40?['high','Alto','La tirada larga domina tu semana']
-   :share!=null&&share>30?['mid','Atención','La tirada larga pesa bastante esta semana']
-   :['good','Bien','Peso razonable dentro de la semana'];
-  cards.push(riskMetric('Tirada larga',numEs(m.longest_km,1)+' km',s[0],s[1],
-   share!=null?'Es el '+share+' % de tu volumen semanal':'Tirada más larga de la semana'));
+  // Solo es tirada larga desde 15 km o 90 min (flag del servidor; en
+  // copias antiguas sin flag se deriva por km para no marcar Alto una
+  // carrera corta). Por debajo: carrera más larga, Bien, no suma.
+  const isLong=typeof m.longest_is_long_run==='boolean'
+   ?m.longest_is_long_run:m.longest_km>=15;
+  if(!isLong){
+   cards.push(riskMetric('Carrera más larga',numEs(m.longest_km,1)+' km','good','Bien',
+    (share!=null?'Es el '+share+' % de tu volumen semanal, pero aún no es tirada larga'
+      :'Aún no es tirada larga')
+     +' (desde 15 km o 90 min): no suma riesgo'));
+  }else{
+   const s=share!=null&&share>40?['high','Alto']
+    :share!=null&&share>30?['mid','Atención']:['good','Bien'];
+   const mins=m.longest_minutes?' · '+m.longest_minutes+' min':'';
+   cards.push(riskMetric('Tirada larga',numEs(m.longest_km,1)+' km',s[0],s[1],
+    share!=null?'Es el '+share+' % de tu volumen semanal'+mins
+     :'Tirada más larga de la semana'+mins));
+  }
  }
  painRecordsById={};
  const pain=(rp.pain_zones||[]).map(z=>{
@@ -2246,6 +2407,7 @@ async function loadRacePrep(date){
    :'<p class="sub">No se pudo cargar el histórico. <button type="button" class="ghost" onclick="loadRacePrep()">Reintentar</button></p>'}
 }
 function renderInsights(d){d=d||{};d.predictions=d.predictions||[];d.best_efforts=d.best_efforts||[];
+ if(d.risk_panel?.pain_zones)rememberKnownPainZones(d.risk_panel.pain_zones);
   const names={5000:'5K',10000:'10K',21097.5:'Media maratón',42195:'Maratón'};
   safeCard($('preds'),()=>{$('preds').innerHTML='<div class="grid">'+d.predictions.map(p=>'<div class="card" style="padding:12px"><h2>'+names[p.distance_m]+'</h2>'
    +(p.secs?'<div class="big" style="font-size:21px" data-count="'+p.secs+'" data-count-key="pred:'+p.distance_m+'" data-count-fmt="hms">'+hms(p.secs)+'</div><div class="sub">'+paceFmt(p.pace_secs)+' · '+hms(p.low)+'–'+hms(p.high)+'</div>':'<div class="sub">Sin datos suficientes</div>')+'</div>').join('')
