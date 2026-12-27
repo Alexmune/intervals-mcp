@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.80.2");
+  assert.equal(h.version, "7.81.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1739,7 +1739,7 @@ test("v7.67: push retirado por completo y PWA instalable intacta", async () => {
   const sw = await (await fetch(`${base}/sw.js`)).text();
   assert.ok(!sw.includes("addEventListener('push'") && !sw.includes("notificationclick")
     && !sw.includes("showNotification"), "service worker sin push");
-  assert.ok(sw.includes("app-shell-7.80.2"), "service worker cachea el shell versionado");
+  assert.ok(sw.includes("app-shell-7.81.0"), "service worker cachea el shell versionado");
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   assert.equal(manifest.display, "standalone", "PWA instalable se queda");
   const page = await (await fetch(`${base}/app`)).text();
@@ -1861,7 +1861,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.80.2");
+  assert.equal(health.version, "7.81.0");
   mock.state.fail.length = 0;
 });
 
@@ -2044,7 +2044,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.80.2");
+    assert.equal(health.version, "7.81.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -3929,4 +3929,177 @@ test("v7.80.2: molestia del chat visible en el panel al instante, sin reapertura
   const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
   assert.match(srv, /app-shell-\$\{VERSION\}/, "shell versionado por versión");
   assert.match(srv, /appendPainRecord/, "una sola vía de registro de molestias");
+});
+
+
+test("v7.81.0: carrera corta no es tirada larga y desplegable de molestias", async () => {
+  const jsonOf = (text) => JSON.parse(text.slice(text.lastIndexOf("\n{") + 1));
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  // Fechas fijas verificadas (semanas lunes-domingo, 2023, aisladas de
+  // los fixtures relativos): 8 ene, 12 feb, 12 mar, 9/16 abr y 7/14 may
+  // de 2023 son domingo; 10 may miércoles y 12 may viernes.
+  const run = (id, date, km, mins, load = 20) => ({ id,
+    name: `Carrera de ejemplo ${id}`, type: "Run",
+    start_date_local: `${date}T18:00:00`, distance: Math.round(km * 1000),
+    moving_time: mins * 60, elapsed_time: mins * 60,
+    icu_training_load: load, description: "" });
+  mock.state.activities.push(
+    run("v781-corta", "2023-01-08", 5.4, 30),
+    run("v781-larga-km", "2023-02-12", 16, 85, 90),
+    run("v781-larga-min", "2023-03-12", 12, 95, 80),
+    run("v781-salto-prev", "2023-04-09", 5, 30),
+    run("v781-salto-corta", "2023-04-16", 8, 45, 25),
+    run("v781-salto-prev10", "2023-05-07", 10, 55, 50),
+    run("v781-salto-vol1", "2023-05-10", 14, 75, 60),
+    run("v781-salto-vol2", "2023-05-12", 14, 75, 60),
+    run("v781-salto-larga", "2023-05-14", 16, 85, 70));
+
+  // Captura reproducida: única carrera 5,4 km, 100 % del volumen.
+  const corta = await callTool("get_injury_risk", { days: 28, date: "2023-01-08" });
+  const cortaJ = jsonOf(corta.text);
+  assert.equal(cortaJ.metrics.longest_km, 5.4);
+  assert.equal(cortaJ.metrics.longest_minutes, 30);
+  assert.equal(cortaJ.metrics.longest_share_pct, 100);
+  assert.equal(cortaJ.metrics.weekly_run_km, 5.4);
+  assert.equal(cortaJ.metrics.longest_is_long_run, false,
+    "5,4 km en 30 min no es tirada larga");
+  assert.equal(cortaJ.score, 0, `sin puntos por la carrera corta: ${cortaJ.reasons}`);
+  assert.ok(!cortaJ.reasons.some(r => /tirada larga/i.test(r)),
+    `sin motivo de tirada larga: ${cortaJ.reasons}`);
+  assert.match(corta.text, /carrera más larga 5\.4 km/);
+  assert.doesNotMatch(corta.text, /tirada larga 5\.4 km/);
+  const cortaWeek = cortaJ.weeks[cortaJ.weeks.length - 1];
+  assert.equal(cortaWeek.is_long_run, false);
+  assert.equal(cortaWeek.longest_minutes, 30);
+
+  // Tirada real por km: 16 km única carrera, 100 % => motivo y +0,5.
+  const largaKm = jsonOf((await callTool("get_injury_risk",
+    { days: 28, date: "2023-02-12" })).text);
+  assert.equal(largaKm.metrics.longest_is_long_run, true);
+  assert.equal(largaKm.score, 0.5, `solo el share: ${largaKm.reasons}`);
+  assert.ok(largaKm.reasons.some(r =>
+    r === "La tirada larga es el 100% del volumen semanal"));
+
+  // Tirada real por duración: 12 km en 95 min califica igual.
+  const largaMin = jsonOf((await callTool("get_injury_risk",
+    { days: 28, date: "2023-03-12" })).text);
+  assert.equal(largaMin.metrics.longest_km, 12);
+  assert.equal(largaMin.metrics.longest_minutes, 95);
+  assert.equal(largaMin.metrics.longest_is_long_run, true,
+    "12 km en 95 min es tirada larga por duración");
+  assert.equal(largaMin.score, 0.5);
+  assert.ok(largaMin.reasons.some(r => /tirada larga es el 100%/.test(r)));
+
+  // Salto 5 -> 8 km: la actual no es tirada larga, no suma.
+  const saltoCorto = jsonOf((await callTool("get_injury_risk",
+    { days: 28, date: "2023-04-16" })).text);
+  assert.equal(saltoCorto.metrics.longest_is_long_run, false);
+  assert.ok(!saltoCorto.reasons.some(r => /salto de tirada/i.test(r)),
+    `sin salto con carrera corta: ${saltoCorto.reasons}`);
+  assert.equal(saltoCorto.score, 0);
+
+  // Salto 10 -> 16 km con volumen (44 km, share 36 %): suma el salto,
+  // sin punto de share.
+  const saltoLargo = jsonOf((await callTool("get_injury_risk",
+    { days: 28, date: "2023-05-14" })).text);
+  assert.equal(saltoLargo.metrics.longest_is_long_run, true);
+  assert.equal(saltoLargo.metrics.weekly_run_km, 44);
+  assert.equal(saltoLargo.metrics.longest_share_pct, 36);
+  assert.ok(saltoLargo.reasons.some(r =>
+    r === "Salto de tirada larga: 16 km frente a 10 km"),
+    `salto real suma: ${saltoLargo.reasons}`);
+  assert.ok(!saltoLargo.reasons.some(r => /volumen semanal/.test(r)),
+    "share 36 % no suma el 0,5");
+  assert.equal(saltoLargo.score, 1, `solo el salto: ${saltoLargo.reasons}`);
+
+  // Página: tarjeta, desplegable y sin Running duplicado.
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of ["Carrera más larga", "aún no es tirada larga",
+    "longest_is_long_run", "m.longest_km>=15",
+    "Sin molestia / no registrar", "Otra zona nueva…",
+    '<select id="painzone"', '<select id="painint"', "0 · resuelta",
+    "function knownPainOptions", "knownPainLoaded", "Último registro:",
+    "15 km o 90 min"])
+    assert.ok(page.includes(needle), `falta ${needle} en la app`);
+  assert.ok(!page.includes('<input id="painzone"'),
+    "la zona ya no es texto libre como vía principal");
+  assert.ok(!page.includes("' · Running '+(m.run_load"),
+    "Carga 7 días sin Running duplicado");
+  assert.ok(page.includes("bySport"), "desglose por deporte conservado");
+
+  // Formulario con zona conocida a 0: registra resuelta y no duplica.
+  const reviewAct = (id) => ({ id, name: `Sesión de ejemplo ${id}`,
+    type: "Run", start_date_local: `${day(0)}T18:00:00`, distance: 8000,
+    moving_time: 2400, elapsed_time: 2400, icu_training_load: 40,
+    description: "" });
+  mock.state.activities.push(reviewAct("v781-review-zero"),
+    reviewAct("v781-review-none"), reviewAct("v781-review-bad"));
+  const todayW = () => mock.state.wellness.find(w => w.id === day(0));
+  const painCount = () => ((todayW()?.comments || "").match(/\[pain\]/g) || []).length;
+
+  const zeroBody = { activity_id: "v781-review-zero", sport: "running",
+    rpe: 6, feel: 3, series: "Como estaba previsto", answers: {},
+    note: "Nota de ejemplo", pain_zone: "zona_de_ejemplo", pain_intensity: 0 };
+  let r = await fetch(`${base}/api/review`, { method: "POST", headers: auth,
+    body: JSON.stringify(zeroBody) });
+  assert.equal(r.status, 200);
+  let saved = await r.json();
+  assert.deepEqual(
+    { zone: saved.pain.zone, intensity: saved.pain.intensity,
+      duplicate: saved.pain.duplicate, verified: saved.pain.verified },
+    { zone: "zona_de_ejemplo", intensity: 0, duplicate: false, verified: true },
+    "respuesta pain con 0 verificado");
+  assert.match(todayW().comments,
+    /\[pain\] zone=zona_de_ejemplo intensity=0 moment=despues/);
+  r = await fetch(`${base}/api/review`, { method: "POST", headers: auth,
+    body: JSON.stringify(zeroBody) });
+  assert.equal(r.status, 200);
+  saved = await r.json();
+  assert.equal(saved.pain.duplicate, true, "reintento deduplicado");
+  assert.equal(((todayW().comments || "")
+    .match(/\[pain\] zone=zona_de_ejemplo intensity=0 moment=despues/g) || []).length, 1,
+    "una sola línea [pain] a 0 tras reintentar");
+  const zeroAct = mock.state.activities.find(a => a.id === "v781-review-zero");
+  assert.equal(((zeroAct.description || "").match(/\[diario\]/g) || []).length, 1,
+    "diario sin duplicar al reintentar");
+  assert.equal(((todayW().comments || "")
+    .match(/\[review\] activity=v781-review-zero/g) || []).length, 1,
+    "review sin duplicar al reintentar");
+
+  // Sin zona: no se crea [pain] y la respuesta lleva pain null.
+  const beforeNone = painCount();
+  r = await fetch(`${base}/api/review`, { method: "POST", headers: auth,
+    body: JSON.stringify({ activity_id: "v781-review-none", sport: "running",
+      rpe: 5, feel: 3, answers: {}, pain_zone: "", pain_intensity: null }) });
+  assert.equal(r.status, 200);
+  saved = await r.json();
+  assert.equal(saved.pain, null);
+  assert.equal(painCount(), beforeNone, "sin zona no se registra molestia");
+
+  // Zona con intensidad inválida o ausente: 400 sin escribir nada.
+  const beforeBad = painCount();
+  for (const bad of [{ pain_zone: "rodilla", pain_intensity: 11 },
+                     { pain_zone: "rodilla" },
+                     { pain_zone: "rodilla", pain_intensity: "" }]) {
+    r = await fetch(`${base}/api/review`, { method: "POST", headers: auth,
+      body: JSON.stringify({ activity_id: "v781-review-bad", sport: "running",
+        rpe: 5, feel: 3, answers: {}, note: "No debe guardarse", ...bad }) });
+    assert.equal(r.status, 400, `debe rechazar ${JSON.stringify(bad)}`);
+    assert.ok((await r.json()).error);
+  }
+  const badAct = mock.state.activities.find(a => a.id === "v781-review-bad");
+  assert.equal(badAct.description || "", "", "sin diario tras el 400");
+  assert.ok(!(todayW().comments || "").includes("[review] activity=v781-review-bad"),
+    "sin línea [review] tras el 400");
+  assert.equal(painCount(), beforeBad, "sin [pain] tras el 400");
+
+  // Compatibilidad: cliente viejo con zona e intensidad >0 sigue igual.
+  r = await fetch(`${base}/api/review`, { method: "POST", headers: auth,
+    body: JSON.stringify({ activity_id: "v781-review-bad", sport: "running",
+      rpe: 5, feel: 3, answers: {}, pain_zone: "rodilla", pain_intensity: 2 }) });
+  assert.equal(r.status, 200);
+  saved = await r.json();
+  assert.equal(saved.pain.zone, "rodilla");
+  assert.equal(saved.pain.intensity, 2);
+  assert.equal(saved.pain.verified, true);
 });

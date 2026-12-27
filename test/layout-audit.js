@@ -173,7 +173,7 @@ for (const phrase of ["Carga variada, con días fáciles", "Carga de impacto × 
   "Sin factores que sumen riesgo"])
   check(html.includes(phrase), `Falta la interpretación de riesgo: ${phrase}`);
 for (const phrase of ["Sube desde una semana casi parada; nivel absoluto bajo",
-  "Semana ligera sin impacto", "Impacto ", "Running ",
+  "Semana ligera sin impacto", "Impacto ",
   "carga de impacto pondera"])
   check(html.includes(phrase), `Falta la explicación de impacto v7.79: ${phrase}`);
 check(html.includes("d+(d===1?' día':' días')"),
@@ -616,6 +616,34 @@ for (const needle of ["function safeCard", "function validBand", "safeCard($('ch
     const btnW = (innerW - 5 * 4) / 6; // gap 4px entre 6 botones
     check(btnW >= 48,
       `v7.78: botón de navegación a 360px con objetivo táctil (${btnW.toFixed(1)}px)`);
+  }
+}
+
+// v7.81: carrera más larga vs tirada larga y desplegable de molestias
+// conocidas a todo el ancho, sin Running duplicado en Carga 7 días.
+{
+  check(html.includes("Carrera más larga") && html.includes("aún no es tirada larga")
+    && html.includes("longest_is_long_run") && html.includes("m.longest_km>=15"),
+    "v7.81: la tarjeta debe distinguir carrera más larga de tirada larga (con fallback de caché)");
+  check(!html.includes("' · Running '+(m.run_load"),
+    "v7.81: Carga 7 días no debe duplicar Running junto al impacto");
+  check(html.includes(".form-grid>div.review-pain{grid-template-columns:minmax(0,1fr)")
+    && html.includes(".review-pain select,.review-pain input{width:100%;max-width:none;min-height:44px")
+    && html.includes(".review-pain [hidden]{display:none!important}")
+    && html.includes(".review-pain-int{display:grid;grid-template-columns:minmax(0,1fr) 132px"),
+    "v7.81: bloque de molestia a todo el ancho con selectores de 44px");
+  check(html.includes("Sin molestia / no registrar")
+    && html.includes("Otra zona nueva…")
+    && html.includes('<select id="painzone"')
+    && html.includes('<select id="painint"')
+    && !html.includes('<input id="painzone"'),
+    "v7.81: desplegable de zonas conocidas, sin texto libre como vía principal");
+  // A 360/390px el bloque ocupa el ancho útil de la tarjeta y la fila de
+  // nota (etiqueta flexible + selector 132px + hueco) cabe sin solapar.
+  for (const viewport of [360, 390]) {
+    const contentW = viewport - 2 * 10 - 2 * 13;
+    check(132 + 10 + 120 <= contentW,
+      `v7.81: fila de nota de molestia cabe a ${viewport}px (${contentW}px útiles)`);
   }
 }
 
