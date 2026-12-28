@@ -77,7 +77,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.81.0");
+  assert.equal(h.version, "7.82.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -280,7 +280,7 @@ test("validación de entradas: fecha imposible y límite absurdo", async () => {
 test("get_injury_risk sin registros de dolor: panel de carga igualmente", async () => {
   const { text } = await callTool("get_injury_risk", { days: 7, date: day(-20) });
   assert.match(text, /RIESGO DE LESIÓN/);
-  assert.match(text, /Sin registros de dolor/);
+  assert.match(text, /Sin zonas con molestias registradas/);
   assert.match(text, /monotonía/);
   assert.match(text, /Días consecutivos sin descanso/);
 });
@@ -1739,7 +1739,7 @@ test("v7.67: push retirado por completo y PWA instalable intacta", async () => {
   const sw = await (await fetch(`${base}/sw.js`)).text();
   assert.ok(!sw.includes("addEventListener('push'") && !sw.includes("notificationclick")
     && !sw.includes("showNotification"), "service worker sin push");
-  assert.ok(sw.includes("app-shell-7.81.0"), "service worker cachea el shell versionado");
+  assert.ok(sw.includes("app-shell-7.82.0"), "service worker cachea el shell versionado");
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   assert.equal(manifest.display, "standalone", "PWA instalable se queda");
   const page = await (await fetch(`${base}/app`)).text();
@@ -1861,7 +1861,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.81.0");
+  assert.equal(health.version, "7.82.0");
   mock.state.fail.length = 0;
 });
 
@@ -2044,7 +2044,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.81.0");
+    assert.equal(health.version, "7.82.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -4016,7 +4016,7 @@ test("v7.81.0: carrera corta no es tirada larga y desplegable de molestias", asy
   const page = await (await fetch(`${base}/app`)).text();
   for (const needle of ["Carrera más larga", "aún no es tirada larga",
     "longest_is_long_run", "m.longest_km>=15",
-    "Sin molestia / no registrar", "Otra zona nueva…",
+    "No registrar", "Sin molestias", "Otra zona nueva…",
     '<select id="painzone"', '<select id="painint"', "0 · resuelta",
     "function knownPainOptions", "knownPainLoaded", "Último registro:",
     "15 km o 90 min"])
@@ -4102,4 +4102,239 @@ test("v7.81.0: carrera corta no es tirada larga y desplegable de molestias", asy
   assert.equal(saved.pain.zone, "rodilla");
   assert.equal(saved.pain.intensity, 2);
   assert.equal(saved.pain.verified, true);
+});
+
+test("v7.82.0: «Sin molestias» distinto de «No registrar» y estado vigente", async () => {
+  const jsonOf = (text) => JSON.parse(text.slice(text.lastIndexOf("\n{") + 1));
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const post = async (body) => {
+    const r = await fetch(`${base}/api/review`, { method: "POST", headers: auth,
+      body: JSON.stringify(body) });
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  };
+  const act = (id, date = day(0), description = "") => ({ id,
+    name: `Sesión de ejemplo ${id}`, type: "Run",
+    start_date_local: `${date}T18:00:00`, distance: 8000,
+    moving_time: 2400, elapsed_time: 2400, icu_training_load: 40,
+    description });
+  const findAct = (id) => mock.state.activities.find(a => a.id === id);
+  const todayW = () => mock.state.wellness.find(w => w.id === day(0));
+  const painCount = () => ((todayW()?.comments || "").match(/\[pain\]/g) || []).length;
+
+  // Página: tres estados distintos, pista y mensajes diferenciados.
+  const page = await (await fetch(`${base}/app`)).text();
+  for (const needle of [">No registrar</option>", ">Sin molestias</option>",
+    "__sin_molestias", "pain_status",
+    "Queda registrado expresamente para este entreno",
+    "No es lo mismo que no registrar",
+    "Sin molestias registrado para este entreno.",
+    "Sin zonas con molestias registradas en 28 días",
+    "Último «sin molestias» tras entreno:",
+    "sin molestias tras entreno el"])
+    assert.ok(page.includes(needle), `falta ${needle} en la app`);
+  assert.ok(!page.includes("Sin molestia / no registrar"),
+    "la opción única antigua ya no existe");
+  assert.ok(page.indexOf(">No registrar</option>")
+    < page.indexOf(">Sin molestias</option>"),
+    "«No registrar» va antes que «Sin molestias»");
+
+  mock.state.activities.push(act("v782-sin"), act("v782-none"),
+    act("v782-bad"), act("v782-edit"), act("v782-chat", day(0),
+      "[diario] series:Como estaba previsto · nota de ejemplo"));
+
+  // Sin molestias: token en diario (temprano) y review, sin [pain].
+  const beforeSin = painCount();
+  let res = await post({ activity_id: "v782-sin", sport: "running", rpe: 5,
+    feel: 3, answers: {}, note: "Nota larga de ejemplo",
+    pain_status: "sin_molestias", pain_zone: "", pain_intensity: null });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.pain_status, "sin_molestias");
+  assert.equal(res.data.pain, null);
+  assert.equal(res.data.pain_verified, true);
+  assert.match(findAct("v782-sin").description,
+    /\[diario\] molestias: sin molestias ·/);
+  assert.match(todayW().comments,
+    /\[review\] activity=v782-sin[^\n]*molestias="sin_molestias"/);
+  assert.equal(painCount(), beforeSin, "sin molestias no crea línea [pain]");
+  // Repetir no duplica diario ni review.
+  res = await post({ activity_id: "v782-sin", sport: "running", rpe: 5,
+    feel: 3, answers: {}, note: "Nota larga de ejemplo",
+    pain_status: "sin_molestias", pain_zone: "", pain_intensity: null });
+  assert.equal(res.status, 200);
+  assert.equal((findAct("v782-sin").description.match(/\[diario\]/g) || []).length, 1);
+  assert.equal(((todayW().comments || "")
+    .match(/\[review\] activity=v782-sin/g) || []).length, 1);
+
+  // Superficies del chat ven el reporte fechado.
+  const actsTxt = (await callTool("get_activities",
+    { oldest: day(0), newest: day(0), limit: 50 })).text;
+  assert.match(actsTxt, /sin molestias \(formulario\)/);
+  const report = (await callTool("get_post_workout_report",
+    { activity_id: "v782-sin" })).text;
+  assert.match(report, /Molestias: sin molestias declarado tras esta sesión/);
+  const reportNone = (await callTool("get_post_workout_report",
+    { activity_id: "v782-none" })).text;
+  assert.match(reportNone, /no consta declaración «sin molestias»/);
+  assert.match(reportNone, /«no registrar» no equivale a sin molestias/);
+
+  // No registrar: ni token ni [pain].
+  const beforeNone = painCount();
+  res = await post({ activity_id: "v782-none", sport: "running", rpe: 5,
+    feel: 3, answers: {}, pain_status: "no_registrar",
+    pain_zone: "", pain_intensity: null });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.pain_status, "no_registrar");
+  assert.equal(res.data.pain, null);
+  assert.doesNotMatch(findAct("v782-none").description || "",
+    /molestias: sin molestias/);
+  assert.doesNotMatch(todayW().comments || "",
+    /\[review\] activity=v782-none[^\n]*sin_molestias/);
+  assert.equal(painCount(), beforeNone);
+
+  // Conflicto, estado inválido y zona ficticia: 400 sin escrituras.
+  for (const bad of [
+    { pain_status: "sin_molestias", pain_zone: "rodilla", pain_intensity: 2 },
+    { pain_status: "no_registrar", pain_zone: "rodilla", pain_intensity: 2 },
+    { pain_status: "inventado", pain_zone: "", pain_intensity: null },
+    { pain_status: "zona", pain_zone: "sin_molestias", pain_intensity: 0 },
+    { pain_status: "zona", pain_zone: "", pain_intensity: null },
+  ]) {
+    res = await post({ activity_id: "v782-bad", sport: "running", rpe: 5,
+      feel: 3, answers: {}, note: "No debe guardarse", ...bad });
+    assert.equal(res.status, 400, JSON.stringify(bad));
+    assert.ok(res.data.error);
+  }
+  assert.equal(findAct("v782-bad").description || "", "");
+  assert.ok(!(todayW().comments || "").includes("[review] activity=v782-bad"));
+
+  // Editar: precarga sin_molestias; pasar a no_registrar retira el token
+  // de diario y review; pasar a zona registra la zona y lo retira.
+  res = await post({ activity_id: "v782-edit", sport: "running", rpe: 6,
+    feel: 3, answers: {}, pain_status: "sin_molestias" });
+  assert.equal(res.status, 200);
+  let detail = await (await fetch(`${base}/api/activity/v782-edit`,
+    { headers: auth })).json();
+  assert.equal(detail.review_prefill.pain_status, "sin_molestias");
+  assert.doesNotMatch(detail.review_prefill.note || "", /molestias: sin molestias/);
+  res = await post({ activity_id: "v782-edit", sport: "running", edit: true,
+    rpe: 6, feel: 3, answers: {}, pain_status: "no_registrar" });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.doesNotMatch(findAct("v782-edit").description, /molestias: sin molestias/);
+  assert.doesNotMatch(todayW().comments || "",
+    /\[review\] activity=v782-edit[^\n]*sin_molestias/);
+  res = await post({ activity_id: "v782-edit", sport: "running", edit: true,
+    rpe: 6, feel: 3, answers: {}, pain_status: "sin_molestias" });
+  assert.equal(res.status, 200);
+  const beforeZone = painCount();
+  res = await post({ activity_id: "v782-edit", sport: "running", edit: true,
+    rpe: 6, feel: 3, answers: {}, pain_status: "zona",
+    pain_zone: "aquiles", pain_intensity: 1 });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.pain.zone, "aquiles");
+  assert.doesNotMatch(findAct("v782-edit").description, /molestias: sin molestias/);
+  assert.doesNotMatch(todayW().comments || "",
+    /\[review\] activity=v782-edit[^\n]*sin_molestias/);
+  assert.equal(painCount(), beforeZone + 1, "la zona sí crea su [pain]");
+
+  // update_activity sin_molestias fusiona en el diario existente y retira.
+  let upd = await callTool("update_activity",
+    { activity_id: "v782-chat", sin_molestias: true });
+  assert.match(upd.text, /sin molestias declarado/);
+  assert.equal((findAct("v782-chat").description.match(/\[diario\]/g) || []).length, 1,
+    "sin segunda línea [diario]");
+  assert.match(findAct("v782-chat").description,
+    /\[diario\] molestias: sin molestias · series:/);
+  upd = await callTool("update_activity",
+    { activity_id: "v782-chat", sin_molestias: false });
+  assert.match(upd.text, /sin molestias retirado/);
+  assert.doesNotMatch(findAct("v782-chat").description, /molestias: sin molestias/);
+  assert.match(findAct("v782-chat").description, /series:Como estaba previsto/);
+  // log_pain no acepta la zona ficticia.
+  const fake = await callTool("log_pain",
+    { zone: "sin_molestias", intensity: 0, date: day(0) });
+  assert.match(fake.text, /update_activity sin_molestias=true/);
+
+  // Estado vigente (fechas fijas aisladas, genéricas): tibial 1/10 y
+  // rodilla empeorando 1->3, después «sin molestias» tras entreno.
+  mock.state.wellness.push(
+    { id: "2023-05-30", comments: "[pain] zone=rodilla intensity=1 moment=despues" },
+    { id: "2023-06-01", comments:
+      "[pain] zone=tibial_anterior intensity=1 moment=despues\n"
+      + "[pain] zone=rodilla intensity=3 moment=despues" });
+  mock.state.activities.push(act("v782-vigente", "2023-06-03",
+    "[diario] molestias: sin molestias · series:Como estaba previsto"));
+  const risk = await callTool("get_injury_risk",
+    { days: 28, date: "2023-06-03" });
+  const riskJ = jsonOf(risk.text);
+  assert.equal(riskJ.no_pain_reports.length, 1);
+  assert.equal(riskJ.no_pain_reports[0].date, "2023-06-03");
+  const tibial = riskJ.pain.find(z => z.zone === "tibial_anterior");
+  assert.ok(tibial, "zona tibial presente con su histórico");
+  assert.equal(tibial.last, 1, "último registro real conservado");
+  assert.equal(tibial.effective_intensity, 0,
+    "efectiva sin molestia tras el «sin molestias» posterior");
+  assert.equal(tibial.superseded_by_no_pain.date, "2023-06-03");
+  assert.notEqual(tibial.trend, "empeora");
+  const rodilla = riskJ.pain.find(z => z.zone === "rodilla");
+  assert.equal(rodilla.effective_intensity, 0);
+  assert.notEqual(rodilla.trend, "empeora",
+    "sin «va a peor» en zona superada");
+  assert.ok(!riskJ.reasons.some(r => /va a peor/.test(r)),
+    `sin punto de empeoramiento: ${riskJ.reasons}`);
+  assert.equal(riskJ.score, 0, `sin puntos por zonas superadas: ${riskJ.reasons}`);
+  assert.ok(!riskJ.pain.some(z => z.zone === "sin_molestias"),
+    "ninguna zona ficticia");
+  assert.match(risk.text,
+    /Estado vigente: sin molestias declarado tras el entreno del 2023-06-03/);
+  assert.match(risk.text, /quedan superadas por esa declaración/);
+  assert.match(risk.text, /No preguntar por esas zonas como activas/);
+  assert.match(risk.text, /«No registrar» en entrenos posteriores no borra/);
+
+  // Registro de zona posterior al «sin molestias»: vuelve a mandar.
+  mock.state.wellness.push({ id: "2023-06-04",
+    comments: "[pain] zone=rodilla intensity=2 moment=despues" });
+  const risk2J = jsonOf((await callTool("get_injury_risk",
+    { days: 28, date: "2023-06-04" })).text);
+  const rodilla2 = risk2J.pain.find(z => z.zone === "rodilla");
+  assert.equal(rodilla2.effective_intensity, 2);
+  assert.equal(rodilla2.superseded_by_no_pain, null);
+  const tibial2 = risk2J.pain.find(z => z.zone === "tibial_anterior");
+  assert.equal(tibial2.effective_intensity, 0,
+    "el tibial sigue superado: su último registro es anterior");
+
+  // Briefing: zona alta de ayer superada por el «sin molestias» de hoy
+  // no dispara alerta de molestia activa.
+  const wY = mock.state.wellness.find(w => w.id === day(-1));
+  if (wY) wY.comments = [wY.comments,
+    "[pain] zone=zona_alta_ejemplo intensity=6 moment=despues"]
+    .filter(Boolean).join("\n");
+  else mock.state.wellness.push({ id: day(-1),
+    comments: "[pain] zone=zona_alta_ejemplo intensity=6 moment=despues" });
+  const briefing = (await callTool("get_daily_briefing", {})).text;
+  assert.match(briefing, /zona_alta_ejemplo sin molestias desde/);
+  assert.doesNotMatch(briefing,
+    /Molestia en zona_alta_ejemplo con intensidad 6\/10 esta semana/);
+
+  // Payload del formulario: reportes «sin molestias» ya cargados para
+  // que el desplegable refleje el estado efectivo sin peticiones extra.
+  const dash = await (await fetch(`${base}/api/dashboard`,
+    { headers: auth })).json();
+  assert.ok(Array.isArray(dash.no_pain_reports)
+    && dash.no_pain_reports.some(r => r.date === day(0)),
+    "dashboard expone no_pain_reports");
+
+  // Prompt del chat: distinción y regla de no preguntar por zonas
+  // superadas (ejemplo tibial), vía update_activity.
+  const promptSrc = await (await fetch(`${base}/app`)).text();
+  assert.ok(promptSrc.includes("sin molestias tras entreno"),
+    "la app refleja el estado vigente");
+  const fs = await import("node:fs");
+  const serverSrc = fs.readFileSync(
+    new URL("../server.js", import.meta.url), "utf8");
+  for (const needle of ["NO preguntes por ellas ni las trates como activas",
+    "no sigas preguntando por el tibial",
+    "«No registrar» = no consta nada y nunca equivale a sin molestias",
+    "update_activity sin_molestias=true",
+    "superseded_by_no_pain"])
+    assert.ok(serverSrc.includes(needle), `falta en prompt/servidor: ${needle}`);
 });

@@ -632,12 +632,16 @@ for (const needle of ["function safeCard", "function validBand", "safeCard($('ch
     && html.includes(".review-pain [hidden]{display:none!important}")
     && html.includes(".review-pain-int{display:grid;grid-template-columns:minmax(0,1fr) 132px"),
     "v7.81: bloque de molestia a todo el ancho con selectores de 44px");
-  check(html.includes("Sin molestia / no registrar")
+  check(html.includes(">No registrar</option>")
+    && html.includes(">Sin molestias</option>")
+    && html.includes("__sin_molestias")
+    && html.includes("No es lo mismo que no registrar")
+    && !html.includes("Sin molestia / no registrar")
     && html.includes("Otra zona nueva…")
     && html.includes('<select id="painzone"')
     && html.includes('<select id="painint"')
     && !html.includes('<input id="painzone"'),
-    "v7.81: desplegable de zonas conocidas, sin texto libre como vía principal");
+    "v7.82: tres estados (No registrar / Sin molestias / zona), sin la opción única antigua");
   // A 360/390px el bloque ocupa el ancho útil de la tarjeta y la fila de
   // nota (etiqueta flexible + selector 132px + hueco) cabe sin solapar.
   for (const viewport of [360, 390]) {
