@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.81.0";
+const VERSION    = "7.82.0";
 // Tirada larga: UN solo criterio en formulario, detalle, panel de riesgo
 // y herramientas (v7.81.0). Por debajo es solo la carrera más larga de la
 // semana: su porcentaje del volumen no suma riesgo por sí solo.
@@ -2420,6 +2420,98 @@ function parsePainRecords(wellnessEntries) {
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.occurrence - b.occurrence);
 }
+// «Sin molestias» declarado tras una sesión (v7.82.0): tercer estado del
+// formulario, distinto de «no registrar» (ausencia = no consta) y de una
+// zona con nota. Se guarda como bit estructurado al principio de la línea
+// [diario] de la actividad (y token en la línea [review] de wellness),
+// nunca como línea [pain] ni zona ficticia ni [pain] a 0 por zona:
+// como estado efectivo manda sobre registros anteriores de zonas
+// conocidas hasta un registro posterior (ver effectivePainZones). Una sola lectura para app, herramientas
+// y chat.
+const NO_PAIN_DIARY_BIT = "molestias: sin molestias";
+function diaryLinesOf(a) {
+  return String(a?.description || "").split(/\r?\n/).map(l => l.trim())
+    .filter(l => l.startsWith("[diario]"))
+    .map(l => l.replace(/^\[diario\]\s*/, ""));
+}
+function painStatusOfActivity(a) {
+  return diaryLinesOf(a).some(l => l.split(" · ").map(x => x.trim())
+    .includes(NO_PAIN_DIARY_BIT)) ? "sin_molestias" : null;
+}
+function stripNoPainBit(text) {
+  return String(text || "").split(" · ").map(x => x.trim())
+    .filter(x => x && x !== NO_PAIN_DIARY_BIT).join(" · ");
+}
+function noPainReports(acts, ref, days = 28) {
+  return (acts || [])
+    .filter(a => {
+      const d = actDate(a);
+      return d && d > addDays(ref, -days) && d <= ref
+        && painStatusOfActivity(a) === "sin_molestias";
+    })
+    .map(a => ({ date: actDate(a), activity_id: a.id ?? null,
+      activity: a.name || a.type || "Actividad", source: "formulario" }))
+    .sort((x, y) => y.date.localeCompare(x.date)
+      || String(y.activity_id).localeCompare(String(x.activity_id)));
+}
+// Estado efectivo por zona (v7.82.0, ajuste): si el último «sin
+// molestias» es posterior al último registro de una zona, esa zona queda
+// efectivamente sin molestia desde ese reporte — manda sobre registros
+// anteriores (p. ej. tibial 1/10 y luego «sin molestias»: no se sigue
+// preguntando por el tibial) sin escribir [pain] a 0 por zona ni borrar
+// el histórico (last/max/records quedan reales). Un registro de zona
+// posterior al «sin molestias» vuelve a mandar. Mismo día solo supera si
+// el registro fue al levantarse/antes/durante (el «sin molestias» es
+// tras la sesión); un registro despues/en reposo/noche del mismo día
+// puede ser posterior y manda él.
+function effectivePainZones(zones, reports) {
+  const latest = (reports || [])[0] || null;
+  return (zones || []).map(z => {
+    const sup = latest && (latest.date > z.last.date
+      || (latest.date === z.last.date
+        && ["al_levantarse", "antes", "durante"].includes(z.last.moment)))
+      ? latest : null;
+    return { ...z,
+      effective_intensity: sup ? 0 : z.last.intensity,
+      superseded_by_no_pain: sup
+        ? { date: sup.date, activity: sup.activity,
+            activity_id: sup.activity_id ?? null }
+        : null,
+      trend: sup
+        ? (z.records.some(r => r.intensity > 0) ? "mejora" : "estable")
+        : z.trend };
+  });
+}
+// Fusiona o retira el bit en la descripción sin crear una segunda línea
+// [diario] que rompa la precarga: al ponerlo va al principio de la última
+// línea [diario] existente (o crea una si no hay); al retirarlo sale de
+// todas, y una línea que solo llevaba el bit desaparece.
+function mergeNoPainBit(description, on) {
+  const lines = String(description || "").split(/\r?\n/);
+  if (on) {
+    if (painStatusOfActivity({ description })) return String(description || "");
+    let idx = -1;
+    lines.forEach((l, i) => { if (l.trim().startsWith("[diario]")) idx = i; });
+    if (idx >= 0) {
+      const rest = lines[idx].trim().replace(/^\[diario\]\s*/, "");
+      lines[idx] = `[diario] ${NO_PAIN_DIARY_BIT}${rest ? ` · ${rest}` : ""}`;
+    } else if (lines.length === 1 && !lines[0].trim()) {
+      lines[0] = `[diario] ${NO_PAIN_DIARY_BIT}`;
+    } else lines.push(`[diario] ${NO_PAIN_DIARY_BIT}`);
+    return lines.join("\n");
+  }
+  const out = [];
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith("[diario]")) {
+      const rest = stripNoPainBit(t.replace(/^\[diario\]\s*/, ""));
+      if (rest) out.push(`[diario] ${rest}`);
+    } else out.push(line);
+  }
+  while (out.length && !out[0].trim()) out.shift();
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  return out.join("\n");
+}
 // Notas de entrenos recientes que hablan de molestias/lesiones: descripción
 // y diario post-entreno ([diario]) de las actividades ya leídas, sin
 // peticiones extra. El entrenador las cruza con el registro [pain].
@@ -2430,8 +2522,15 @@ function activityPainNotes(acts, ref, days = 28) {
     const date = actDate(a);
     if (!date || date <= addDays(ref, -days) || date > ref) continue;
     for (const rawLine of String(a.description || "").split(/\r?\n/)) {
-      const line = rawLine.trim().replace(/^📝\s*/, "");
-      if (!line || !PAIN_NOTE_RE.test(line.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) continue;
+      const raw = rawLine.trim().replace(/^📝\s*/, "");
+      // El bit «sin molestias» no es una mención de dolor: fuera antes
+      // del regex; si el resto de la línea habla de una molestia, entra
+      // ya limpio y sin duplicar el reporte (que va aparte).
+      const line = raw.startsWith("[diario]")
+        ? `[diario] ${stripNoPainBit(raw.replace(/^\[diario\]\s*/, ""))}`.trim()
+        : raw;
+      if (!line || line === "[diario]"
+          || !PAIN_NOTE_RE.test(line.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) continue;
       const text = line.replace(/^\[diario\]\s*/, "").slice(0, 200);
       const key = `${date}|${text}`;
       if (seen.has(key)) continue;
@@ -2745,12 +2844,23 @@ function createServer() {
           L.push(`   Noches ≥7h 30min (últimos 7 días): ${ok}/${nights.length}`);
         }
         ["fatigue","soreness","mood","motivation"].forEach(k => { if (w[k] != null) L.push(`   ${k}: ${w[k]}`); });
-        // Molestias registradas (log_pain) en los últimos 7 días: solo si hay registros
+        // Molestias (7 días) con estado efectivo: un «sin molestias»
+        // posterior al último registro de una zona la deja sin molestia
+        // vigente (sin alerta como si siguiera activa); un registro
+        // posterior al «sin molestias» vuelve a mandar. De las
+        // actividades ya cargadas, sin peticiones extra; sin reporte no
+        // se afirma nada («no registrar» ≠ sin molestias).
         const painRecent = parsePainRecords(wl.filter(x => x.id > addDays(d, -7) && x.id <= d));
+        const noPainRecent = noPainReports(acts, d, 28);
         if (painRecent.length) {
-          const pz = painByZone(painRecent, d);
-          L.push(`   🩹 Molestias (7 días): ${pz.map(z => `${z.zone} máx ${z.max}/10, último ${z.last.intensity}/10 el ${z.last.date}`).join(" · ")}`);
-          pz.filter(z => z.max >= 5).forEach(z => alerts.push(`Molestia en ${z.zone} con intensidad ${z.max}/10 esta semana`));
+          const pz = effectivePainZones(painByZone(painRecent, d), noPainRecent);
+          L.push(`   🩹 Molestias (7 días): ${pz.map(z => z.superseded_by_no_pain
+            ? `${z.zone} sin molestias desde el ${z.superseded_by_no_pain.date} (último registro ${z.last.intensity}/10 el ${z.last.date}, superado)`
+            : `${z.zone} máx ${z.max}/10, último ${z.last.intensity}/10 el ${z.last.date}`).join(" · ")}`);
+          pz.filter(z => !z.superseded_by_no_pain && z.max >= 5)
+            .forEach(z => alerts.push(`Molestia en ${z.zone} con intensidad ${z.max}/10 esta semana`));
+        } else if (noPainRecent.length && noPainRecent[0].date > addDays(d, -7)) {
+          L.push(`   🩹 Sin molestias declarado tras entreno: ${noPainRecent[0].date} · ${noPainRecent[0].activity} (estado vigente; manda sobre registros anteriores de zonas conocidas)`);
         }
         const vo2Hist = wl.filter(x => x.vo2max > 0);
         if (vo2Hist.length) {
@@ -2830,7 +2940,7 @@ function createServer() {
   );
 
   srv.tool("get_post_workout_report",
-    "ONE-CALL post-workout analysis (default: latest activity). Returns metrics, GAP, planned-vs-done, HR zones, rep-by-rep compliance against the planned workout's pace targets and HR targets (Z1-Z2 HR, bpm, %LTHR), target-pace block (auto-detected, or from_km/to_km; target pace from the target_pace parameter or the TARGET_PACE env var) with HR normalised to the target pace and decoupling, whole-run decoupling, compact km splits, RPE/feel/notes.",
+    "ONE-CALL post-workout analysis (default: latest activity), including the explicit discomfort state of the session (declared no discomfort vs not recorded — never the same thing). Returns metrics, GAP, planned-vs-done, HR zones, rep-by-rep compliance against the planned workout's pace targets and HR targets (Z1-Z2 HR, bpm, %LTHR), target-pace block (auto-detected, or from_km/to_km; target pace from the target_pace parameter or the TARGET_PACE env var) with HR normalised to the target pace and decoupling, whole-run decoupling, compact km splits, RPE/feel/notes.",
     {
       activity_id: z.string().optional().describe("ID de la actividad (default: la última registrada)"),
       mp_from_km:  z.number().min(0).max(500).optional().describe("Inicio del bloque a ritmo objetivo en km (si no, se detecta solo)"),
@@ -2943,6 +3053,9 @@ function createServer() {
         // Diario
         const diary = [rpe != null ? `RPE ${rpe}/10` : null, a.feel != null ? `sensaciones ${FEEL[a.feel] || a.feel}` : null].filter(Boolean);
         L.push(diary.length ? `😓 ${diary.join(" · ")}` : `⚠️ Sin RPE ni sensaciones → registrarlos con update_activity`);
+        L.push(painStatusOfActivity(a) === "sin_molestias"
+          ? `🩹 Molestias: sin molestias declarado tras esta sesión (formulario/chat); manda sobre registros anteriores de zonas conocidas`
+          : `🩹 Molestias: no consta declaración «sin molestias» en esta sesión («no registrar» no equivale a sin molestias)`);
         if (a.description) L.push(`📝 ${a.description}`);
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
@@ -3120,7 +3233,7 @@ function createServer() {
   );
 
   srv.tool("get_activities",
-    "List activities (distance incl. manual stationary-bike distance, pace/speed, HR, load, RPE and post-workout diary line when recorded, IDs) — check here before asking the athlete for RPE/feelings of a session. Or, with by_week, weekly totals (km, sessions, time, load) Monday–Sunday.",
+    "List activities (distance incl. manual stationary-bike distance, pace/speed, HR, load, RPE, explicit 'sin molestias (formulario)' marker when declared after that session — its absence means not recorded, never no discomfort — and post-workout diary line when recorded, IDs) — check here before asking the athlete for RPE/feelings/discomfort of a session. Or, with by_week, weekly totals (km, sessions, time, load) Monday–Sunday.",
     {
       oldest:  dateStr.optional().describe("YYYY-MM-DD (default: hace 30 días)"),
       newest:  dateStr.optional().describe("YYYY-MM-DD (default: hoy)"),
@@ -3151,7 +3264,8 @@ function createServer() {
         const L = acts.map(a => `${actDate(a)} ${a.name || a.type} (${a.type}) [ID:${a.id}] · ${distOf(a) > 0 ? `${(distOf(a) / 1000).toFixed(2)} km${manualDistanceKm(a) != null && !(a.distance > 0) ? " (manual)" : ""} · ` : ""}${fmtDuration(a.moving_time)}` +
           `${avgSpeedOf(a) && (isRun(a) || isRideType(a.type) || isSwimType(a.type)) ? ` · ${fmtPace(avgSpeedOf(a), a.type)}` : ""}${a.average_heartrate ? ` · ${fmt0(a.average_heartrate)} bpm` : ""}` +
           `${firstDefined(a.icu_training_load, a.tss) != null ? ` · carga ${fmt0(firstDefined(a.icu_training_load, a.tss))}` : ""}${firstDefined(a.icu_rpe, a.perceived_exertion) != null ? ` · RPE ${firstDefined(a.icu_rpe, a.perceived_exertion)}` : ""}` +
-          `${activityNotes(a)?.diary ? ` · diario: ${activityNotes(a).diary.slice(0, 160)}` : ""}`);
+          `${painStatusOfActivity(a) === "sin_molestias" ? " · sin molestias (formulario)" : ""}` +
+          `${stripNoPainBit(activityNotes(a)?.diary || "") ? ` · diario: ${stripNoPainBit(activityNotes(a).diary).slice(0, 160)}` : ""}`);
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ get_activities: ${err.message}` }] };
@@ -3474,7 +3588,7 @@ function createServer() {
   );
 
   srv.tool("update_activity",
-    "Write post-workout diary data to a completed activity: RPE (1-10), feel (1=muy fuerte … 5=muy flojo), name, description, a free diary note (append_note) or a structured diary line (diary_note, stored as [diario] like the app post-workout form and shown in the session detail). Reads the activity back and confirms only what was saved. RPE also lets intervals.icu compute load for strength sessions without HR.",
+    "Write post-workout diary data to a completed activity: RPE (1-10), feel (1=muy fuerte … 5=muy flojo), name, description, a free diary note (append_note), a structured diary line (diary_note, stored as [diario] like the app post-workout form and shown in the session detail) or the explicit no-discomfort declaration for that session (sin_molestias=true merges the 'molestias: sin molestias' bit into the existing [diario] line; false removes it — use this when the athlete says he had no discomfort after a concrete session, never log_pain with an invented zone; as current state it supersedes earlier zone records until a later zone record, without writing per-zone zeroes). Reads the activity back and confirms only what was saved. RPE also lets intervals.icu compute load for strength sessions without HR.",
     {
       activity_id: z.string().describe("Activity ID e.g. i139521833"),
       rpe:         z.number().min(1).max(10).optional().describe("Esfuerzo percibido 1-10"),
@@ -3483,37 +3597,61 @@ function createServer() {
       description: z.string().optional().describe("Sustituye la descripción completa"),
       append_note: z.string().optional().describe("Añade una nota libre al final de la descripción existente"),
       diary_note:  z.string().max(500).optional().describe("Línea de diario post-entreno ([diario], como el formulario de la app): series, grupos, sensaciones, técnica, piernas, comodidad…"),
+      sin_molestias: z.boolean().optional().describe("true: declara expresamente «sin molestias» tras esta sesión (bit en el [diario], verificado); false: retira esa declaración. No pone a 0 las zonas del registro"),
     },
-    async ({ activity_id, rpe, feel, name, description, append_note, diary_note }) => {
+    async ({ activity_id, rpe, feel, name, description, append_note, diary_note, sin_molestias }) => {
       try {
+        // Compatibilidad: el bit escrito a mano en diary_note equivale a
+        // sin_molestias=true (se fusiona igual, sin duplicar).
+        if (sin_molestias == null && diary_note
+            && sanitizeNote(diary_note).split(" · ").map(x => x.trim())
+              .includes(NO_PAIN_DIARY_BIT))
+          sin_molestias = true;
         const body = {
           ...(rpe  != null && { icu_rpe: Math.round(rpe) }),
           ...(feel != null && { feel: Math.round(feel) }),
           ...(name && { name }),
         };
         if (description != null) body.description = description;
-        if (append_note || diary_note) {
+        if (append_note || diary_note || sin_molestias != null) {
           const current = description != null ? description
             : ((await activityGet(activity_id))?.description || ""); // fresco: append no pisa notas recientes
+          // El bit «sin molestias» lo pone/quita sin_molestias, no el
+          // texto libre del diario: fuera del diary_note para no duplicar.
+          const cleanDiary = diary_note
+            ? stripNoPainBit(sanitizeNote(diary_note)) : "";
           const additions = [
             append_note ? `📝 ${append_note}` : null,
-            diary_note ? `[diario] ${sanitizeNote(diary_note)}` : null,
+            cleanDiary ? `[diario] ${cleanDiary}` : null,
           ].filter(Boolean).join("\n");
-          body.description = `${current ? current + "\n" : ""}${additions}`;
+          let next = additions
+            ? `${current ? current + "\n" : ""}${additions}` : current;
+          if (sin_molestias != null) next = mergeNoPainBit(next, sin_molestias);
+          if (next !== current || description != null) body.description = next;
         }
-        if (!Object.keys(body).length) return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
-        try { await callIntervals(`/activity/${encodeURIComponent(activity_id)}`, "PUT", body); }
-        catch (e) {
-          if (!/ 404/.test(e.message)) throw e;
-          await callIntervals(`/activity/${encodeURIComponent(cleanId(activity_id))}`, "PUT", body);
+        if (!Object.keys(body).length && sin_molestias == null)
+          return { content: [{ type: "text", text: "⚠️ No hay nada que actualizar." }] };
+        if (Object.keys(body).length) {
+          try { await callIntervals(`/activity/${encodeURIComponent(activity_id)}`, "PUT", body); }
+          catch (e) {
+            if (!/ 404/.test(e.message)) throw e;
+            await callIntervals(`/activity/${encodeURIComponent(cleanId(activity_id))}`, "PUT", body);
+          }
         }
         invalidateActivity(activity_id);
         const back = await activityGet(activity_id).catch(() => null);
-        const diaryOk = !diary_note
-          || String(back?.description || "").includes(`[diario] ${sanitizeNote(diary_note)}`);
-        if (!back?.id || !diaryOk)
+        const cleanDiaryBack = diary_note
+          ? stripNoPainBit(sanitizeNote(diary_note)) : "";
+        const diaryOk = !cleanDiaryBack
+          || String(back?.description || "").includes(cleanDiaryBack);
+        const noPainOk = sin_molestias == null
+          || (painStatusOfActivity(back) === "sin_molestias") === sin_molestias;
+        if (!back?.id || !diaryOk || !noPainOk)
           return { content: [{ type: "text", text: `❌ update_activity: el cambio no se verificó al leer de vuelta; no lo des por hecho.` }] };
-        const parts = [rpe != null && `RPE ${rpe}`, feel != null && `feel ${feel}`, name && "nombre", diary_note && "diario", (description != null || append_note) && "descripción"].filter(Boolean);
+        const parts = [rpe != null && `RPE ${rpe}`, feel != null && `feel ${feel}`, name && "nombre", diary_note && "diario",
+          sin_molestias === true && "sin molestias declarado",
+          sin_molestias === false && "sin molestias retirado",
+          (description != null || append_note) && "descripción"].filter(Boolean);
         return { content: [{ type: "text", text: `✅ Actividad actualizada y verificada: ${parts.join(", ")}` }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ update_activity: ${err.message}` }] };
@@ -4033,8 +4171,14 @@ function createServer() {
         // 0) Molestias recientes registradas (log_pain): si hay intensidad alta y
         // hoy toca sesión exigente, proponer prudencia aunque el semáforo no sea rojo
         const painRecent = parsePainRecords(wl.filter(x => x.id > addDays(ref, -7) && x.id <= ref));
-        const painMax = painRecent.length ? Math.max(...painRecent.map(r => r.intensity)) : 0;
-        const painZones = [...new Set(painRecent.filter(r => r.intensity >= 5).map(r => r.zone))];
+        // Estado efectivo: zona superada por un «sin molestias» posterior
+        // no cuenta como molestia activa para proponer prudencia.
+        const painEff = effectivePainZones(painByZone(painRecent, ref),
+          noPainReports(acts, ref, 28));
+        const painMax = painEff.length
+          ? Math.max(...painEff.map(z => z.superseded_by_no_pain ? 0 : z.max)) : 0;
+        const painZones = painEff
+          .filter(z => !z.superseded_by_no_pain && z.max >= 5).map(z => z.zone);
         if (main && ["quality", "long"].includes(main.t) && painMax >= 7 && rd.level !== "red") {
           const to = untouchable.has(ref) ? null : freeMoveDay(ref, 1);
           if (to) add("mover", main.e, `molestia registrada de ${painMax}/10 esta semana (${painZones.join(", ")}) con ${SESSION_NAME[main.t]} hoy: mover 24-48 h y reevaluar con registro diario`,
@@ -4113,7 +4257,7 @@ function createServer() {
   );
 
   srv.tool("log_pain",
-    "Log a structured pain/discomfort record for a day so it persists between chats. It appends a parseable line ([pain] zone=… intensity=… moment=… note=\"…\") to that day's wellness comment in intervals, reading first so existing notes are preserved and the exact same record is never duplicated. Generic body zones (pie, tobillo, pantorrilla, rodilla, muslo, cadera, gluteo, espalda_baja, espalda_alta, hombro, brazo, pecho, abdomen, cuello, cabeza, otro) or bounded free text, normalised to a canonical zone so aliases merge into one discomfort history (tibial/espinilla = tibial_anterior). This is the single editable discomfort registry the app shows: log here whenever the athlete reports a new or changed discomfort in chat, with the intensity he gives (never invent it). Read back with get_injury_risk.",
+    "Log a structured pain/discomfort record for a day so it persists between chats. It appends a parseable line ([pain] zone=… intensity=… moment=… note=\"…\") to that day's wellness comment in intervals, reading first so existing notes are preserved and the exact same record is never duplicated. Generic body zones (pie, tobillo, pantorrilla, rodilla, muslo, cadera, gluteo, espalda_baja, espalda_alta, hombro, brazo, pecho, abdomen, cuello, cabeza, otro) or bounded free text, normalised to a canonical zone so aliases merge into one discomfort history (tibial/espinilla = tibial_anterior). This is the single editable discomfort registry the app shows: log here whenever the athlete reports a new or changed discomfort in chat, with the intensity he gives (never invent it). Never log a general 'sin molestias' here as a fake zone: that is update_activity sin_molestias=true on the concrete session. Read back with get_injury_risk.",
     {
       date:      dateStr.optional().describe("YYYY-MM-DD (default: hoy)"),
       zone:      z.string().min(2).max(40).describe("Zona corporal genérica o texto libre acotado (se normaliza: minúsculas, sin acentos, espacios→_)"),
@@ -4126,6 +4270,8 @@ function createServer() {
         const d = date || today();
         const zNorm = canonicalZone(zone);
         if (zNorm.length < 2) return { content: [{ type: "text", text: "❌ Zona no válida: usa una zona corporal genérica o texto libre acotado." }] };
+        if (["sin_molestias", "sin_molestia", "ninguna", "ninguno"].includes(zNorm))
+          return { content: [{ type: "text", text: "❌ «Sin molestias» no es una zona: regístralo con update_activity sin_molestias=true en la sesión concreta, no con log_pain." }] };
         const { duplicate, verified, line } = await appendPainRecord(d,
           { zone: zNorm, intensity, moment, note });
         if (!verified)
@@ -4215,7 +4361,7 @@ function createServer() {
   );
 
   srv.tool("get_injury_risk",
-    "Injury-risk and discomfort-tracking panel. Same riskPanel calculation as the app's load-and-risk card (default 28 days): log_pain records crossed with Foster monotony/strain (7-day daily load), long-run week-to-week jumps and share of weekly volume (a long run is a run of at least 15 km or 90 min; a shorter longest run of the week scores neither by share nor by jump), consecutive days without rest, TSB and ramp rate, with the same level, score and reasons as the app. It also returns recent workout notes/diary lines mentioning discomfort (activity description and [diario]) so registry, workout notes and chat feedback are read together; the most recent dated source wins if they differ. Subjective wellness trends (fatigue/soreness/mood/motivation) are reported as extra information and do not change the score. Prudent generic recommendations — it does not diagnose. Works without pain records too (load panel only, and says so).",
+    "Injury-risk and discomfort-tracking panel. Same riskPanel calculation as the app's load-and-risk card (default 28 days): log_pain records crossed with Foster monotony/strain (7-day daily load), long-run week-to-week jumps and share of weekly volume (a long run is a run of at least 15 km or 90 min; a shorter longest run of the week scores neither by share nor by jump), consecutive days without rest, TSB and ramp rate, with the same level, score and reasons as the app. It also returns explicit 'sin molestias' declarations after sessions (no_pain_reports, dated, from the post-workout form/chat — distinct from 'no registrar'/absence, which means not recorded and never no discomfort; a later general no-discomfort report supersedes earlier zone records as current effective state (effective_intensity 0, superseded_by_no_pain) without writing per-zone zeroes or deleting history, until a later zone record) and recent workout notes/diary lines mentioning discomfort (activity description and [diario]) so registry, workout notes and chat feedback are read together; the most recent dated source wins if they differ. Subjective wellness trends (fatigue/soreness/mood/motivation) are reported as extra information and do not change the score. Prudent generic recommendations — it does not diagnose. Works without pain records too (load panel only, and says so).",
     {
       days: z.number().int().min(7).max(90).optional().describe("Días hacia atrás para molestias (default: 28, como la app)"),
       date: dateStr.optional().describe("Fecha de referencia YYYY-MM-DD (default: hoy)"),
@@ -4232,7 +4378,8 @@ function createServer() {
         const wl = toArray(wData, "wellness").sort((a, b) => String(a.id).localeCompare(String(b.id)));
         const panel = riskPanel(acts, wl, ref, days);
         const records = parsePainRecords(wl.filter(w => w.id > addDays(ref, -days) && w.id <= ref));
-        const zones = painByZone(records, ref);
+        const zones = effectivePainZones(painByZone(records, ref),
+          panel.no_pain_reports || []);
         const subj = {};
         for (const k of ["fatigue", "soreness", "mood", "motivation"]) {
           const recent = wl.filter(w => w.id > addDays(ref, -7) && w[k] != null).map(w => w[k]);
@@ -4240,7 +4387,8 @@ function createServer() {
           if (recent.length >= 3 && older.length >= 5) subj[k] = { recent: mean(recent), older: mean(older) };
         }
         const recs = [];
-        if (zones.some(z => z.max >= 7 || (z.trend === "empeora" && z.last.intensity >= 5)))
+        if (zones.some(z => !z.superseded_by_no_pain
+            && (z.max >= 7 || (z.trend === "empeora" && z.last.intensity >= 5))))
           recs.push("hay señales de alarma genéricas (intensidad alta o empeoramiento): valoración profesional presencial antes de seguir cargando esa zona");
         if (panel.level !== "green") recs.push("reducir carga e impacto unos días y reevaluar con registros diarios (log_pain) antes de retomar sesiones clave");
         if (panel.metrics.monotony != null && panel.metrics.monotony > 1.5) recs.push("introducir variedad real: días muy fáciles o de descanso entre días de carga");
@@ -4251,15 +4399,33 @@ function createServer() {
           `🚦 Riesgo: ${LEVEL[panel.level]} (${panel.score.toFixed(1)} pts)`,
           `   ${panel.reasons.length ? panel.reasons.join(" · ") : "Sin factores de riesgo destacados en carga ni molestias"}`];
         L.push(``, `📍 MOLESTIAS REGISTRADAS`);
-        if (!records.length) L.push(`   Sin registros de dolor en ${days} días (registra con log_pain para hacer seguimiento). Panel de carga igualmente calculado.`);
+        if (!records.length) L.push(`   Sin zonas con molestias registradas en ${days} días (registra con log_pain para hacer seguimiento). Panel de carga igualmente calculado.`);
         else zones.forEach(z => {
           L.push(
             `   ${z.zone}: ${z.count} registro(s) · último ${z.last.intensity}/10 el ${z.last.date}${z.last.moment ? ` (${z.last.moment})` : ""} · máx ${z.max}/10 · tendencia: ${z.trend}` +
             `${z.meanRecent != null ? ` · media 7 días ${fmt1(z.meanRecent)}` : ""}${z.meanOlder != null ? ` vs ${fmt1(z.meanOlder)} antes` : ""}` +
-            `${z.aliases.length ? ` · también registrado como ${z.aliases.join(", ")} (misma molestia)` : ""}`);
+            `${z.aliases.length ? ` · también registrado como ${z.aliases.join(", ")} (misma molestia)` : ""}` +
+            `${z.superseded_by_no_pain
+              ? ` · estado efectivo: sin molestia desde el ${z.superseded_by_no_pain.date} («sin molestias» tras entreno posterior a ese registro; no preguntar por esta zona como activa)`
+              : ` · estado efectivo: ${z.effective_intensity}/10`}`);
           z.records.slice(-5).forEach(r => L.push(
             `      ${r.date}: ${r.intensity}/10${r.moment ? ` (${r.moment})` : ""}${r.note ? ` — ${r.note}` : ""}`));
         });
+        const noPain = panel.no_pain_reports || [];
+        L.push(``, `✅ SIN MOLESTIAS DECLARADO TRAS ENTRENOS`);
+        if (!noPain.length)
+          L.push(`   Sin reportes «sin molestias» en ${days} días: eso es «no consta» («no registrar»), no equivale a que no haya molestias.`);
+        else noPain.forEach(r => L.push(
+          `   ${r.date} · ${r.activity}: sin molestias declarado tras la sesión`));
+        if (noPain.length) {
+          const supZones = zones.filter(z => z.superseded_by_no_pain);
+          const activeZones = zones.filter(z => !z.superseded_by_no_pain
+            && z.effective_intensity > 0);
+          L.push(activeZones.length
+            ? `   Estado vigente: «sin molestias» declarado tras el entreno del ${noPain[0].date} supera los registros anteriores (${supZones.map(z => z.zone).join(", ") || "ninguna zona"}); manda el registro posterior de ${activeZones.map(z => z.zone).join(", ")}.`
+            : `   Estado vigente: sin molestias declarado tras el entreno del ${noPain[0].date}; las zonas registradas antes quedan superadas por esa declaración hasta un registro posterior. No preguntar por esas zonas como activas.`);
+        }
+        L.push(`   «Sin molestias» es declaración expresa tras una sesión y, como estado vigente, manda sobre los registros anteriores de zonas conocidas sin escribir [pain] a 0 por zona ni borrar el histórico; un registro de zona posterior vuelve a mandar. «No registrar» en entrenos posteriores no borra el último «sin molestias» vigente, pero tampoco lo renueva: cita su fecha si importa. «No registrar» o la ausencia = no consta, nunca sin molestias.`);
         const noteMentions = activityPainNotes(acts, ref, days);
         L.push(``, `📝 NOTAS DE ENTRENOS RECIENTES SOBRE MOLESTIAS`);
         if (!noteMentions.length) L.push(`   Sin menciones en notas ni diario de los últimos ${days} días.`);
@@ -4289,7 +4455,8 @@ function createServer() {
         L.push(``, `💡 RECOMENDACIONES (genéricas, sin diagnosticar)`, ...recs.map(r => `   • ${r}`));
         L.push(``, JSON.stringify({ reference_date: ref, days, risk: panel.level, score: panel.score,
           reasons: panel.reasons, metrics: m,
-          pain: panel.pain_zones, activity_notes: noteMentions, weeks: panel.weeks }));
+          pain: panel.pain_zones, no_pain_reports: panel.no_pain_reports || [],
+          activity_notes: noteMentions, weeks: panel.weeks }));
         return { content: [{ type: "text", text: L.join("\n") }] };
       } catch (err) {
         return { content: [{ type: "text", text: `❌ get_injury_risk: ${err.message}` }] };
@@ -5476,7 +5643,8 @@ async function racePrepContext() {
 // la app. Sin diagnosticar: factores genéricos y motivos en lenguaje claro.
 function riskPanel(acts, wl, ref, days = 28) {
   const records = parsePainRecords((wl || []).filter(w => w.id > addDays(ref, -days) && w.id <= ref));
-  const zones = painByZone(records, ref);
+  const noPain = noPainReports(acts, ref, days);
+  const zones = effectivePainZones(painByZone(records, ref), noPain);
   const foster = fosterMetrics(acts, ref);
   const fosterPrev = fosterMetrics(acts, addDays(ref, -7));
   const fosterImpact = fosterMetrics(acts, ref, impactLoadOf);
@@ -5512,6 +5680,9 @@ function riskPanel(acts, wl, ref, days = 28) {
   let score = 0; const reasons = [];
   const cap1 = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   for (const z of zones) {
+    // Zona superada por un «sin molestias» posterior: estado vigente sin
+    // molestia, no suma puntos (ni «va a peor» ni máximo histórico).
+    if (z.superseded_by_no_pain) continue;
     const zone = cap1(z.zone.replace(/_/g, " "));
     if (z.max >= 7) { score += 2; reasons.push(`${zone}: molestia alta (${z.max}/10) en ${days} días`); }
     else if (z.max >= 5) { score += 1; reasons.push(`${zone}: molestia ${z.max}/10`); }
@@ -5566,8 +5737,14 @@ function riskPanel(acts, wl, ref, days = 28) {
       longest_is_long_run: curW.is_long_run,
       tsb: tsb != null ? Math.round(tsb * 10) / 10 : null,
       ramp_rate: fit?.rampRate != null ? Math.round(Number(fit.rampRate) * 10) / 10 : null },
+    // «Sin molestias» declarado tras sesiones (28 días o los pedidos),
+    // de las actividades ya cargadas: no puntúa ni crea zona ficticia.
+    no_pain_reports: noPain,
     pain_zones: zones.map(z => ({ zone: z.zone, max: z.max, last: z.last.intensity,
-      last_date: z.last.date, trend: z.trend, count: z.count, aliases: z.aliases,
+      last_date: z.last.date, last_moment: z.last.moment,
+      effective_intensity: z.effective_intensity,
+      superseded_by_no_pain: z.superseded_by_no_pain,
+      trend: z.trend, count: z.count, aliases: z.aliases,
       records: z.records.map(r => ({ id: r.id, occurrence: r.occurrence, date: r.date,
         zone: r.zone, zone_raw: r.zone_raw, intensity: r.intensity,
         moment: r.moment, note: r.note })) })),
@@ -6128,6 +6305,7 @@ app.get("/api/dashboard", requireApp, requireAuth, async (req, res) => {
       goals: goalsCountdown(appProfile,
         toArray(futureData, "events").filter(e => String(e.category || "").toUpperCase().startsWith("RACE")), d),
       pain: parsePainRecords(wl).filter(p => p.date > addDays(d, -days)),
+      no_pain_reports: noPainReports(acts, d, days),
       reviewed_ids: [...new Set(wl.flatMap(w => [...String(w.comments || "").matchAll(/\[review\] activity=([A-Za-z0-9_-]+)/g)].map(m => m[1])))],
     };
     dashboardCache = { at: Date.now(), data: payload };
@@ -6216,6 +6394,7 @@ function reviewPrefill(a) {
     Object.entries(REVIEW_ANSWER_LABELS).map(([k, v]) => [v, k]));
   for (const bit of last.split(" · ").map(x => x.trim()).filter(Boolean)) {
     if (/^distancia_manual_km=/.test(bit)) continue;
+    if (bit === NO_PAIN_DIARY_BIT) continue; // va en pain_status, no en la nota
     const m = bit.match(/^([^:]+):\s*(.+)$/);
     if (m && labelToKey[m[1].trim()]) answers[labelToKey[m[1].trim()]] = m[2].trim();
     else if (m && m[1].trim() === "series") series = m[2].trim();
@@ -6225,6 +6404,8 @@ function reviewPrefill(a) {
   return { sport, rpe: a?.icu_rpe ?? null, feel: a?.feel ?? null,
     series, answers, note: noteBits.join(" · "),
     distance_km: manualDistanceKm(a),
+    pain_status: painStatusOfActivity(a) === "sin_molestias"
+      ? "sin_molestias" : "no_registrar",
     has_diary: diaryLines.length > 0 };
 }
 
@@ -6342,16 +6523,36 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     const b = req.body || {};
     const id = String(b.activity_id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
     if (!id) return res.status(400).json({ error: "activity_id requerido" });
-    // Molestia del formulario (v7.81.0): zona elegida del desplegable de
-    // conocidas o nueva, con nota 0-10 incluido el 0 (resuelta). Sin zona
-    // no se registra nada (compatibilidad con el cliente viejo, que
-    // mandaba zona vacía). Con zona, se valida ANTES de escribir nada:
-    // intensidad ausente o fuera de 0-10 es un 400 sin escrituras.
+    // Molestia del formulario: tres estados explícitos (v7.82.0).
+    // «no_registrar» (defecto): no consta nada, no equivale a sin
+    // molestias. «sin_molestias»: declaración expresa tras esta sesión,
+    // bit en el [diario] + token en el [review], sin [pain] ni zona
+    // ficticia y mandando sobre registros anteriores de zonas conocidas. «zona»: conocida o nueva con
+    // nota 0-10 incluido el 0 (resuelta), como en v7.81.0.
+    // Compatibilidad: cliente viejo sin pain_status y con zona = zona;
+    // sin zona = no registrar. Todo se valida ANTES de escribir nada:
+    // estado desconocido, conflicto sin_molestias/no_registrar con zona
+    // o intensidad inválida es un 400 sin escrituras.
     const painZoneRaw = b.pain_zone == null ? "" : b.pain_zone;
     if (typeof painZoneRaw !== "string")
       return res.status(400).json({ error: "Elige una zona o escribe una zona válida." });
+    let painStatus = b.pain_status == null ? null : b.pain_status;
+    if (painStatus != null
+        && !["no_registrar", "sin_molestias", "zona"].includes(painStatus))
+      return res.status(400).json({ error: "Estado de molestias no válido: elige «No registrar», «Sin molestias» o una zona." });
+    if (painStatus == null)
+      painStatus = painZoneRaw.trim() ? "zona" : "no_registrar";
+    if (painStatus !== "zona"
+        && (painZoneRaw.trim() || b.pain_intensity != null))
+      return res.status(400).json({ error: painStatus === "sin_molestias"
+        ? "«Sin molestias» no lleva zona ni nota: elige una cosa u otra."
+        : "«No registrar» no lleva zona ni nota: elige una cosa u otra." });
     let painInput = null;
-    if (painZoneRaw.trim()) {
+    if (painStatus === "zona"
+        && ["sin_molestias", "sin_molestia", "__sin_molestias"]
+          .includes(canonicalZone(painZoneRaw)))
+      return res.status(400).json({ error: "«Sin molestias» no es una zona: elige esa opción en el desplegable." });
+    if (painStatus === "zona") {
       if (typeof b.pain_intensity === "boolean" || Array.isArray(b.pain_intensity)
           || (b.pain_intensity != null && typeof b.pain_intensity === "object"))
         return res.status(400).json({ error: "La intensidad debe estar entre 0 y 10." });
@@ -6386,12 +6587,17 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
       : (Number(b.carbs_g) > 0 ? Number(b.carbs_g) : null);
     const nutrition = sanitizeNote(b.nutrition || "");
     const noteBits = [];
+    // Bit «sin molestias» temprano en la línea [diario]: visible sin
+    // depender de recortes y parseable como un segmento más.
+    if (painStatus === "sin_molestias") noteBits.push(NO_PAIN_DIARY_BIT);
     if (b.series) noteBits.push(`series: ${sanitizeNote(b.series)}`);
     for (const [k, v] of Object.entries(answers)) noteBits.push(`${ANSWER_LABELS[k]}: ${v}`);
     if (gels != null) noteBits.push(`geles: ${gels}${gelCarbs != null ? ` x ${gelCarbs} g HC` : ""}${carbsTotal != null ? ` (${carbsTotal} g HC total)` : ""}`);
     if (salt != null) noteBits.push(`pastillas de sal: ${salt}`);
     if (nutrition) noteBits.push(`nutrición en carrera: ${nutrition}`);
-    if (b.note) noteBits.push(sanitizeNote(b.note));
+    // El bit solo entra por pain_status, nunca colado en la nota libre.
+    const cleanNote = b.note ? stripNoPainBit(sanitizeNote(b.note)) : "";
+    if (cleanNote) noteBits.push(cleanNote);
     // Distancia manual de bici (estática/virtual sin distancia): token
     // estructurado en la misma línea [diario]. En edición, vacío = borrarla;
     // sin edición y sin valor, se conserva la que hubiera.
@@ -6402,16 +6608,31 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     else if (!edit && manualDistanceKm(a) != null)
       noteBits.push(`distancia_manual_km=${manualDistanceKm(a)}`);
     if (edit) {
+      // Editar reconstruye el [diario]: el token «sin molestias» solo
+      // queda si el estado elegido es sin_molestias; cambiar a
+      // no_registrar o a una zona lo retira de diario y review.
       const kept = String(a.description || "").split(/\r?\n/)
         .filter(l => !l.trim().startsWith("[diario]"));
       upd.description = [...kept, ...(noteBits.length ? [`[diario] ${noteBits.join(" · ")}`] : [])]
         .filter(l => l.trim()).join("\n");
-    } else if (noteBits.length) {
-      const diaryLine = `[diario] ${noteBits.join(" · ")}`;
-      const already = String(a.description || "").split(/\r?\n/)
-        .some(l => l.trim() === diaryLine);
-      if (!already)
-        upd.description = [a.description, diaryLine].filter(Boolean).join("\n");
+    } else {
+      // Declarar una zona retira un «sin molestias» anterior de esta
+      // misma sesión (no pueden constar las dos cosas); «no registrar»
+      // no borra una declaración previa.
+      const baseDesc = painStatus === "zona"
+        ? mergeNoPainBit(a.description || "", false)
+        : (a.description || "");
+      if (noteBits.length) {
+        const diaryLine = `[diario] ${noteBits.join(" · ")}`;
+        const already = baseDesc.split(/\r?\n/)
+          .some(l => l.trim() === diaryLine);
+        if (!already)
+          upd.description = [baseDesc, diaryLine].filter(Boolean).join("\n");
+        else if (baseDesc !== (a.description || ""))
+          upd.description = baseDesc;
+      } else if (baseDesc !== (a.description || "")) {
+        upd.description = baseDesc;
+      }
     }
     // La molestia va primero y verificada: si no se lee de vuelta se
     // responde error sin darla por guardada y sin haber escrito diario ni
@@ -6432,9 +6653,32 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     }
     if (Object.keys(upd).length) await callIntervals(`/activity/${id}`, "PUT", upd);
     const ansStr = Object.entries(answers).map(([k, v]) => ` ${k}="${v}"`).join("");
-    const reviewLine = `[review] activity=${id} sport=${sport}${rpe != null ? ` rpe=${rpe}` : ""}${feel != null ? ` feel=${feel}` : ""}${b.series ? ` series="${sanitizeNote(b.series)}"` : ""}${ansStr}${distKm != null ? ` distancia_manual_km=${distKm}` : ""}`;
+    const reviewLine = `[review] activity=${id} sport=${sport}${rpe != null ? ` rpe=${rpe}` : ""}${feel != null ? ` feel=${feel}` : ""}${b.series ? ` series="${sanitizeNote(b.series)}"` : ""}${ansStr}${painStatus === "sin_molestias" ? ` molestias="sin_molestias"` : ""}${distKm != null ? ` distancia_manual_km=${distKm}` : ""}`;
     if (edit) await replaceWellnessLine(date, new RegExp(`^\\[review\\] activity=${id}\\b`), reviewLine);
     else await appendWellnessLine(date, reviewLine);
+    // Verificación del estado de molestias desde la fuente que lee el
+    // chat (diario de la actividad): «sin molestias» debe constar; al
+    // editar a no_registrar/zona, o declarar zona, el token debe haber
+    // desaparecido. «No registrar» sin editar no afirma nada sobre una
+    // declaración previa, así que no se exige ausencia. Una lectura de
+    // vuelta solo cuando hay algo que verificar; al reintentar, diario
+    // y review exactos no se duplican.
+    let painVerified = null;
+    const expectNoPain = painStatus === "sin_molestias" ? true
+      : (edit || painStatus === "zona") ? false : null;
+    if (expectNoPain != null) {
+      invalidateActivity(id);
+      const back = await activityGet(id).catch(() => null);
+      painVerified = !!back?.id
+        && (painStatusOfActivity(back) === "sin_molestias") === expectNoPain;
+      if (!painVerified) {
+        try { chatPrefetchCache.clear(); } catch (_) {}
+        return res.status(502).json({ pain, pain_status: painStatus,
+          error: painStatus === "sin_molestias"
+            ? "El «sin molestias» no se verificó al leerlo de vuelta; no se da por guardado. Vuelve a intentarlo."
+            : "El cambio de molestias no se verificó al leerlo de vuelta; no se da por guardado. Vuelve a intentarlo." });
+      }
+    }
     if (carbsTotal != null && carbsTotal > 0)
       await appendWellnessLine(date, fuelLine({ carbs_g: carbsTotal, gels, gel_carbs_g: gelCarbs, salt_tablets: salt,
         fluids_ml: b.fluids_ml || null, sodium_mg: b.sodium_mg || null, gi_issues: b.gi_issues ?? null, activity_id: id,
@@ -6446,7 +6690,8 @@ app.post("/api/review", requireApp, requireAuth, async (req, res) => {
     // servir la copia anterior al formulario: el entrenador preguntaría
     // justo lo que se acaba de rellenar.
     try { chatPrefetchCache.clear(); } catch (_) {}
-    res.json({ ok: true, date, pain, distance_km: distKm,
+    res.json({ ok: true, date, pain, pain_status: painStatus,
+      pain_verified: painVerified, distance_km: distKm,
       avg_speed_kmh: distKm != null && a.moving_time > 0
         ? Math.round(distKm / (a.moving_time / 3600) * 10) / 10 : null });
   } catch (err) { res.status(502).json({ error: err.message }); }
@@ -7478,9 +7723,17 @@ function chatReplyViolations(reply, turnTools, userMessage) {
   // aunque otra herramienta de escritura sí corriera.
   const painMention = /\b(molestia|molesta|dolor|duele|lesion)\b/.test(normalizeChatText(userMessage || ""))
     && /\b\d+(?:[.,]\d+)?\s*(?:\/|de|sobre)\s*10\b/.test(normalizeChatText(userMessage || ""));
-  if (painMention && !painLogged
+  // «Sin molestias» de una sesión se registra con update_activity
+  // sin_molestias=true, no con log_pain: esa escritura verificada vale
+  // como respaldo y la guarda no debe exigir log_pain.
+  const noPainSaid = /\bsin molestias\b/.test(normalizeChatText(userMessage || ""));
+  const noPainLogged = okTools.some(t => t.name === "update_activity");
+  if (painMention && !painLogged && !(noPainSaid && noPainLogged)
       && (writeClaim.test(normalizeChatText(text)) || writeClaim.test(text)))
     violations.push("afirmas que la molestia queda anotada sin log_pain verificado en este turno: regístrala con log_pain o di que no consta guardada");
+  if (noPainSaid && !noPainLogged && !painLogged
+      && (writeClaim.test(normalizeChatText(text)) || writeClaim.test(text)))
+    violations.push("afirmas que el «sin molestias» queda anotado sin update_activity sin_molestias=true verificado en este turno: regístralo en la sesión concreta o di que no consta guardado");
   const intent = chatMessageIntent(userMessage);
   const predictionTable = /\bprediccion/i.test(normalizeChatText(text))
     && /\b\d{1,2}:\d{2}(:\d{2})?\b/.test(text);
@@ -7704,10 +7957,10 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     "6. Consistencia con la app: las cifras de la app y las de tus herramientas salen del mismo cálculo. Predicciones solo de get_race_prediction; semáforo, Body Battery, sueño, HRV, FC en reposo, CTL/ATL/TSB, frescura y km de la semana, de get_daily_briefing; mejores marcas de get_best_efforts; adherencia y zonas de get_consistency_report; carga y riesgo de get_injury_risk; histórico de get_race_prep_history; detalle de sesión de get_post_workout_report. Si el atleta cita una cifra de la app distinta de la tuya, consulta la herramienta en este turno y quédate con su valor, sin discutir de memoria.",
     "7. Cifras de la app sin herramienta directa: la deuda de sueño usa un objetivo editable guardado en el dispositivo (defecto 8 h/noche) que no ves; no la inventes ni la calcules con otro objetivo sin decirlo: pide el objetivo o calcula desde get_wellness declarando el objetivo usado. La cuenta atrás sale del bloque «Cuenta atrás de objetivos» si está; si no está, consúltala con get_events y el perfil antes de dar días. El anillo «Preparación» sin Garmin es una puntuación propia de la app que el briefing te da; nunca la llames Body Battery ni readiness de Garmin. La HRV de la app es como la del reloj: el marcador y el estado son la media de los últimos 7 días comparada con la banda de las últimas 4 semanas, una sola en app y chat (si el briefing la da como «banda propia 4 semanas» es el rango propio media ± DE de 28 días, y así debes decirlo); di si la media de 7 días cae dentro, por debajo o por encima de esa banda y por cuántos ms, y no confundas ese estado con el HRV de hoy, que es otra cifra. La puntuación de sueño de la app es la de Garmin; el score de get_wellness es el de intervals.",
     "8. Alcance estricto: responde solo a lo que el atleta pregunta en este mensaje. No añadas el informe de hoy, predicciones ni secciones ya dichas en la conversación si no las pide ahora, aunque el contexto inyectado (perfil, histórico, adherencia, cuenta atrás) las contenga: ese contexto es referencia, no el guion de la respuesta. No llames get_daily_briefing ni get_race_prediction salvo petición expresa de informe/predicciones o que sea imprescindible para responder lo preguntado. Un saludo a secas sí es petición del informe del día; saludo con pregunta concreta, solo la pregunta. No corrijas cifras anteriores salvo error real comprobado con la herramienta en este turno.",
-    "9. Lesiones y molestias, una sola verdad: el estado sale de get_injury_risk, que cruza el registro editable de molestias de la app ([pain], zonas canónicas: tibial = tibial anterior, una sola molestia con su histórico), las notas y el diario de los entrenos recientes y lo que el atleta te cuenta en el chat, nunca del perfil: el perfil no tiene campo de lesiones y no debes buscarlo ni escribirlo ahí con update_app_profile. Si el atleta te cuenta en el chat una molestia nueva o un cambio (incluido que está a 0), regístralo en ese mismo turno con log_pain usando la zona e intensidad que él dé; si el servidor ya te inyectó el log_pain verificado de este turno, ya está registrada: confírmalo en una frase y no la registres otra vez; si el registro falló, dilo en vez de darlo por hecho; si no da intensidad, pregúntasela en una frase y no la inventes ni registres sin ella. Si pide cambiar algo de lesiones o molestias, se registra en el registro con log_pain, no en el perfil. Si una nota de entreno y el registro difieren, manda la fecha más reciente y dilo con su fecha y fuente. Nunca des por resuelta una molestia solo porque no haya registro reciente.",
+    "9. Lesiones y molestias, una sola verdad: el estado sale de get_injury_risk, que cruza el registro editable de molestias de la app ([pain], zonas canónicas: tibial = tibial anterior, una sola molestia con su histórico), las notas y el diario de los entrenos recientes y lo que el atleta te cuenta en el chat, nunca del perfil: el perfil no tiene campo de lesiones y no debes buscarlo ni escribirlo ahí con update_app_profile. Si el atleta te cuenta en el chat una molestia nueva o un cambio (incluido que está a 0), regístralo en ese mismo turno con log_pain usando la zona e intensidad que él dé; si el servidor ya te inyectó el log_pain verificado de este turno, ya está registrada: confírmalo en una frase y no la registres otra vez; si el registro falló, dilo en vez de darlo por hecho; si no da intensidad, pregúntasela en una frase y no la inventes ni registres sin ella. Si pide cambiar algo de lesiones o molestias, se registra en el registro con log_pain, no en el perfil. Si una nota de entreno y el registro difieren, manda la fecha más reciente y dilo con su fecha y fuente. Nunca des por resuelta una molestia solo porque no haya registro reciente. Tres estados distintos en el formulario: «No registrar» = no consta nada y nunca equivale a sin molestias; «Sin molestias» = declaración expresa tras esa sesión; zona con nota 0-10 = registro de esa zona. Si el estado vigente es «sin molestias» declarado tras un entreno posterior a los registros de zonas conocidas (get_injury_risk lo marca con effective_intensity 0 y superseded_by_no_pain), esas zonas quedan superadas: NO preguntes por ellas ni las trates como activas (ejemplo: si el tibial estaba a 1/10 y después declaró «sin molestias», no sigas preguntando por el tibial); solo vuelve a preguntar si hay un registro o señal posterior a ese «sin molestias», si el atleta lo menciona o si consta una molestia nueva. «No registrar» en entrenos posteriores no borra el último «sin molestias» vigente, pero tampoco lo renueva: cita su fecha si importa. Si el atleta dice en el chat que tras una sesión concreta no tuvo molestias, regístralo en ese turno con update_activity sin_molestias=true sobre esa sesión (consulta get_activities si necesitas identificarla; si no sabes qué sesión, pregúntalo en una frase), nunca con log_pain ni una zona inventada, y confirma solo con el resultado verificado.",
     "10. Sesiones pasadas, una sola verdad con la app: que un evento planificado siga en el calendario no significa que no se hiciera. El estado sale de get_events (ya cruzado con las actividades: ✅ hecha/modificada con su fecha, también si se hizo al día siguiente, ❌ no hecha, ⚠️ sin emparejar con actividad cercana), de get_consistency_report o del bloque de adherencia. Nunca preguntes si hizo una sesión que conste hecha/modificada ni ofrezcas moverla o borrarla. Si consta ⚠️ sin emparejar, dilo como duda con la actividad que sí ves, no como hecho. Si no has consultado el estado, consúltalo antes de hablar de una sesión pasada.",
-    "10 bis. Antes de preguntar, consulta la app: nunca preguntes al atleta un dato de una sesión que ya pueda constar registrado (RPE, sensaciones/feel, diario post-entreno, notas, nutrición, molestias, distancia manual de bici). Antes de preguntar, consulta en este turno get_activities o get_post_workout_report (traen RPE y diario del formulario post-entreno), get_injury_risk para molestias o la herramienta que toque; si el servidor ya te inyectó las actividades recientes, eso cuenta como consulta. Si el dato consta, úsalo y no lo preguntes; solo pregunta si tras consultar de verdad no consta, y dilo así («no me consta el RPE de hoy, ¿cuánto fue?»). Preguntar el RPE de una sesión cuyo formulario ya rellenó es un error.",
-    "11. Guarda lo que cuenta hablando, en el mismo turno y donde toca, sin esperar a que pida «guárdalo»: datos y cambios del atleta (peso, disponibilidad, semana tipo, protocolos, límites, objetivos, marcas, material, nutrición, sueño, preferencias, umbrales) van al perfil con update_app_profile, leyendo antes el campo y mandando su texto completo actualizado sin perder lo que ya decía; molestias al registro con log_pain (editar/borrar registros con update_pain_record/delete_pain_record solo si corrige o pide quitar uno); sensaciones y datos de una sesión hecha al diario con update_activity (rpe, feel, diary_note) y su nutrición con log_fueling; planes y cambios de sesiones al calendario con create_events/update_event/delete_event; lecciones de una carrera pasada a update_race_prep_notes; peso o wellness de un día concreto con update_wellness. Si un umbral cambia, sincroniza Intervals (update_sport_settings) y el perfil, para que no queden dos verdades. Límites: no guardes charla sin importancia ni datos pasajeros; no inventes valores; si falta un dato necesario (intensidad, fecha, qué sesión), pregúntalo en una frase y no guardes a medias; antes de escribir cambios importantes en el calendario confirma, salvo petición expresa. Al confirmar di en una frase qué has guardado y dónde («Guardado en tu perfil, en disponibilidad»), sin IDs internos, y solo tras el resultado verificado de la herramienta; si la escritura falla, dilo en vez de darlo por hecho.",
+    "10 bis. Antes de preguntar, consulta la app: nunca preguntes al atleta un dato de una sesión que ya pueda constar registrado (RPE, sensaciones/feel, diario post-entreno, notas, nutrición, molestias, distancia manual de bici). Antes de preguntar, consulta en este turno get_activities o get_post_workout_report (traen RPE y diario del formulario post-entreno), get_injury_risk para molestias o la herramienta que toque; si el servidor ya te inyectó las actividades recientes, eso cuenta como consulta. Si el dato consta, úsalo y no lo preguntes; solo pregunta si tras consultar de verdad no consta, y dilo así («no me consta el RPE de hoy, ¿cuánto fue?»). Preguntar el RPE de una sesión cuyo formulario ya rellenó es un error. Igual con molestias: si consta «sin molestias» declarado tras esa sesión, o como estado vigente posterior a los registros de zonas conocidas, no preguntes por esas zonas; la ausencia o «no registrar» es «no consta», no sin molestias.",
+    "11. Guarda lo que cuenta hablando, en el mismo turno y donde toca, sin esperar a que pida «guárdalo»: datos y cambios del atleta (peso, disponibilidad, semana tipo, protocolos, límites, objetivos, marcas, material, nutrición, sueño, preferencias, umbrales) van al perfil con update_app_profile, leyendo antes el campo y mandando su texto completo actualizado sin perder lo que ya decía; molestias al registro con log_pain (editar/borrar registros con update_pain_record/delete_pain_record solo si corrige o pide quitar uno); sensaciones y datos de una sesión hecha al diario con update_activity (rpe, feel, diary_note, y sin_molestias=true si declara que tras esa sesión no tuvo molestias) y su nutrición con log_fueling; planes y cambios de sesiones al calendario con create_events/update_event/delete_event; lecciones de una carrera pasada a update_race_prep_notes; peso o wellness de un día concreto con update_wellness. Si un umbral cambia, sincroniza Intervals (update_sport_settings) y el perfil, para que no queden dos verdades. Límites: no guardes charla sin importancia ni datos pasajeros; no inventes valores; si falta un dato necesario (intensidad, fecha, qué sesión), pregúntalo en una frase y no guardes a medias; antes de escribir cambios importantes en el calendario confirma, salvo petición expresa. Al confirmar di en una frase qué has guardado y dónde («Guardado en tu perfil, en disponibilidad»), sin IDs internos, y solo tras el resultado verificado de la herramienta; si la escritura falla, dilo en vez de darlo por hecho.",
     "12. Tono seguro y breve. Si te corriges, una frase factual y a seguir («Corrección: el último registro es del 14. Hoy toca fuerza.»). Prohibido el bucle de disculpas, la inseguridad teatral, narrar errores pasados y frases como «como modelo» o «no puedo garantizar». Si el atleta dice que ya borró o hizo algo, acéptalo y verifica el estado actual solo si importa para la respuesta; no discutas si ocurrió.",
     "El perfil del atleta de la app, que recibes en cada conversación clasificado por secciones, es la fuente de verdad para todos sus datos (datos básicos, fisiología y umbrales, objetivos y carreras, disponibilidad y semana tipo, protocolos y límites, nutrición e hidratación, sueño y recuperación, material y preferencias). Esos datos se mantienen solo como inputs de la app, nunca desde Intervals. Las lesiones y molestias no están en el perfil: su única fuente es el registro editable de molestias, cruzado con notas de entrenos y feedback del chat. Si un archivo de contexto o de instrucciones dice otra cosa sobre esos datos, manda el perfil de la app. Los archivos siguen mandando en reglas de trabajo (formato de entrenos, forma de responder) que no contradigan el perfil.",
     "Si el perfil está vacío o le faltan datos que necesitas, dilo y sugiere rellenarlo en la pestaña Perfil de la app; no inventes esos datos.",

@@ -74,6 +74,12 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.82.0
+
+- **«Sin molestias» como estado propio en el formulario post-entreno**: el desplegable distingue tres estados — «No registrar» (por defecto: no consta nada y nunca equivale a sin molestias), «Sin molestias» (declaración expresa tras ese entreno, registrada con fecha y actividad en el diario de la sesión y en la línea de review, sin crear zona ficticia) y zona conocida/nueva con nota 0–10.
+- **Estado vigente**: un «sin molestias» posterior al último registro de una zona conocida la deja efectivamente sin molestia desde ese reporte (panel, `get_injury_risk` y chat lo leen así y no se sigue preguntando por esa zona), sin escribir registros a 0 por zona ni borrar el histórico; un registro de zona posterior vuelve a mandar. «No registrar» en entrenos posteriores no borra ni renueva ese estado.
+- **Chat**: `update_activity` acepta `sin_molestias` para registrar esa declaración de una sesión concreta dicha en el chat, verificado al leer de vuelta; `get_activities`, `get_post_workout_report` y `get_injury_risk` (con `no_pain_reports`) muestran el reporte fechado. Siguen siendo 38 herramientas.
+
 ## Novedades v7.81.0
 
 - **Una carrera corta ya no es «tirada larga»**: el panel de carga y riesgo usa el mismo criterio que el formulario y el detalle (tirada larga = carrera de 15 km o 90 min o más). Por debajo se muestra como «Carrera más larga», en verde, y su porcentaje del volumen semanal no suma puntos ni genera motivo, aunque sea la única carrera de la semana; el salto frente a la semana anterior tampoco suma si la carrera actual no llega a tirada larga. La herramienta `get_injury_risk` dice lo mismo con las mismas cifras.
