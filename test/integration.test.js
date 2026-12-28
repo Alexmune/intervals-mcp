@@ -2246,16 +2246,23 @@ test("v7.65: sin mapa, natación cumplida por familia y anillo honesto sin Garmi
   // Natación planificada «Natación suave» cubierta por «Natación en
   // piscina» (Swim) el mismo día, sin que una sesión de fuerza la cubra
   // ni se cuente dos veces. Reproduce el caso real del 15/12.
+  // Fecha del fixture dentro de la semana en curso: el dashboard carga
+  // los eventos planificados desde el lunes, así que un lunes «ayer»
+  // (domingo de la semana pasada) no vendría en el payload y el test
+  // fallaría por el calendario, no por el emparejado. Los lunes el
+  // fixture es de hoy y la segunda natación queda pendiente, no saltada.
+  const isMonday = new Date(`${day(0)}T12:00:00Z`).getUTCDay() === 1;
+  const fixtureDate = isMonday ? day(0) : day(-1);
   const state = createState();
   state.activities = []; state.events = [];
   const act = (id, name, type, mins, dist) => state.activities.push({
-    id, name, type, start_date_local: `${day(-1)}T15:30:00`,
+    id, name, type, start_date_local: `${fixtureDate}T15:30:00`,
     distance: dist, moving_time: mins * 60, elapsed_time: mins * 60,
     average_speed: dist ? dist / (mins * 60) : 0, average_heartrate: 125,
     icu_training_load: 23, _segments: [] });
   const ev = (id, name, type, mins) => state.events.push({
     id, name, type, category: "WORKOUT",
-    start_date_local: `${day(-1)}T19:00:00`, description: "- 35m Z1 HR",
+    start_date_local: `${fixtureDate}T19:00:00`, description: "- 35m Z1 HR",
     moving_time: mins * 60, distance: null, load: 23, icu_training_load: 23 });
   ev("swim-plan", "Natación suave", "Swim", 35);
   ev("swim-plan-2", "Natación técnica", "OpenWaterSwim", 30);
@@ -2286,15 +2293,15 @@ test("v7.65: sin mapa, natación cumplida por familia y anillo honesto sin Garmi
     assert.equal(swim.status, "cumplida",
       "la natación hecha cubre la planificada aunque el nombre difiera");
     const swim2 = sessions.find(s => s.name === "Natación técnica");
-    assert.equal(swim2.status, "saltada",
+    assert.equal(swim2.status, isMonday ? "pendiente" : "saltada",
       "una sola natación no cubre dos sesiones planificadas");
     const strength = sessions.find(s => s.name === "Fuerza de pierna");
     assert.equal(strength.status, "cumplida", "la fuerza la cubre la fuerza");
     // Dashboard: la actividad de natación llega con su tipo para que
     // Entrenos la empareje por familia en el cliente.
     const dash = await (await fetch(`${baseX}/api/dashboard`, auth)).json();
-    assert.ok(dash.activities.some(a => a.type === "Swim" && a.date === day(-1)));
-    assert.ok(dash.events.some(e => e.type === "Swim" && e.date === day(-1)));
+    assert.ok(dash.activities.some(a => a.type === "Swim" && a.date === fixtureDate));
+    assert.ok(dash.events.some(e => e.type === "Swim" && e.date === fixtureDate));
     assert.equal(dash.garmin, null, "sin clave Garmin no hay datos Garmin");
     assert.equal(dash.updated.garmin_status, "sin_clave");
     assert.ok(typeof dash.readiness.score === "number",
