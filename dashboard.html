@@ -379,6 +379,14 @@ body.chat-on main{padding-top:82px;padding-bottom:22px}
 .spend-bar{height:7px;border-radius:99px;background:#ffffff12;overflow:hidden;margin-top:7px}
 .spend-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--acc),#2dd4bf);transition:width .6s var(--ease)}
 .spend-bar i.hot{background:linear-gradient(90deg,var(--amb),var(--red))}
+.spend-head{font-size:14px;color:var(--mut)}
+.spend-head b{color:var(--txt);font-size:16px;font-variant-numeric:tabular-nums}
+.spend-line{margin-top:5px;line-height:1.45}
+.balance-row{display:flex;gap:8px;margin-top:9px}
+.balance-row input{flex:1 1 auto;min-width:0;padding:9px 11px;border-radius:11px;font-size:13px}
+.balance-row button{flex:0 0 auto;min-height:38px;padding:8px 12px;font-size:12.5px;border-radius:11px;white-space:nowrap}
+.balance-hint{margin-top:6px;line-height:1.45}
+.balance-msg{display:block;margin-top:5px;min-height:15px}
 
 /* v7.54: panel del chat compacto, historial principal, memoria discreta */
 .chat-panel{font-size:12.5px}
@@ -3368,14 +3376,60 @@ const chatApi=async(path,opts={})=>{
  finally{clearTimeout(timer)}};
 const mdLite=t=>esc(t).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>')
  .replace(/^#{1,3} (.+)$/gm,'<b>$1</b>').replace(/^- (.+)$/gm,'• $1');
+const usdFmt=v=>Number(v||0).toFixed(2).replace('.',',');
 function spendMiniHtml(sp){if(!sp)return'';
- return 'Gasto <b>'+sp.usd.toFixed(2)+'</b> / '+sp.cap_usd.toFixed(2)+' USD'+(sp.paused?' · <b style="color:var(--red)">Tope</b>':'')}
-function setSpend(sp){$('chatSpend').innerHTML=spendHtml(sp);$('chatSpendMini').innerHTML=spendMiniHtml(sp)}
+ if(sp.balance_usd==null)return 'Saldo sin ajustar';
+ // Pausado, el mini se acorta para que la barra quepa a 360px.
+ if(sp.paused)return '<b style="color:var(--red)">'
+  +(sp.paused_reason==='balance'?'Saldo agotado':'Tope alcanzado')+'</b>';
+ return 'Saldo ~<b>'+usdFmt(sp.balance_usd)+'</b> USD'}
+function setSpend(sp){$('chatSpend').innerHTML=spendHtml(sp);$('chatSpendMini').innerHTML=spendMiniHtml(sp);wireBalance()}
 function spendHtml(sp){if(!sp)return'';
- const pct=Math.min(100,sp.cap_usd?sp.usd/sp.cap_usd*100:0);
- return '<div class="spend"><span class="sub">Gasto de este mes: <b style="color:var(--txt)">'+sp.usd.toFixed(2)+' USD</b> de '+sp.cap_usd.toFixed(2)+' USD'
-  +(sp.paused?' · <b style="color:var(--red)">Tope alcanzado</b>':'')+'</span>'
-  +'<div class="spend-bar"><i class="'+(pct>85?'hot':'')+'" style="width:'+pct+'%"></i></div></div>'}
+ const hasBalance=sp.balance_usd!=null;
+ // Barra: con ancla, saldo restante frente al ajuste; sin ancla, gasto
+ // frente al tope mensual como hasta ahora.
+ const pct=hasBalance
+  ? Math.max(0,Math.min(100,sp.balance_anchor_usd>0?sp.balance_usd/sp.balance_anchor_usd*100:0))
+  : Math.min(100,sp.cap_usd?sp.usd/sp.cap_usd*100:0);
+ const hot=hasBalance?pct<15:pct>85;
+ let h='<div class="spend"><div class="spend-head">Saldo estimado: '
+  +(hasBalance?'<b>'+usdFmt(sp.balance_usd)+' USD</b>':'<b>sin ajustar</b>')+'</div>'
+  +'<div class="spend-bar"><i class="'+(hot?'hot':'')+'" style="width:'+pct+'%"></i></div>';
+ if(hasBalance)h+='<div class="sub spend-line">Ajustado '+esc(chatDate(sp.balance_anchor_at).toLowerCase())
+  +' · gasto del chat desde el ajuste: '+usdFmt(sp.spent_since_anchor_usd)+' USD</div>';
+ h+='<div class="sub spend-line">Gasto de este mes: '+usdFmt(sp.usd)+' USD · tope mensual '+usdFmt(sp.cap_usd)+' USD'
+  +(sp.paused?' · <b style="color:var(--red)">'+(sp.paused_reason==='balance'?'Saldo estimado agotado':'Tope alcanzado')+'</b>':'')+'</div>';
+ if(sp.cache_read_ratio!=null||sp.cache_savings_usd)
+  h+='<div class="sub spend-line">Caché este mes: '
+   +(sp.cache_read_ratio!=null?Math.round(sp.cache_read_ratio*100)+' % lecturas · ':'')
+   +'ahorro estimado ~'+usdFmt(sp.cache_savings_usd)+' USD</div>';
+ h+='<div class="balance-row"><input id="balanceInput" type="number" inputmode="decimal" '
+  +'min="0" max="100000" step="0.01" placeholder="Saldo en consola (USD)" aria-label="Saldo en la consola de Anthropic en USD">'
+  +'<button type="button" id="balanceBtn">Ajustar saldo</button></div>'
+  +'<p class="sub balance-hint">Copia el saldo de la consola de Anthropic al recargar; la app resta lo que gasta el chat desde ese ajuste. '
+  +'Es estimado: otros usos de la misma cuenta fuera de la app no se descuentan hasta el siguiente ajuste.</p>'
+  +'<span class="sub balance-msg" id="balanceMsg" role="status"></span></div>';
+ return h}
+function wireBalance(){
+ const btn=$('balanceBtn'),input=$('balanceInput');
+ if(!btn||!input)return;
+ btn.onclick=async()=>{
+  const msg=$('balanceMsg');
+  const value=Number(String(input.value||'').trim().replace(',','.'));
+  if(!input.value.trim()||!Number.isFinite(value)||value<0||value>100000){
+   if(msg)msg.textContent='Escribe el saldo de la consola en USD (entre 0 y 100000).';return}
+  btn.disabled=true;
+  const r=await chatApi('/api/chat/balance',{method:'POST',
+   body:JSON.stringify({balance_usd:value})});
+  if(r.spend){setSpend(r.spend);
+   if(chatState){chatState.spend=r.spend;
+    try{cacheSave('chat_state_cache',chatState)}catch(e){}}
+   const m2=$('balanceMsg');if(m2)m2.textContent='Saldo ajustado.'}
+  else{btn.disabled=false;
+   if(msg)msg.textContent=cap(r.error||'No se pudo ajustar el saldo. Prueba de nuevo.')}
+ };
+ input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();btn.click()}};
+}
 const modelLabel=v=>({'claude-sonnet-5-5':'Sonnet 5.5','claude-opus-5-5':'Opus 5.5',
  'claude-sonnet-5':'Sonnet 5','claude-opus-5':'Opus 5'}[v]||v||'');
 function syncModelLabel(){const el=$('chatModelLabel');if(el)el.textContent=modelLabel($('chatModel')?.value)}
