@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import http from "node:http";
+import { gzipSync } from "node:zlib";
 import { createState, startMock, day } from "./mock-intervals.js";
 
 let mock, child, base, sessionId = null, rpcId = 0, startupLog = "";
@@ -77,7 +78,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.82.0");
+  assert.equal(h.version, "7.83.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -989,6 +990,8 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
       else assert.equal(r.status, 200);
     }
     assert.ok(paused?.paused, "el chat debe pausarse al alcanzar el tope");
+    assert.equal(paused.paused_reason, "cap");
+    assert.equal(paused.spend.paused_reason, "cap");
     assert.match(paused.error, /Tope mensual/);
 
     // Borrado de contexto y conversación
@@ -1739,7 +1742,7 @@ test("v7.67: push retirado por completo y PWA instalable intacta", async () => {
   const sw = await (await fetch(`${base}/sw.js`)).text();
   assert.ok(!sw.includes("addEventListener('push'") && !sw.includes("notificationclick")
     && !sw.includes("showNotification"), "service worker sin push");
-  assert.ok(sw.includes("app-shell-7.82.0"), "service worker cachea el shell versionado");
+  assert.ok(sw.includes("app-shell-7.83.0"), "service worker cachea el shell versionado");
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   assert.equal(manifest.display, "standalone", "PWA instalable se queda");
   const page = await (await fetch(`${base}/app`)).text();
@@ -1861,7 +1864,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.82.0");
+  assert.equal(health.version, "7.83.0");
   mock.state.fail.length = 0;
 });
 
@@ -2044,7 +2047,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.82.0");
+    assert.equal(health.version, "7.83.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -4344,4 +4347,222 @@ test("v7.82.0: «Sin molestias» distinto de «No registrar» y estado vigente",
     "update_activity sin_molestias=true",
     "superseded_by_no_pain"])
     assert.ok(serverSrc.includes(needle), `falta en prompt/servidor: ${needle}`);
+});
+
+// ── v7.83.0: saldo estimado ajustable y caché de prompts completa ─────────
+// Fixtures inventados. Estado antiguo sembrado en el formato legacy del
+// chatstore: sin spend_total_usd, sin balance y sin cache_savings_usd.
+test("v7.83.0: saldo estimado con ancla, migración, pausas y breakpoints de caché", async () => {
+  const anthropicRequests = [];
+  const anthropic = http.createServer(async (req, res) => {
+    let body = ""; for await (const c of req) body += c;
+    const json = JSON.parse(body || "{}");
+    anthropicRequests.push(json);
+    const send = (obj) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
+    // Uso conocido en Sonnet 5.5: coste 0,0095 USD y ahorro de caché
+    // neto 0,0085 USD por llamada (lectura 5000, escritura 2000).
+    const usage = { input_tokens: 1000, output_tokens: 200,
+      cache_read_input_tokens: 5000, cache_creation_input_tokens: 2000,
+      server_tool_use: { web_search_requests: 0 } };
+    const last = json.messages[json.messages.length - 1];
+    const hasToolResult = Array.isArray(last?.content)
+      && last.content.some(b => b.type === "tool_result");
+    if (!hasToolResult && JSON.stringify(last).includes("informe"))
+      return send({ content: [{ type: "tool_use", id: "tu_saldo",
+        name: "get_daily_briefing", input: {} }], stop_reason: "tool_use", usage });
+    return send({ content: [{ type: "text",
+      text: hasToolResult ? "Informe leído. Hoy toca suave."
+        : "Respuesta de ejemplo del entrenador." }],
+      stop_reason: "end_turn", usage });
+  });
+  await new Promise(r => anthropic.listen(0, "127.0.0.1", r));
+  const stateSeed = createState();
+  const oldState = { context_files: [], summary: "", conversations: [],
+    spend: { month: day(0).slice(0, 7), usd: 1.25, requests: 3,
+      input_tokens: 1000, output_tokens: 200, cache_read_tokens: 3000,
+      cache_write_tokens: 1000, web_searches: 0 },
+    spend_history: [
+      { month: "2000-01", usd: 2.5, requests: 9 },
+      { month: "2000-02", usd: 0.75, requests: 2 }] };
+  const payload = gzipSync(Buffer.from(JSON.stringify(oldState), "utf8"))
+    .toString("base64");
+  stateSeed.wellness.push({ id: "2000-02-01",
+    comments: `[chatstore 1/1] ${payload}` });
+  const mockB = await startMock(stateSeed);
+  const port = await freePort();
+  const baseB = `http://127.0.0.1:${port}`;
+  const childB = spawn(process.execPath, ["server.js"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(port),
+      INTERVALS_API_KEY: "test-key-not-real", INTERVALS_ATHLETE_ID: "athlete-test",
+      INTERVALS_BASE_URL: mockB.url, INTERVALS_TIMEOUT_MS: "400",
+      MCP_AUTH_TOKEN: TOKEN, TIMEZONE: "UTC",
+      TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
+      ANTHROPIC_API_KEY: "test-anthropic-key-not-real",
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}`,
+      CHAT_MONTHLY_CAP_USD: "100" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  childB.stderr.on("data", d => process.stderr.write(`[saldo-server] ${d}`));
+  const auth = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const post = (path, body, headers = auth) => fetch(`${baseB}${path}`,
+    { method: "POST", headers, body: JSON.stringify(body) });
+  const getState = async () =>
+    (await fetch(`${baseB}/api/chat/state`, { headers: auth })).json();
+  const countBreakpoints = (value) => {
+    if (Array.isArray(value))
+      return value.reduce((s, v) => s + countBreakpoints(v), 0);
+    if (value && typeof value === "object")
+      return ("cache_control" in value ? 1 : 0)
+        + Object.values(value).reduce((s, v) => s + countBreakpoints(v), 0);
+    return 0;
+  };
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const r = await fetch(`${baseB}/health`); if (r.ok) break; } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    // Migración: total = historial (2,5 + 0,75) + mes actual (1,25);
+    // sin ancla no hay saldo inventado ni pausa por saldo.
+    const st0 = await getState();
+    assert.equal(st0.spend.balance_usd, null);
+    assert.equal(st0.spend.balance_anchor_usd, null);
+    assert.equal(st0.spend.paused, false);
+    assert.equal(st0.spend.paused_reason, null);
+    assert.ok(Math.abs(st0.spend.spend_total_usd - 4.5) < 1e-9,
+      `total migrado inesperado: ${st0.spend.spend_total_usd}`);
+    assert.ok(Math.abs(st0.spend.usd - 1.25) < 1e-9, "gasto del mes intacto");
+    // Estadísticas de caché migradas: ratio como la consola y ahorro
+    // estimado desde los tokens guardados, marcado como estimación.
+    assert.equal(st0.spend.cache_read_tokens, 3000);
+    assert.equal(st0.spend.cache_write_tokens, 1000);
+    assert.equal(st0.spend.cache_uncached_tokens, 1000);
+    assert.ok(Math.abs(st0.spend.cache_read_ratio - 0.75) < 1e-9);
+    assert.ok(Math.abs(st0.spend.cache_savings_usd - 0.0052) < 1e-9,
+      `ahorro migrado inesperado: ${st0.spend.cache_savings_usd}`);
+    assert.equal(st0.spend.cache_savings_estimated, true);
+
+    // Validación del ajuste: inválidos 400 sin guardar; sin token 401.
+    for (const bad of [-1, "10", null, 100001, true]) {
+      const r = await post("/api/chat/balance", { balance_usd: bad });
+      assert.equal(r.status, 400, `balance_usd=${bad} debe dar 400`);
+      assert.match((await r.json()).error, /Saldo no válido/);
+    }
+    const denied = await post("/api/chat/balance", { balance_usd: 10 },
+      { "Content-Type": "application/json" });
+    assert.equal(denied.status, 401);
+    assert.equal((await getState()).spend.balance_usd, null,
+      "un ajuste inválido no guarda ancla");
+
+    // Sin ancla el chat responde (no pausa por saldo) y la petición
+    // lleva 4 breakpoints: herramientas, base, dinámico y último mensaje.
+    const r1 = await post("/api/chat/message", { message: "Hola de ejemplo" });
+    assert.equal(r1.status, 200);
+    const d1 = await r1.json();
+    assert.equal(d1.spend.balance_usd, null);
+    assert.ok(Math.abs(d1.spend.usd - 1.2595) < 1e-9);
+    assert.ok(Math.abs(d1.spend.spend_total_usd - 4.5095) < 1e-9);
+    const q1 = anthropicRequests[0];
+    assert.equal(countBreakpoints(q1.tools), 1, "breakpoint en herramientas");
+    assert.equal(q1.system.length, 2);
+    assert.ok(q1.system.every(b => b.cache_control?.type === "ephemeral"),
+      "base y dinámico con breakpoint");
+    assert.equal(countBreakpoints(q1.messages), 1, "un breakpoint en mensajes");
+    assert.equal(q1.messages.at(-1).content.at(-1).cache_control?.type, "ephemeral");
+    assert.equal(countBreakpoints(q1), 4, "máximo 4 breakpoints en total");
+
+    // Ajuste válido: ancla con el total actual; el gasto anterior al
+    // ajuste no se descuenta del saldo.
+    const adj = await post("/api/chat/balance", { balance_usd: 10 });
+    assert.equal(adj.status, 200);
+    const adjBody = await adj.json();
+    assert.equal(adjBody.spend.balance_usd, 10);
+    assert.equal(adjBody.spend.balance_anchor_usd, 10);
+    assert.equal(adjBody.spend.spent_since_anchor_usd, 0);
+    assert.ok(adjBody.spend.balance_anchor_at, "fecha del ajuste guardada");
+    assert.equal((await getState()).spend.balance_usd, 10,
+      "el ajuste persiste y se lee en /api/chat/state");
+
+    // Bucle de herramientas: el breakpoint de mensajes se mueve al
+    // tool_result sin acumular; el saldo descuenta las 2 llamadas.
+    const r2 = await post("/api/chat/message",
+      { conversation_id: d1.conversation_id, message: "Dame el informe de hoy" });
+    assert.equal(r2.status, 200);
+    const d2 = await r2.json();
+    assert.ok(Math.abs(d2.spend.spent_since_anchor_usd - 0.019) < 1e-9);
+    assert.ok(Math.abs(d2.spend.balance_usd - 9.981) < 1e-9,
+      `saldo inesperado: ${d2.spend.balance_usd}`);
+    const q2 = anthropicRequests.at(-1);
+    assert.equal(countBreakpoints(q2), 4);
+    assert.equal(countBreakpoints(q2.messages), 1,
+      "el breakpoint rodante no se acumula entre iteraciones");
+    assert.equal(q2.messages.at(-1).content.at(-1).type, "tool_result");
+    assert.equal(q2.messages.at(-1).content.at(-1).cache_control?.type, "ephemeral");
+    assert.ok(q2.system.every(b => b.cache_control?.type === "ephemeral"));
+    // El historial guardado nunca lleva cache_control.
+    const conv = await (await fetch(
+      `${baseB}/api/chat/conversations/${d2.conversation_id}`,
+      { headers: auth })).json();
+    assert.ok(!JSON.stringify(conv.conversation.messages).includes("cache_control"),
+      "historial guardado sin cache_control");
+
+    // Estadísticas tras 3 llamadas con uso conocido.
+    const stStats = (await getState()).spend;
+    assert.equal(stStats.cache_read_tokens, 18000);
+    assert.equal(stStats.cache_write_tokens, 7000);
+    assert.equal(stStats.cache_uncached_tokens, 4000);
+    assert.ok(Math.abs(stStats.cache_read_ratio - 18000 / 22000) < 0.0001);
+    assert.ok(Math.abs(stStats.cache_savings_usd - 0.0307) < 1e-9,
+      `ahorro inesperado: ${stStats.cache_savings_usd}`);
+
+    // Saldo que se agota con una llamada: pausa con motivo balance y
+    // mensaje de ajustar; el panel de ajuste sigue accesible.
+    await post("/api/chat/balance", { balance_usd: 0.005 });
+    const r3 = await post("/api/chat/message",
+      { conversation_id: d1.conversation_id, message: "Otro mensaje de ejemplo" });
+    assert.equal(r3.status, 200);
+    const d3 = await r3.json();
+    assert.equal(d3.spend.balance_usd, 0, "en pantalla nunca negativo");
+    assert.equal(d3.spend.paused, true);
+    assert.equal(d3.spend.paused_reason, "balance");
+    const r4 = await post("/api/chat/message",
+      { conversation_id: d1.conversation_id, message: "Y otro más" });
+    assert.equal(r4.status, 402);
+    const d4 = await r4.json();
+    assert.equal(d4.paused_reason, "balance");
+    assert.match(d4.error, /Saldo estimado agotado/);
+    assert.match(d4.error, /ajusta el saldo en el panel del chat/);
+
+    // Pausa a mitad de respuesta: la primera llamada del bucle agota
+    // el saldo y no se hace la segunda.
+    await post("/api/chat/balance", { balance_usd: 0.005 });
+    const beforeMid = anthropicRequests.length;
+    const r5 = await post("/api/chat/message",
+      { conversation_id: d1.conversation_id, message: "Dame el informe de hoy" });
+    assert.equal(r5.status, 200);
+    const d5 = await r5.json();
+    assert.equal(anthropicRequests.length, beforeMid + 1,
+      "agotado el saldo a mitad, no hay segunda llamada");
+    assert.match(d5.reply, /saldo estimado a mitad de respuesta/);
+    assert.match(d5.reply, /ajusta el saldo en el panel del chat/);
+    assert.equal(d5.spend.paused_reason, "balance");
+
+    // Recargar y ajustar despausa sin tocar el tope mensual.
+    await post("/api/chat/balance", { balance_usd: 10 });
+    const r6 = await post("/api/chat/message",
+      { conversation_id: d1.conversation_id, message: "Hola de nuevo" });
+    assert.equal(r6.status, 200);
+    assert.ok(Math.abs((await r6.json()).spend.balance_usd - 9.9905) < 1e-9);
+
+    // Textos de la página: saldo estimado, ajuste y caché.
+    const page = await (await fetch(`${baseB}/app`)).text();
+    for (const needle of ["Saldo estimado: ", "Saldo sin ajustar",
+      "Ajustar saldo", "Copia el saldo de la consola de Anthropic al recargar",
+      "Caché este mes: ", "lecturas", "ahorro estimado",
+      "/api/chat/balance"])
+      assert.ok(page.includes(needle), `falta en la página: ${needle}`);
+  } finally {
+    childB.kill(); await mockB.close();
+    await new Promise(r => anthropic.close(r));
+  }
 });
