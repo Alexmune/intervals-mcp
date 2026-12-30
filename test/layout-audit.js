@@ -378,8 +378,9 @@ check(html.includes(".balance-row{display:flex;gap:8px")
   && html.includes("white-space:nowrap}"),
   "La fila de ajuste de saldo debe caber en el panel a 360/390px");
 check(html.includes("Saldo estimado: ") && html.includes("Ajustar saldo")
-  && html.includes("Caché este mes: "),
-  "El panel del chat muestra saldo estimado, ajuste y caché");
+  && html.includes("Gasto de este mes: ") && html.includes("Caché este mes: ")
+  && !html.includes("tope mensual") && !html.includes("Tope alcanzado"),
+  "El panel muestra saldo, gasto del mes y caché, sin tope mensual");
 
 // v7.67: push retirado a petición del atleta; no debe volver.
 check(!html.includes('id="pushCard"') && !html.includes('id="pushBtn"')

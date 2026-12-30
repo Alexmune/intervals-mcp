@@ -78,7 +78,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.83.0");
+  assert.equal(h.version, "7.83.1");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -853,7 +853,8 @@ test("v7.43: desnivel total en altitud, de intervals o del stream sin ruido", as
 test("chat sin clave: estado elegante y mensaje rechazado sin romper la app", async () => {
   const st = await (await fetch(`${base}/api/chat/state`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
   assert.equal(st.configured, false);
-  assert.equal(st.spend.cap_usd, 10);
+  assert.equal(st.spend.paused, false);
+  assert.ok(!("cap_usd" in st.spend), "sin tope mensual en spendView");
   const r = await fetch(`${base}/api/chat/message`, { method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
     body: JSON.stringify({ message: "Hola" }) });
@@ -862,7 +863,7 @@ test("chat sin clave: estado elegante y mensaje rechazado sin romper la app", as
   assert.equal(denied.status, 401);
 });
 
-test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", async () => {
+test("chat completo: contexto, herramienta MCP, gasto y resumen, sin tope mensual", async () => {
   // Mock de la API de Anthropic: registra peticiones y responde según el caso
   const anthropicRequests = [];
   const anthropic = http.createServer(async (req, res) => {
@@ -981,18 +982,22 @@ test("chat completo: contexto, herramienta MCP, gasto, resumen y tope mensual", 
       if (!JSON.stringify(q.system).includes("Resume conversaciones"))
         assert.ok(q.messages.length <= 5, `ventana excedida: ${q.messages.length}`);
 
-    // Tope mensual: con el gasto acumulado por encima de 0,05 USD se pausa
-    let paused = null;
-    for (let i = 0; i < 12 && !paused; i++) {
+    // Sin tope mensual (v7.83.1): aunque el gasto del mes supere el
+    // antiguo CHAT_MONTHLY_CAP_USD=0,05 y no haya saldo ajustado, el
+    // chat sigue respondiendo y no se pausa por gasto.
+    let lastSpend = null;
+    for (let i = 0; i < 6; i++) {
       const r = await fetch(`${base2}/api/chat/message`, { method: "POST", headers: auth,
         body: JSON.stringify({ conversation_id: convId, message: "Otro mensaje de ejemplo" }) });
-      if (r.status === 402) paused = await r.json();
-      else assert.equal(r.status, 200);
+      assert.equal(r.status, 200, "sin tope mensual no hay pausa por gasto");
+      lastSpend = (await r.json()).spend;
     }
-    assert.ok(paused?.paused, "el chat debe pausarse al alcanzar el tope");
-    assert.equal(paused.paused_reason, "cap");
-    assert.equal(paused.spend.paused_reason, "cap");
-    assert.match(paused.error, /Tope mensual/);
+    assert.ok(lastSpend.usd > 0.05,
+      `gasto del mes por encima del antiguo tope: ${lastSpend.usd}`);
+    assert.equal(lastSpend.paused, false);
+    assert.equal(lastSpend.paused_reason, null);
+    assert.equal(lastSpend.balance_usd, null);
+    assert.ok(!("cap_usd" in lastSpend), "sin campos de tope en spendView");
 
     // Borrado de contexto y conversación
     const delCtx = await fetch(`${base2}/api/chat/context/${fileId}`, { method: "DELETE", headers: auth });
@@ -1742,7 +1747,7 @@ test("v7.67: push retirado por completo y PWA instalable intacta", async () => {
   const sw = await (await fetch(`${base}/sw.js`)).text();
   assert.ok(!sw.includes("addEventListener('push'") && !sw.includes("notificationclick")
     && !sw.includes("showNotification"), "service worker sin push");
-  assert.ok(sw.includes("app-shell-7.83.0"), "service worker cachea el shell versionado");
+  assert.ok(sw.includes("app-shell-7.83.1"), "service worker cachea el shell versionado");
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   assert.equal(manifest.display, "standalone", "PWA instalable se queda");
   const page = await (await fetch(`${base}/app`)).text();
@@ -1864,7 +1869,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.83.0");
+  assert.equal(health.version, "7.83.1");
   mock.state.fail.length = 0;
 });
 
@@ -2047,7 +2052,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.83.0");
+    assert.equal(health.version, "7.83.1");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -4349,10 +4354,10 @@ test("v7.82.0: «Sin molestias» distinto de «No registrar» y estado vigente",
     assert.ok(serverSrc.includes(needle), `falta en prompt/servidor: ${needle}`);
 });
 
-// ── v7.83.0: saldo estimado ajustable y caché de prompts completa ─────────
+// ── v7.83.0/1: saldo estimado, sin tope mensual, caché completa ─────────
 // Fixtures inventados. Estado antiguo sembrado en el formato legacy del
 // chatstore: sin spend_total_usd, sin balance y sin cache_savings_usd.
-test("v7.83.0: saldo estimado con ancla, migración, pausas y breakpoints de caché", async () => {
+test("v7.83.1: saldo estimado manda, sin tope mensual, migración y caché", async () => {
   const anthropicRequests = [];
   const anthropic = http.createServer(async (req, res) => {
     let body = ""; for await (const c of req) body += c;
@@ -4400,7 +4405,7 @@ test("v7.83.0: saldo estimado con ancla, migración, pausas y breakpoints de cac
       TARGET_PACE: "", RACE_DATE: "", RACE_NAME: "",
       ANTHROPIC_API_KEY: "test-anthropic-key-not-real",
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}`,
-      CHAT_MONTHLY_CAP_USD: "100" },
+      CHAT_MONTHLY_CAP_USD: "1" },
     stdio: ["ignore", "ignore", "pipe"],
   });
   childB.stderr.on("data", d => process.stderr.write(`[saldo-server] ${d}`));
@@ -4454,7 +4459,9 @@ test("v7.83.0: saldo estimado con ancla, migración, pausas y breakpoints de cac
     assert.equal((await getState()).spend.balance_usd, null,
       "un ajuste inválido no guarda ancla");
 
-    // Sin ancla el chat responde (no pausa por saldo) y la petición
+    // Sin ancla y con el gasto del mes (1,25) por encima del antiguo
+    // tope (CHAT_MONTHLY_CAP_USD=1) el chat responde igual: no hay
+    // tope mensual ni pausa por gasto sin saldo ajustado. La petición
     // lleva 4 breakpoints: herramientas, base, dinámico y último mensaje.
     const r1 = await post("/api/chat/message", { message: "Hola de ejemplo" });
     assert.equal(r1.status, 200);
@@ -4547,7 +4554,8 @@ test("v7.83.0: saldo estimado con ancla, migración, pausas y breakpoints de cac
     assert.match(d5.reply, /ajusta el saldo en el panel del chat/);
     assert.equal(d5.spend.paused_reason, "balance");
 
-    // Recargar y ajustar despausa sin tocar el tope mensual.
+    // Recargar y ajustar despausa; el gasto del mes sigue por encima
+    // del antiguo tope y aun así responde: manda el saldo.
     await post("/api/chat/balance", { balance_usd: 10 });
     const r6 = await post("/api/chat/message",
       { conversation_id: d1.conversation_id, message: "Hola de nuevo" });
@@ -4556,11 +4564,13 @@ test("v7.83.0: saldo estimado con ancla, migración, pausas y breakpoints de cac
 
     // Textos de la página: saldo estimado, ajuste y caché.
     const page = await (await fetch(`${baseB}/app`)).text();
-    for (const needle of ["Saldo estimado: ", "Saldo sin ajustar",
+    for (const needle of ["Saldo estimado: ", "Gasto de este mes: ",
       "Ajustar saldo", "Copia el saldo de la consola de Anthropic al recargar",
       "Caché este mes: ", "lecturas", "ahorro estimado",
       "/api/chat/balance"])
       assert.ok(page.includes(needle), `falta en la página: ${needle}`);
+    for (const absent of ["tope mensual", "Tope alcanzado", "cap_usd"])
+      assert.ok(!page.includes(absent), `no debe aparecer en la página: ${absent}`);
   } finally {
     childB.kill(); await mockB.close();
     await new Promise(r => anthropic.close(r));
