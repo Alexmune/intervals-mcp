@@ -73,6 +73,10 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
 
+## Novedades v7.84.0
+
+- **Predicciones que se mueven con la forma reciente**: el modelo unificado (tarjeta de Hoy, `get_race_prediction` y punto de hoy de la gráfica de evolución, siempre idénticos) deja de quedarse plano en recuperación. El peso de los mejores esfuerzos decae de forma continua con su edad (sin escalones a los 42/90 días), el volumen medio de 4 semanas ajusta por interpolación continua escalada por distancia (pesa mucho en maratón y poco en 5K, sin interruptor a 45/70 km/semana), la tendencia de CTL de 4 semanas mueve el central de forma acotada (tope ±1,5 % en maratón) y el rango se ensancha poco a poco cuando las señales envejecen. Sin peticiones extra a Intervals. El punto de hoy se recalcula con el modelo nuevo; el histórico pasado no se reescribe.
+
 ## Novedades v7.83.1
 
 - **Sin tope mensual**: se retira el tope mensual de gasto del chat (`CHAT_MONTHLY_CAP_USD` ya no se usa; puede quedarse en las variables sin efecto). El panel muestra simplemente el gasto de este mes y, si está ajustado, el saldo estimado como titular. La única pausa por gasto es el saldo estimado llegando a 0 con saldo ajustado; sin ajuste no hay pausa por gasto.

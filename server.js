@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.83.1";
+const VERSION    = "7.84.0";
 // Tirada larga: UN solo criterio en formulario, detalle, panel de riesgo
 // y herramientas (v7.81.0). Por debajo es solo la carrera más larga de la
 // semana: su porcentaje del volumen no suma riesgo por sí solo.
@@ -1325,14 +1325,18 @@ async function computeBestEfforts(days = 90, maxActivities = 40, providedActs = 
 // segundo. Modelo elegido: el de la herramienta, más defendible que el
 // antiguo de la tarjeta — combinación geométrica ponderada (robusta a
 // estimaciones extremas), penalización de resistencia de la CS por
-// distancia, ajustes por durabilidad en tiradas y por volumen reciente
-// para distancias largas, y rango según confianza y dispersión de las
-// señales, no un porcentaje fijo. El coste cardíaco de un ritmo objetivo
+// distancia, ajustes por durabilidad en tiradas, por volumen reciente y
+// por tendencia de CTL, y rango según confianza, dispersión y edad de
+// las señales, no un porcentaje fijo. El coste cardíaco de un ritmo objetivo
 // NO mueve el central ni la confianza: es una valoración aparte del
 // objetivo, no de la forma actual; la herramienta lo sigue contando como
 // señal informativa. Ventana canónica: mejores esfuerzos de 180 días
-// (con peso por recencia), volumen de 4 semanas, durabilidad de las
-// últimas tiradas largas de 56 días y CTL de los últimos 14 días.
+// (peso por recencia continuo, v7.84.0: sin escalones que dejen la
+// evolución plana semanas y salten un día), volumen de 4 semanas
+// (ajuste continuo interpolado y escalado por distancia), durabilidad
+// de las últimas tiradas largas de 56 días y CTL actual frente al de
+// hace ~4 semanas (ajuste acotado: en recuperación la predicción empeora
+// poco a poco en vez de quedarse anclada a la última carrera).
 const PREDICTION_DAYS = 180;
 // Snapshot diario de entradas (v7.68.0): la primera carga completa del día
 // manda hasta mañana. Sin esto, al expirar las cachés cortas (actividades
@@ -1372,7 +1376,9 @@ async function loadPredictionInputsFresh({ days = PREDICTION_DAYS, acts = null,
     : getRunConfig().catch(() => null);
   const wellP = wellness ? Promise.resolve(wellness)
     : callIntervals(`/athlete/${ATHLETE_ID}/wellness?${new URLSearchParams(
-        { oldest: daysAgo(14), newest: d })}`).catch(() => []);
+        // 42 días (v7.84.0): misma única petición, ventana suficiente
+        // para el CTL de referencia de hace ~28 días.
+        { oldest: daysAgo(42), newest: d })}`).catch(() => []);
   const actsRes = await actsP;
   const [beRes, cfgRes, wRes] = await Promise.all([
     be ? Promise.resolve(be) : computeBestEfforts(days, 60, actsRes),
@@ -1395,18 +1401,44 @@ async function loadPredictionInputsFresh({ days = PREDICTION_DAYS, acts = null,
   return { days, be: beRes, cfg: cfgRes, acts: actsRes, wellness: wRes,
     decMean: decs.length ? mean(decs) : null, decCount: decs.length };
 }
+// Escala por distancia de los ajustes de forma reciente (v7.84.0): el
+// volumen y la tendencia de CTL pesan mucho en maratón y poco en 5K.
+const predictionDistanceScale = (distanceKm) =>
+  distanceKm <= 7.5 ? 0.2 : distanceKm <= 15 ? 0.35 : distanceKm < 30 ? 0.65 : 1;
+// Ajuste base (maratón) por volumen medio de 4 semanas: interpolación
+// lineal entre anclas, acotado a los extremos fuera de rango.
+const PREDICTION_VOLUME_ANCHORS = [[15, 0.05], [30, 0.03], [45, 0.015], [60, 0], [80, -0.01]];
+function predictionVolumeAdjustment(avgKm, distanceKm) {
+  const a = PREDICTION_VOLUME_ANCHORS;
+  let base;
+  if (avgKm <= a[0][0]) base = a[0][1];
+  else if (avgKm >= a[a.length - 1][0]) base = a[a.length - 1][1];
+  else {
+    const i = a.findIndex(([km]) => avgKm <= km);
+    const [km0, adj0] = a[i - 1], [km1, adj1] = a[i];
+    base = adj0 + (adj1 - adj0) * (avgKm - km0) / (km1 - km0);
+  }
+  return base * predictionDistanceScale(distanceKm);
+}
+const predictionPct = (adj) =>
+  `${adj > 0 ? "+" : adj < 0 ? "−" : ""}${Math.abs(adj * 100).toFixed(1).replace(".", ",")}%`;
+
 function racePredictionModel(targetM, inputs) {
   const distanceKm = targetM / 1000;
   const { be, cfg, acts, wellness, decMean, decCount, days } = inputs;
   const signals = [], missing = [], estimates = [];
   const beEntries = Object.entries(be.best).map(([m, b]) => ({ m: Number(m), ...b }))
     .filter(b => b.m >= 3000);
+  let newestBeAge = null;
   for (const b of beEntries) {
+    const ageDays = Math.max(0, daysBetween(b.date, today()));
+    if (newestBeAge == null || ageDays < newestBeAge) newestBeAge = ageDays;
     const ratio = targetM / b.m;
     if (ratio > 6 || ratio < 0.2) continue;
-    const ageDays = daysBetween(b.date, today());
     const closeness = 1 / (1 + Math.abs(Math.log(ratio)));
-    const recency = ageDays <= 42 ? 1 : ageDays <= 90 ? 0.7 : 0.45;
+    // Recencia continua (v7.84.0): hoy 1, ~42 días 0,72, ~90 días 0,57,
+    // 180 días ~0,48. Sin saltos al cruzar un escalón de edad.
+    const recency = 0.45 + 0.55 * Math.exp(-ageDays / 60);
     const exp = ratio > 2 ? 1.08 : 1.06;
     estimates.push({ t: riegelTime(b.t, b.m, targetM, exp), weight: 3 * closeness * recency,
       label: `Riegel desde ${(b.m / 1000).toFixed(b.m % 1000 ? 1 : 0)} km (${fmtSecs(b.t)} el ${b.date})` });
@@ -1439,15 +1471,47 @@ function racePredictionModel(targetM, inputs) {
   }
   const weeks = weeklyTotals(acts, today(), 4);
   const avgKm = mean(weeks.map(w => w.km));
+  // CTL actual y de referencia (~28 días atrás, el valor más cercano a
+  // esa fecha a ±7 días; sin referencia no se inventa tendencia).
   const wl = toArray(wellness, "wellness")
-    .filter(w => w.ctl != null && w.id >= daysAgo(14) && w.id <= today())
+    .filter(w => w.ctl != null && w.id <= today())
     .sort((a, b) => String(a.id).localeCompare(String(b.id)));
   const ctl = wl.length ? wl[wl.length - 1].ctl : null;
+  let ctlVariation = null;
+  if (ctl != null && ctl > 0) {
+    const refDate = daysAgo(28);
+    const ref = wl
+      .map(w => ({ ctl: w.ctl, gap: Math.abs(daysBetween(refDate, w.id)) }))
+      .filter(x => x.ctl > 0 && x.gap <= 7)
+      .sort((a, b) => a.gap - b.gap)[0];
+    if (ref) ctlVariation = Math.max(-0.3, Math.min(0.3, (ctl - ref.ctl) / ref.ctl));
+  }
   if (avgKm != null) {
-    signals.push(`volumen reciente ${avgKm.toFixed(0)} km/semana (4 semanas)${ctl != null ? ` y CTL ${fmt1(ctl)}` : ""}`);
-    if (distanceKm >= 30 && avgKm < 45) { central *= 1.03; adjustments.push("volumen reciente bajo para la distancia objetivo: +3% (Riegel/CS suelen ser optimistas sin volumen específico)"); }
-    else if (distanceKm >= 30 && avgKm >= 70) { central *= 0.99; adjustments.push("volumen reciente alto para la distancia: −1%"); }
+    signals.push(`volumen reciente ${avgKm.toFixed(0)} km/semana (4 semanas)${ctl != null
+      ? ` y CTL ${fmt1(ctl)}${ctlVariation != null
+        ? ` (${ctlVariation > 0 ? "+" : ctlVariation < 0 ? "−" : ""}${Math.abs(ctlVariation * 100).toFixed(0)}% en 4 semanas)` : ""}`
+      : ""}`);
+    // Volumen continuo (v7.84.0): sin interruptor a 45/70 km/semana.
+    const volAdj = predictionVolumeAdjustment(avgKm, distanceKm);
+    if (volAdj) {
+      central *= (1 + volAdj);
+      if (Math.abs(volAdj) >= 0.002)
+        adjustments.push(`volumen reciente (${avgKm.toFixed(0)} km/semana): ${predictionPct(volAdj)}`);
+    }
   } else missing.push("volumen reciente");
+  // Tendencia de CTL (v7.84.0): mueve el central de forma acotada
+  // (tope ±1,5% en maratón, escalado por distancia). CTL cayendo en
+  // recuperación empeora la predicción poco a poco; subiendo, la mejora.
+  if (ctlVariation != null) {
+    const scale = predictionDistanceScale(distanceKm);
+    const ctlAdj = Math.max(-0.015 * scale,
+      Math.min(0.015 * scale, -ctlVariation * 0.05 * scale));
+    if (ctlAdj) {
+      central *= (1 + ctlAdj);
+      if (Math.abs(ctlAdj) >= 0.002)
+        adjustments.push(`tendencia de CTL en 4 semanas (${ctlVariation > 0 ? "+" : "−"}${Math.abs(ctlVariation * 100).toFixed(0)}%): ${predictionPct(ctlAdj)}`);
+    }
+  }
   let confScore = 0;
   if (beEntries.some(b => Math.abs(Math.log(targetM / b.m)) < 0.7)) confScore += 2;
   else if (beEntries.length) confScore += 1;
@@ -1458,7 +1522,12 @@ function racePredictionModel(targetM, inputs) {
   const confidence = confScore >= 4 ? "alta" : confScore >= 2 ? "media" : "baja";
   const halfWidth = confidence === "alta" ? 0.02 : confidence === "media" ? 0.035 : 0.06;
   const distFactor = distanceKm >= 30 ? 1.3 : distanceKm <= 10 ? 0.8 : 1;
-  const hw = halfWidth * distFactor;
+  // Señales viejas, rango más ancho (v7.84.0): el mejor esfuerzo más
+  // reciente envejece y la incertidumbre crece poco a poco (tope ×1,5),
+  // sin que la confianza salte de un día para otro.
+  const ageFactor = newestBeAge == null ? 1
+    : 1 + Math.min(0.5, Math.max(0, newestBeAge - 42) / 180);
+  const hw = halfWidth * distFactor * ageFactor;
   // Redondeo único: tarjeta y herramienta muestran estos enteros tal cual.
   const secs = Math.round(central);
   return { ok: true, distance_m: targetM, secs,
@@ -4655,7 +4724,7 @@ function createServer() {
   );
 
   srv.tool("get_race_prediction",
-    "Race-time prediction as a range with confidence, for a target distance. Same unified model as the app's Hoy card, so central time and range match the app exactly. Combines the signals available: recent best efforts (Riegel), Critical Speed/D' from sport settings, long-run durability/decoupling, and recent CTL/volume; HR cost at a target pace, if configured or passed, is reported as an extra signal but does not move the central estimate. Explains which signals were used, which are missing and how that affects confidence; gives conservative/target/optimistic scenarios with paces and what each would require. It predicts current fitness, not race-day fitness. Read-only.",
+    "Race-time prediction as a range with confidence, for a target distance. Same unified model as the app's Hoy card, so central time and range match the app exactly. Combines the signals available: recent best efforts (Riegel, continuous recency weighting), Critical Speed/D' from sport settings, long-run durability/decoupling, and continuous adjustments for recent volume and 4-week CTL trend (bounded, scaled by distance; range widens as signals age); HR cost at a target pace, if configured or passed, is reported as an extra signal but does not move the central estimate. Explains which signals were used, which are missing and how that affects confidence; gives conservative/target/optimistic scenarios with paces and what each would require. It predicts current fitness, not race-day fitness. Read-only.",
     {
       distance_km: z.number().positive().max(200).describe("Distancia objetivo en km (p. ej. 5, 10, 21.1, 42.2 o libre)"),
       date:        dateStr.optional().describe("Fecha de la carrera YYYY-MM-DD (opcional; la predicción es de forma actual)"),
@@ -4699,7 +4768,7 @@ function createServer() {
         if (missing.length) L.push(``, `⚠️ SEÑALES QUE FALTAN (bajan la confianza)`, ...missing.map(s => `   • ${s}`));
         const vo2est = vo2From5k(racePredictionModel(5000, inputs).secs);
         if (vo2est != null) L.push(`   VO2máx estimado (desde la predicción 5K, como la app sin Garmin): ${vo2est} ml/kg/min`);
-        L.push(``, `ℹ️ Modelo orientativo unificado (el mismo de la tarjeta de Hoy): Riegel + CS con penalización de resistencia y ajustes por durabilidad y volumen. Los mejores esfuerzos dentro de entrenos no son marcas a tope; contrastar con sensaciones y carreras de preparación.`,
+        L.push(``, `ℹ️ Modelo orientativo unificado (el mismo de la tarjeta de Hoy): Riegel + CS con penalización de resistencia y ajustes continuos por durabilidad, volumen reciente y tendencia de CTL. Los mejores esfuerzos dentro de entrenos no son marcas a tope; contrastar con sensaciones y carreras de preparación.`,
           ``, JSON.stringify({ distance_km, date: date || null, central_secs: pred.secs,
             range_secs: [pred.low, pred.high], confidence: pred.confidence,
             scenarios: scenarios.map(s => ({ name: s.name, secs: s.t, pace_secs_km: Math.round(s.t / distance_km) })),
