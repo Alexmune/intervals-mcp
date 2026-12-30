@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.83.0";
+const VERSION    = "7.83.1";
 // Tirada larga: UN solo criterio en formulario, detalle, panel de riesgo
 // y herramientas (v7.81.0). Por debajo es solo la carrera más larga de la
 // semana: su porcentaje del volumen no suma riesgo por sí solo.
@@ -7344,7 +7344,7 @@ app.get("/api/insights", requireApp, requireAuth, async (req, res) => {
 // ── Chat de entrenador en la app (v7.33.0, fotos y subpestaña v7.34.0) ──────
 // Chat vía API de Anthropic con las MISMAS 34 herramientas del MCP (registro
 // TOOL_REGISTRY), búsqueda web, archivos de contexto del atleta, historial,
-// resumen vivo, caché de prompts y tope mensual de gasto con contador.
+// resumen vivo, caché de prompts, contador de gasto del mes y saldo estimado ajustable.
 // La clave vive solo en ANTHROPIC_API_KEY (Railway); sin clave, la pestaña
 // muestra cómo activarlo y el resto de la app/MCP no se ve afectado.
 // Persistencia fuera del repo: estado completo (contexto, conversaciones,
@@ -7356,10 +7356,6 @@ const chatModel = (requested) => {
   const env = (process.env.CHAT_MODEL || "").trim();
   if (requested && (CHAT_MODELS.includes(requested) || requested === env)) return requested;
   return env || "claude-sonnet-5-5";
-};
-const chatCapUsd = () => {
-  const n = Number(process.env.CHAT_MONTHLY_CAP_USD);
-  return Number.isFinite(n) && n > 0 ? n : 10;
 };
 // Precios USD por millón de tokens (entrada/salida/lectura caché/escritura caché
 // 5 min) + búsqueda web por búsqueda. Actualizables sin tocar código con
@@ -7963,20 +7959,19 @@ function addSpend(state, model, usage = {}) {
 const spendView = (state) => {
   const spend = currentSpend(state);
   const total = ensureSpendTotal(state);
-  const cap = chatCapUsd();
   const anchor = validBalanceAnchor(state);
   const spentSinceAnchor = anchor
     ? Math.max(0, total - anchor.anchor_spend_total_usd) : null;
   // Valor real (puede ser negativo) para pausar; en pantalla nunca baja
   // de 0. Sin ancla no hay pausa por saldo.
   const balanceRaw = anchor ? anchor.anchor_usd - spentSinceAnchor : null;
-  const capPaused = spend.usd >= cap;
+  // Sin tope mensual (v7.83.1): la única pausa por gasto es el saldo
+  // estimado a 0 con ancla ajustada. Sin ancla no hay pausa por gasto.
   const balancePaused = anchor != null && balanceRaw <= 0;
   const read = spend.cache_read_tokens, uncached = spend.input_tokens;
-  return { month: spend.month, usd: +spend.usd.toFixed(4), cap_usd: cap,
-    remaining_usd: +Math.max(0, cap - spend.usd).toFixed(4),
-    paused: capPaused || balancePaused,
-    paused_reason: capPaused ? "cap" : balancePaused ? "balance" : null,
+  return { month: spend.month, usd: +spend.usd.toFixed(4),
+    paused: balancePaused,
+    paused_reason: balancePaused ? "balance" : null,
     requests: spend.requests, web_searches: spend.web_searches,
     spend_total_usd: +total.toFixed(4),
     balance_usd: anchor ? +Math.max(0, balanceRaw).toFixed(4) : null,
@@ -8318,12 +8313,8 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
     const state = await loadChatState();
     const spend = spendView(state);
     if (spend.paused) {
-      const capMsg = `Tope mensual alcanzado (${spend.usd.toFixed(2)} de ${spend.cap_usd.toFixed(2)} USD). El chat se reanuda el mes que viene o subiendo CHAT_MONTHLY_CAP_USD en Railway.`;
-      const balanceMsg = "Saldo estimado agotado. Si has recargado, ajusta el saldo en el panel del chat y seguimos.";
       return res.status(402).json({ paused: true, paused_reason: spend.paused_reason, spend,
-        error: spend.paused_reason === "balance" ? balanceMsg
-          : spend.balance_usd === 0 ? `${capMsg} Además, ${balanceMsg.charAt(0).toLowerCase()}${balanceMsg.slice(1)}`
-          : capMsg });
+        error: "Saldo estimado agotado. Si has recargado, ajusta el saldo en el panel del chat y seguimos." });
     }
     let conv = (state.conversations || []).find(c => c.id === req.body?.conversation_id);
     if (!conv) {
@@ -8355,9 +8346,8 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
     for (let iter = 0; iter < 10; iter++) {
       const pauseNow = spendView(state);
       if (pauseNow.paused) {
-        reply = reply || (pauseNow.paused_reason === "balance"
-          ? "He alcanzado el saldo estimado a mitad de respuesta. Si has recargado, ajusta el saldo en el panel del chat y seguimos."
-          : "He alcanzado el tope mensual de gasto a mitad de respuesta. Seguimos el mes que viene o sube el tope en Railway.");
+        reply = reply
+          || "He alcanzado el saldo estimado a mitad de respuesta. Si has recargado, ajusta el saldo en el panel del chat y seguimos.";
         break;
       }
       const data = await callAnthropic({

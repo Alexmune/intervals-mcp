@@ -3378,27 +3378,24 @@ const mdLite=t=>esc(t).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/`([^`]+)
  .replace(/^#{1,3} (.+)$/gm,'<b>$1</b>').replace(/^- (.+)$/gm,'• $1');
 const usdFmt=v=>Number(v||0).toFixed(2).replace('.',',');
 function spendMiniHtml(sp){if(!sp)return'';
- if(sp.balance_usd==null)return 'Saldo sin ajustar';
- // Pausado, el mini se acorta para que la barra quepa a 360px.
- if(sp.paused)return '<b style="color:var(--red)">'
-  +(sp.paused_reason==='balance'?'Saldo agotado':'Tope alcanzado')+'</b>';
+ // Sin saldo ajustado, el mini muestra el gasto del mes.
+ if(sp.balance_usd==null)return 'Gasto <b>'+usdFmt(sp.usd)+'</b> USD';
+ // Pausado por saldo, el mini se acorta para que la barra quepa a 360px.
+ if(sp.paused)return '<b style="color:var(--red)">Saldo agotado</b>';
  return 'Saldo ~<b>'+usdFmt(sp.balance_usd)+'</b> USD'}
 function setSpend(sp){$('chatSpend').innerHTML=spendHtml(sp);$('chatSpendMini').innerHTML=spendMiniHtml(sp);wireBalance()}
 function spendHtml(sp){if(!sp)return'';
  const hasBalance=sp.balance_usd!=null;
- // Barra: con ancla, saldo restante frente al ajuste; sin ancla, gasto
- // frente al tope mensual como hasta ahora.
+ // Barra solo con saldo ajustado: saldo restante frente al ajuste.
  const pct=hasBalance
-  ? Math.max(0,Math.min(100,sp.balance_anchor_usd>0?sp.balance_usd/sp.balance_anchor_usd*100:0))
-  : Math.min(100,sp.cap_usd?sp.usd/sp.cap_usd*100:0);
- const hot=hasBalance?pct<15:pct>85;
+  ? Math.max(0,Math.min(100,sp.balance_anchor_usd>0?sp.balance_usd/sp.balance_anchor_usd*100:0)) : 0;
  let h='<div class="spend"><div class="spend-head">Saldo estimado: '
   +(hasBalance?'<b>'+usdFmt(sp.balance_usd)+' USD</b>':'<b>sin ajustar</b>')+'</div>'
-  +'<div class="spend-bar"><i class="'+(hot?'hot':'')+'" style="width:'+pct+'%"></i></div>';
+  +(hasBalance?'<div class="spend-bar"><i class="'+(pct<15?'hot':'')+'" style="width:'+pct+'%"></i></div>':'');
  if(hasBalance)h+='<div class="sub spend-line">Ajustado '+esc(chatDate(sp.balance_anchor_at).toLowerCase())
   +' · gasto del chat desde el ajuste: '+usdFmt(sp.spent_since_anchor_usd)+' USD</div>';
- h+='<div class="sub spend-line">Gasto de este mes: '+usdFmt(sp.usd)+' USD · tope mensual '+usdFmt(sp.cap_usd)+' USD'
-  +(sp.paused?' · <b style="color:var(--red)">'+(sp.paused_reason==='balance'?'Saldo estimado agotado':'Tope alcanzado')+'</b>':'')+'</div>';
+ h+='<div class="sub spend-line">Gasto de este mes: '+usdFmt(sp.usd)+' USD'
+  +(sp.paused?' · <b style="color:var(--red)">Saldo estimado agotado</b>':'')+'</div>';
  if(sp.cache_read_ratio!=null||sp.cache_savings_usd)
   h+='<div class="sub spend-line">Caché este mes: '
    +(sp.cache_read_ratio!=null?Math.round(sp.cache_read_ratio*100)+' % lecturas · ':'')

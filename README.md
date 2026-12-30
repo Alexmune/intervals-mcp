@@ -59,7 +59,6 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 | `GARMIN_API_KEY` | No | Clave Personal API de Garmin para `get_garmin_health` y el semáforo |
 | `ANTHROPIC_API_KEY` | No | Clave de la API de Anthropic para el chat de entrenador de la app. Sin ella la pestaña Chat explica cómo activarlo y el resto funciona igual. Nunca se pega en el chat ni en el repo |
 | `CHAT_MODEL` | No | Modelo del chat (default `claude-sonnet-5-5`; p. ej. `claude-opus-5-5`) |
-| `CHAT_MONTHLY_CAP_USD` | No | Tope mensual duro de gasto del chat en USD (default 10). Al alcanzarlo el chat se pausa hasta el mes siguiente. Es la red de seguridad; el saldo que se muestra es el estimado ajustable desde el panel del chat (v7.83.0) |
 | `CHAT_PRICES_JSON` | No | Precios por millón de tokens para el contador de gasto, si Anthropic los cambia |
 
 ### Migración a v7.3.0
@@ -73,6 +72,10 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.83.1
+
+- **Sin tope mensual**: se retira el tope mensual de gasto del chat (`CHAT_MONTHLY_CAP_USD` ya no se usa; puede quedarse en las variables sin efecto). El panel muestra simplemente el gasto de este mes y, si está ajustado, el saldo estimado como titular. La única pausa por gasto es el saldo estimado llegando a 0 con saldo ajustado; sin ajuste no hay pausa por gasto.
 
 ## Novedades v7.83.0
 
@@ -402,13 +405,13 @@ Con esas variables fijadas, el comportamiento es el mismo que antes.
 ## Novedades v7.34.0
 
 - Pestaña Chat rediseñada como mensajería moderna: conversación grande a casi toda la pantalla, burbujas diferenciadas con hora, caja de escritura fija abajo con botón de enviar, indicador de escritura y sugerencias para empezar.
-- Adjuntar fotos al entrenador (botón de clip, hasta 4 por mensaje): vista previa antes de enviar y opción de quitarlas; se redimensionan en el dispositivo (máx. 1568 px) y viajan como bloque de imagen a la API de Anthropic. En el historial se guarda solo una miniatura ligera, nunca el original; la foto anterior más reciente se reenvía en miniatura para seguir hablando de ella y las demás quedan como marcador, para acotar el coste. El gasto de las fotos cuenta en el contador y el tope mensual como cualquier uso.
+- Adjuntar fotos al entrenador (botón de clip, hasta 4 por mensaje): vista previa antes de enviar y opción de quitarlas; se redimensionan en el dispositivo (máx. 1568 px) y viajan como bloque de imagen a la API de Anthropic. En el historial se guarda solo una miniatura ligera, nunca el original; la foto anterior más reciente se reenvía en miniatura para seguir hablando de ella y las demás quedan como marcador, para acotar el coste. El gasto de las fotos cuenta en el contador del mes y en el saldo estimado como cualquier uso.
 - Subpestaña «Memoria e historial» dentro del Chat: archivos de memoria subidos (nombre, tamaño y fecha; subir, ver/editar y borrar) e historial de conversaciones (título, fecha, mensajes y vista previa; abrir para seguir, nueva y borrar), sin perder la conversación actual.
 - Almacén del chat ampliado (96 días de comentarios wellness de fechas fijas) para dar cabida a las miniaturas, con presupuesto que conserva las más recientes.
 
 ## Novedades v7.33.0
 
-- Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet 5.5 por defecto, Opus 5.5 seleccionable), las mismas 38 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto mensual visible y tope mensual duro configurable (`CHAT_MONTHLY_CAP_USD`, default 10 USD) que pausa el chat al alcanzarlo.
+- Chat de entrenador completo en la app (pestaña Chat): modelo Claude configurable (Sonnet 5.5 por defecto, Opus 5.5 seleccionable), las mismas 38 herramientas del MCP reutilizando su lógica interna, búsqueda web de Anthropic, archivos de contexto subibles/editables (instrucciones y memoria del atleta), historial de conversaciones, resumen vivo de estado y ventana reciente de mensajes (nunca se reenvía todo el historial), caché de prompts, contador de gasto del mes visible y saldo estimado ajustable desde el panel (pausa solo si el saldo estimado llega a 0).
 - El estado del chat (contexto, conversaciones, resumen y gasto) se guarda fuera del repo, comprimido y troceado en comentarios wellness de fechas fijas, igual que el perfil de la app. Sin `ANTHROPIC_API_KEY` la pestaña muestra cómo activarlo sin romper nada.
 
 ## Novedades v7.32.0
