@@ -78,7 +78,7 @@ after(async () => { child?.kill(); await mock?.close(); });
 test("health y autenticación", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.status, "ok");
-  assert.equal(h.version, "7.83.1");
+  assert.equal(h.version, "7.84.0");
   assert.equal(h.auth, true);
   const denied = await fetch(`${base}/sse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(denied.status, 401);
@@ -1747,7 +1747,7 @@ test("v7.67: push retirado por completo y PWA instalable intacta", async () => {
   const sw = await (await fetch(`${base}/sw.js`)).text();
   assert.ok(!sw.includes("addEventListener('push'") && !sw.includes("notificationclick")
     && !sw.includes("showNotification"), "service worker sin push");
-  assert.ok(sw.includes("app-shell-7.83.1"), "service worker cachea el shell versionado");
+  assert.ok(sw.includes("app-shell-7.84.0"), "service worker cachea el shell versionado");
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   assert.equal(manifest.display, "standalone", "PWA instalable se queda");
   const page = await (await fetch(`${base}/app`)).text();
@@ -1869,7 +1869,7 @@ test("v7.59: streams colgados no bloquean perfil/chat y la cola se libera", asyn
   assert.ok(prof.profile && chat && Array.isArray(cal.activities),
     "respuestas completas o parciales claras, sin cuelgues");
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.version, "7.83.1");
+  assert.equal(health.version, "7.84.0");
   mock.state.fail.length = 0;
 });
 
@@ -2052,7 +2052,7 @@ test("v7.62: sin ráfaga al expirar, arranque suave, contador y cuota oficial", 
     assert.ok(gaps[0] >= 250,
       `arranque suave tras el 429: primer hueco ${gaps[0]} ms`);
     const health = await (await fetch(`${a.baseX}/health`)).json();
-    assert.equal(health.version, "7.83.1");
+    assert.equal(health.version, "7.84.0");
     assert.equal(health.intervals.daily.count, mockA.requests.length,
       "contador diario visible en /health y exacto");
     assert.equal(health.intervals.daily.budget, 4500, "presupuesto prudente");
@@ -4575,4 +4575,123 @@ test("v7.83.1: saldo estimado manda, sin tope mensual, migración y caché", asy
     childB.kill(); await mockB.close();
     await new Promise(r => anthropic.close(r));
   }
+});
+
+// ── v7.84.0: predicciones sensibles a la forma reciente, sin saltos ──
+test("v7.84.0: recencia continua, volumen y CTL acotados, rango por edad", async () => {
+  const { readFileSync } = await import("node:fs");
+  const srv = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  assert.ok(!srv.includes("ageDays <= 42 ? 1"), "sin escalones de recencia");
+  // Se extrae el modelo real del servidor y se ejecuta con dependencias
+  // equivalentes y fixtures inventados: una verdad tarjeta/herramienta/
+  // gráfica ya la cubren v7.67 y v7.70 con este mismo modelo.
+  const start = srv.indexOf("// Escala por distancia de los ajustes de forma reciente");
+  const end = srv.indexOf("// ─── MCP Server factory");
+  assert.ok(start > 0 && end > start, "bloque del modelo localizable");
+  const modelSrc = srv.slice(start, end);
+  const TODAY = day(0);
+  const deps = {
+    today: () => TODAY,
+    daysAgo: (n) => day(-n),
+    daysBetween: (a, b) => Math.round(
+      (new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000),
+    riegelTime: (t, fromM, toM, exp = 1.06) => t * Math.pow(toM / fromM, exp),
+    fmtSecs: (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`,
+    fmt1: (v) => Number(v).toFixed(1),
+    mean: (arr) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null,
+    stdev: (arr) => {
+      const m = arr.reduce((a, b) => a + b, 0) / arr.length;
+      return Math.sqrt(arr.reduce((a, b) => a + (b - m) ** 2, 0) / arr.length);
+    },
+    weeklyTotals: (acts) => acts[0].weeksKm.map(km => ({ km })),
+    toArray: (data) => Array.isArray(data) ? data : [],
+  };
+  const model = new Function(...Object.keys(deps),
+    `${modelSrc}\nreturn racePredictionModel;`)(...Object.values(deps));
+
+  const inputs = ({ beAge = 20, weeksKm = [50, 50, 50, 50], wellness = [] } = {}) => ({
+    days: 180,
+    be: { acts: [1, 2, 3], best: {
+      5000: { t: 1140, date: day(-beAge) },
+      10000: { t: 2400, date: day(-beAge) },
+      21097: { t: 5400, date: day(-beAge) },
+    } },
+    cfg: { threshold_pace: 1000 / 255, w_prime: 150 },
+    acts: [{ weeksKm }],
+    wellness,
+    decMean: 5, decCount: 3,
+  });
+  const MARATHON = 42195, FIVEK = 5000;
+  const rel = (a, b) => Math.abs(a - b) / b;
+
+  // Suavidad: cruzar los antiguos escalones de 42/90 días mueve el
+  // central muy poco (antes el peso caía de golpe 1→0,7 y 0,7→0,45).
+  for (const [young, old] of [[41, 43], [89, 91]]) {
+    const a = model(MARATHON, inputs({ beAge: young })).secs;
+    const b = model(MARATHON, inputs({ beAge: old })).secs;
+    assert.ok(rel(b, a) < 0.005,
+      `sin salto a los ${old} días: ${a} -> ${b}`);
+    assert.ok(b >= a, "al envejecer la señal, el central no mejora de golpe");
+  }
+
+  // Volumen continuo: 44 vs 46 km/semana apenas difiere; el volumen
+  // bajo empeora mucho más el maratón que el 5K; el alto mejora un
+  // poco el maratón; fuera de las anclas el ajuste está acotado.
+  const vol = (km, target = MARATHON) =>
+    model(target, inputs({ weeksKm: [km, km, km, km] })).secs;
+  assert.ok(rel(vol(46), vol(44)) < 0.003,
+    `44 vs 46 km/semana sin interruptor: ${vol(44)} vs ${vol(46)}`);
+  const lowMarathon = vol(20) / vol(60) - 1;
+  const low5k = vol(20, FIVEK) / vol(60, FIVEK) - 1;
+  assert.ok(lowMarathon > 0.03, `volumen bajo penaliza el maratón: +${(lowMarathon * 100).toFixed(1)}%`);
+  assert.ok(low5k > 0 && low5k < 0.012 && low5k < lowMarathon / 3,
+    `volumen bajo penaliza poco el 5K: +${(low5k * 100).toFixed(2)}%`);
+  const highMarathon = vol(80) / vol(60) - 1;
+  assert.ok(highMarathon < -0.005 && highMarathon > -0.015,
+    `volumen alto mejora ligeramente el maratón: ${(highMarathon * 100).toFixed(1)}%`);
+  assert.equal(vol(5), vol(15), "ajuste de volumen acotado por abajo");
+  assert.equal(vol(100), vol(80), "ajuste de volumen acotado por arriba");
+  const lowAdj = model(MARATHON, inputs({ weeksKm: [20, 20, 20, 20] })).adjustments;
+  assert.ok(lowAdj.some(x => /volumen reciente \(20 km\/semana\): \+4,3%/.test(x)),
+    `ajuste de volumen explicado: ${lowAdj}`);
+
+  // CTL: caída del 20% en 4 semanas empeora dentro del tope y más en
+  // maratón que en 5K; subida mejora; caída extrema acotada a +1,5%;
+  // sin CTL de referencia no hay ajuste ni error.
+  const ctlWell = (ref, now) => [
+    { id: day(-28), ctl: ref }, { id: day(0), ctl: now }];
+  const flat = model(MARATHON, inputs({ wellness: ctlWell(50, 50) })).secs;
+  const drop = model(MARATHON, inputs({ wellness: ctlWell(50, 40) }));
+  const dropRel = drop.secs / flat - 1;
+  assert.ok(dropRel > 0.008 && dropRel < 0.012,
+    `CTL −20% empeora el maratón ~+1%: +${(dropRel * 100).toFixed(2)}%`);
+  assert.ok(drop.adjustments.some(x => /tendencia de CTL en 4 semanas \(−20%\): \+1,0%/.test(x)),
+    `ajuste de CTL explicado: ${drop.adjustments}`);
+  assert.ok(drop.signals.some(x => /CTL 40\.0 \(−20% en 4 semanas\)/.test(x)),
+    `señal de CTL con variación: ${drop.signals}`);
+  const flat5k = model(FIVEK, inputs({ wellness: ctlWell(50, 50) })).secs;
+  const drop5kRel = model(FIVEK, inputs({ wellness: ctlWell(50, 40) })).secs / flat5k - 1;
+  assert.ok(drop5kRel > 0 && drop5kRel < dropRel / 3,
+    `CTL −20% apenas mueve el 5K: +${(drop5kRel * 100).toFixed(2)}%`);
+  const riseRel = model(MARATHON, inputs({ wellness: ctlWell(40, 50) })).secs / flat - 1;
+  assert.ok(riseRel < -0.008 && riseRel > -0.016,
+    `CTL subiendo mejora el maratón: ${(riseRel * 100).toFixed(2)}%`);
+  const crashRel = model(MARATHON, inputs({ wellness: ctlWell(50, 25) })).secs / flat - 1;
+  assert.ok(crashRel > 0.012 && crashRel <= 0.016,
+    `caída extrema de CTL acotada al tope: +${(crashRel * 100).toFixed(2)}%`);
+  const noRef = model(MARATHON, inputs({ wellness: [{ id: day(0), ctl: 40 }] }));
+  const noCtl = model(MARATHON, inputs({ wellness: [] }));
+  assert.equal(noRef.secs, noCtl.secs, "sin CTL de referencia no hay ajuste");
+  assert.ok(!noRef.adjustments.some(x => /tendencia de CTL/.test(x)));
+
+  // Rango: señales de hace 120 días, rango claramente más ancho que
+  // con señales de hace 10 días (ancho relativo al central).
+  const width = (age) => {
+    const p = model(MARATHON, inputs({ beAge: age }));
+    return (p.high - p.low) / p.secs;
+  };
+  assert.ok(width(120) > width(10) * 1.25,
+    `rango más ancho con señales viejas: ${width(10).toFixed(3)} -> ${width(120).toFixed(3)}`);
+  assert.ok(width(50) > width(10) && width(50) < width(120),
+    "el rango se ensancha poco a poco, sin saltos");
 });
