@@ -17,7 +17,7 @@ const BASE_URL   = process.env.INTERVALS_BASE_URL || "https://intervals.icu/api/
 const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || null;          // secreto para proteger el endpoint
 // Configuración del atleta: vive SOLO en variables de entorno del despliegue,
 // nunca en el código. Sin valores personales por defecto.
-const VERSION    = "7.82.0";
+const VERSION    = "7.83.0";
 // Tirada larga: UN solo criterio en formulario, detalle, panel de riesgo
 // y herramientas (v7.81.0). Por debajo es solo la carrera más larga de la
 // semana: su porcentaje del volumen no suma riesgo por sí solo.
@@ -7378,14 +7378,23 @@ function chatPrices() {
     return { ...CHAT_PRICES, ...extra };
   } catch (_) { return CHAT_PRICES; }
 }
+const chatPriceFor = (model) => chatPrices()[model] || chatPrices()._default;
 function chatCostUsd(model, usage = {}) {
-  const p = chatPrices()[model] || chatPrices()._default;
+  const p = chatPriceFor(model);
   const searches = usage.server_tool_use?.web_search_requests || 0;
   return ((usage.input_tokens || 0) * p.in
     + (usage.output_tokens || 0) * p.out
     + (usage.cache_read_input_tokens || 0) * p.cr
     + (usage.cache_creation_input_tokens || 0) * p.cw) / 1e6
     + searches * (chatPrices().web_search_each ?? 0.01);
+}
+// Ahorro neto de la caché de prompts frente a pagar la entrada entera:
+// leer ahorra (entrada − lectura) por token; escribir cuesta
+// (escritura − entrada) por token. Al principio puede salir negativo.
+function chatCacheSavingsUsd(model, usage = {}) {
+  const p = chatPriceFor(model);
+  return ((usage.cache_read_input_tokens || 0) * (p.in - p.cr)
+    - (usage.cache_creation_input_tokens || 0) * (p.cw - p.in)) / 1e6;
 }
 
 // Zod -> JSON Schema (solo los tipos que usan las herramientas)
@@ -7769,7 +7778,7 @@ let chatStatePromise = null;
 let chatStoreGen = 0, chatStoreSlot = "A";
 let chatSaveChain = Promise.resolve();
 const emptyChatState = () => ({ context_files: [], summary: "", conversations: [],
-  spend: null, spend_history: [] });
+  spend: null, spend_history: [], spend_total_usd: null, balance: null });
 const chatHash = (str) => {
   let h = 5381;
   for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
@@ -7889,29 +7898,99 @@ function currentSpend(state) {
       state.spend_history = [...(state.spend_history || []), state.spend].slice(-12);
     }
     state.spend = { month, usd: 0, requests: 0, input_tokens: 0, output_tokens: 0,
-      cache_read_tokens: 0, cache_write_tokens: 0, web_searches: 0 };
+      cache_read_tokens: 0, cache_write_tokens: 0, web_searches: 0,
+      cache_savings_usd: 0 };
   }
-  return state.spend;
+  const spend = state.spend;
+  // Migración de meses guardados por versiones anteriores: campos que
+  // faltan a 0 sin perder el gasto. El ahorro de caché ya acumulado este
+  // mes se estima desde los tokens guardados con los precios del modelo
+  // por defecto (la mezcla de modelos de esas llamadas no consta) y se
+  // marca como estimación; desde ahí se suma el ahorro real por llamada.
+  for (const k of ["usd", "requests", "input_tokens", "output_tokens",
+    "cache_read_tokens", "cache_write_tokens", "web_searches"])
+    if (!Number.isFinite(spend[k])) spend[k] = 0;
+  if (!Number.isFinite(spend.cache_savings_usd)) {
+    spend.cache_savings_usd = +chatCacheSavingsUsd(chatModel(), {
+      cache_read_input_tokens: spend.cache_read_tokens,
+      cache_creation_input_tokens: spend.cache_write_tokens }).toFixed(6);
+    if (spend.cache_read_tokens || spend.cache_write_tokens)
+      spend.cache_savings_estimated = true;
+  }
+  return spend;
+}
+// Gasto acumulado total del chat (todos los meses). Estados antiguos sin
+// el campo: se reconstruye sumando el historial guardado y el mes actual
+// (currentSpend ya rotó un mes viejo al historial, sin doble conteo).
+function ensureSpendTotal(state) {
+  const spend = currentSpend(state);
+  if (!Number.isFinite(state.spend_total_usd)) {
+    const history = (state.spend_history || [])
+      .reduce((s, h) => s + (Number.isFinite(h?.usd) ? h.usd : 0), 0);
+    state.spend_total_usd = +(history + spend.usd).toFixed(6);
+  }
+  return state.spend_total_usd;
+}
+// Ancla de saldo (v7.83.0): Anthropic no expone el crédito por API, así
+// que el saldo es estimado — el atleta copia el saldo de la consola al
+// recargar/ajustar y la app resta el gasto que ella misma registra desde
+// ese momento. Otros usos de la misma cuenta fuera de la app no se
+// descuentan hasta el siguiente ajuste. Sin ancla válida, no hay saldo
+// inventado: balance_usd va a null.
+function validBalanceAnchor(state) {
+  const b = state.balance;
+  if (!b || !Number.isFinite(b.anchor_usd) || b.anchor_usd < 0
+    || !Number.isFinite(b.anchor_spend_total_usd) || b.anchor_spend_total_usd < 0
+    || typeof b.anchor_at !== "string" || !b.anchor_at) return null;
+  return b;
 }
 function addSpend(state, model, usage = {}) {
   const spend = currentSpend(state);
+  ensureSpendTotal(state);
   const cost = chatCostUsd(model, usage);
   spend.usd = +(spend.usd + cost).toFixed(6);
+  state.spend_total_usd = +(state.spend_total_usd + cost).toFixed(6);
   spend.requests += 1;
   spend.input_tokens += usage.input_tokens || 0;
   spend.output_tokens += usage.output_tokens || 0;
   spend.cache_read_tokens += usage.cache_read_input_tokens || 0;
   spend.cache_write_tokens += usage.cache_creation_input_tokens || 0;
   spend.web_searches += usage.server_tool_use?.web_search_requests || 0;
+  spend.cache_savings_usd = +(spend.cache_savings_usd
+    + chatCacheSavingsUsd(model, usage)).toFixed(6);
   return cost;
 }
 const spendView = (state) => {
   const spend = currentSpend(state);
+  const total = ensureSpendTotal(state);
   const cap = chatCapUsd();
+  const anchor = validBalanceAnchor(state);
+  const spentSinceAnchor = anchor
+    ? Math.max(0, total - anchor.anchor_spend_total_usd) : null;
+  // Valor real (puede ser negativo) para pausar; en pantalla nunca baja
+  // de 0. Sin ancla no hay pausa por saldo.
+  const balanceRaw = anchor ? anchor.anchor_usd - spentSinceAnchor : null;
+  const capPaused = spend.usd >= cap;
+  const balancePaused = anchor != null && balanceRaw <= 0;
+  const read = spend.cache_read_tokens, uncached = spend.input_tokens;
   return { month: spend.month, usd: +spend.usd.toFixed(4), cap_usd: cap,
     remaining_usd: +Math.max(0, cap - spend.usd).toFixed(4),
-    paused: spend.usd >= cap, requests: spend.requests,
-    web_searches: spend.web_searches };
+    paused: capPaused || balancePaused,
+    paused_reason: capPaused ? "cap" : balancePaused ? "balance" : null,
+    requests: spend.requests, web_searches: spend.web_searches,
+    spend_total_usd: +total.toFixed(4),
+    balance_usd: anchor ? +Math.max(0, balanceRaw).toFixed(4) : null,
+    balance_anchor_usd: anchor ? anchor.anchor_usd : null,
+    balance_anchor_at: anchor ? anchor.anchor_at : null,
+    spent_since_anchor_usd: anchor ? +spentSinceAnchor.toFixed(4) : null,
+    cache_read_tokens: read,
+    cache_write_tokens: spend.cache_write_tokens,
+    cache_uncached_tokens: uncached,
+    // Como la consola de Anthropic: lecturas / (lecturas + sin caché).
+    cache_read_ratio: (read + uncached) > 0
+      ? +(read / (read + uncached)).toFixed(4) : null,
+    cache_savings_usd: +spend.cache_savings_usd.toFixed(4),
+    cache_savings_estimated: !!spend.cache_savings_estimated };
 };
 
 async function callAnthropic(body) {
@@ -7972,9 +8051,12 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     context ? `\n# Contexto del atleta (archivos que ha subido)\n\n${context}` : "",
   ].join("\n");
   const blocks = [{ type: "text", text: base, cache_control: { type: "ephemeral" } }];
-  // El perfil va en el bloque dinámico (sin caché): así un cambio en la
-  // pestaña Perfil se refleja en la siguiente respuesta sin invalidar la
-  // caché de instrucciones y archivos de contexto.
+  // El perfil va en el bloque dinámico, separado de la base: así un
+  // cambio en la pestaña Perfil se refleja en la siguiente respuesta sin
+  // invalidar la caché de instrucciones y archivos de contexto. El
+  // bloque dinámico lleva su propio breakpoint (v7.83.0): dentro del
+  // bucle de herramientas se reenvía idéntico en cada iteración, así la
+  // segunda llamada lo lee de caché en vez de pagarlo entero.
   const { lines, filled } = formatAppProfile(profile, garmin);
   const profileText = filled
     ? `\n# Perfil del atleta (app, fuente de verdad)\n${lines.join("\n")}`
@@ -7992,8 +8074,40 @@ function chatSystemBlocks(state, profile = {}, garmin = null, racePrep = null, a
     adherence ? `\n# Adherencia al plan\n${adherence}` : "",
     goals ? `\n# Cuenta atrás de objetivos (misma lista que la app)\n${goals}` : "",
     state.summary ? `\n# Resumen vivo de conversaciones anteriores\n${state.summary}` : ""].join("\n");
-  blocks.push({ type: "text", text: dynamic });
+  blocks.push({ type: "text", text: dynamic, cache_control: { type: "ephemeral" } });
   return blocks;
+}
+
+// Breakpoint rodante en mensajes (v7.83.0): marca el último bloque del
+// último mensaje en cada llamada, retirando cualquier cache_control
+// previo en mensajes para no superar 4 breakpoints en total
+// (herramientas + base + dinámico + mensajes). Así el historial y los
+// tool_results del bucle se leen de caché en la siguiente iteración y
+// en el siguiente mensaje dentro de la ventana de 5 minutos. No muta
+// los mensajes originales: el historial guardado nunca lleva
+// cache_control y los bloques de respuesta del modelo quedan intactos.
+function messagesWithCacheBreakpoint(messages) {
+  const cloned = (messages || []).map(m => {
+    if (!Array.isArray(m?.content)) return { ...m };
+    return { ...m, content: m.content.map(b => {
+      if (!b || typeof b !== "object" || !("cache_control" in b)) return b;
+      const { cache_control, ...rest } = b;
+      return rest;
+    }) };
+  });
+  const last = cloned[cloned.length - 1];
+  if (!last) return cloned;
+  if (typeof last.content === "string") {
+    last.content = [{ type: "text", text: last.content,
+      cache_control: { type: "ephemeral" } }];
+  } else if (Array.isArray(last.content) && last.content.length) {
+    const blocks = [...last.content];
+    const tail = blocks[blocks.length - 1];
+    if (tail && typeof tail === "object")
+      blocks[blocks.length - 1] = { ...tail, cache_control: { type: "ephemeral" } };
+    last.content = blocks;
+  }
+  return cloned;
 }
 
 // Ventana reciente: resumen vivo + últimos mensajes (nunca todo el historial)
@@ -8105,6 +8219,25 @@ app.get("/api/chat/state", requireApp, requireAuth, async (req, res) => {
       summary_chars: (state.summary || "").length, ...rateLimitInfo() });
   } catch (err) { return appError(res, err); }
 });
+// Ajuste manual del saldo estimado: el atleta copia el crédito que ve
+// en la consola de Anthropic (la API no lo expone) y queda como ancla
+// con el gasto total registrado hasta ese momento. Desde ahí la app
+// resta solo el gasto del chat que ella registra.
+app.post("/api/chat/balance", requireApp, requireAuth, async (req, res) => {
+  const value = req.body?.balance_usd;
+  if (typeof value !== "number" || !Number.isFinite(value)
+    || value < 0 || value > 100000)
+    return res.status(400).json({ error:
+      "Saldo no válido: escribe el saldo de la consola de Anthropic en USD (entre 0 y 100000)." });
+  try {
+    const state = await loadChatState();
+    state.balance = { anchor_usd: +value.toFixed(4),
+      anchor_at: new Date().toISOString(),
+      anchor_spend_total_usd: ensureSpendTotal(state) };
+    await saveChatState(state);
+    res.json({ ok: true, spend: spendView(state) });
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
 app.get("/api/chat/conversations/:id", requireApp, requireAuth, async (req, res) => {
   try {
     const state = await loadChatState();
@@ -8184,8 +8317,14 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
     const model = chatModel(req.body?.model);
     const state = await loadChatState();
     const spend = spendView(state);
-    if (spend.paused) return res.status(402).json({ paused: true, spend,
-      error: `Tope mensual alcanzado (${spend.usd.toFixed(2)} de ${spend.cap_usd.toFixed(2)} USD). El chat se reanuda el mes que viene o subiendo CHAT_MONTHLY_CAP_USD en Railway.` });
+    if (spend.paused) {
+      const capMsg = `Tope mensual alcanzado (${spend.usd.toFixed(2)} de ${spend.cap_usd.toFixed(2)} USD). El chat se reanuda el mes que viene o subiendo CHAT_MONTHLY_CAP_USD en Railway.`;
+      const balanceMsg = "Saldo estimado agotado. Si has recargado, ajusta el saldo en el panel del chat y seguimos.";
+      return res.status(402).json({ paused: true, paused_reason: spend.paused_reason, spend,
+        error: spend.paused_reason === "balance" ? balanceMsg
+          : spend.balance_usd === 0 ? `${capMsg} Además, ${balanceMsg.charAt(0).toLowerCase()}${balanceMsg.slice(1)}`
+          : capMsg });
+    }
     let conv = (state.conversations || []).find(c => c.id === req.body?.conversation_id);
     if (!conv) {
       const now = new Date().toISOString();
@@ -8214,10 +8353,17 @@ app.post("/api/chat/message", requireApp, requireAuth, async (req, res) => {
     let reply = "";
     let corrections = 0;
     for (let iter = 0; iter < 10; iter++) {
-      if (spendView(state).paused) { reply = reply || "He alcanzado el tope mensual de gasto a mitad de respuesta. Seguimos el mes que viene o sube el tope en Railway."; break; }
+      const pauseNow = spendView(state);
+      if (pauseNow.paused) {
+        reply = reply || (pauseNow.paused_reason === "balance"
+          ? "He alcanzado el saldo estimado a mitad de respuesta. Si has recargado, ajusta el saldo en el panel del chat y seguimos."
+          : "He alcanzado el tope mensual de gasto a mitad de respuesta. Seguimos el mes que viene o sube el tope en Railway.");
+        break;
+      }
       const data = await callAnthropic({
         model, max_tokens: Math.max(256, Math.min(16384, Number(process.env.CHAT_MAX_TOKENS) || 4096)),
-        system: chatSystemBlocks(state, athleteProfile, athleteGarmin, athleteRacePrep, adherenceContext(), prefetched, goalsContext(athleteProfile)), tools, messages,
+        system: chatSystemBlocks(state, athleteProfile, athleteGarmin, athleteRacePrep, adherenceContext(), prefetched, goalsContext(athleteProfile)), tools,
+        messages: messagesWithCacheBreakpoint(messages),
       });
       addSpend(state, model, data.usage);
       const blocks = data.content || [];

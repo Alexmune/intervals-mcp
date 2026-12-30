@@ -59,7 +59,7 @@ Si `MCP_AUTH_TOKEN` está definido, `/sse` sin token devuelve 401. También se a
 | `GARMIN_API_KEY` | No | Clave Personal API de Garmin para `get_garmin_health` y el semáforo |
 | `ANTHROPIC_API_KEY` | No | Clave de la API de Anthropic para el chat de entrenador de la app. Sin ella la pestaña Chat explica cómo activarlo y el resto funciona igual. Nunca se pega en el chat ni en el repo |
 | `CHAT_MODEL` | No | Modelo del chat (default `claude-sonnet-5-5`; p. ej. `claude-opus-5-5`) |
-| `CHAT_MONTHLY_CAP_USD` | No | Tope mensual duro de gasto del chat en USD (default 10). Al alcanzarlo el chat se pausa hasta el mes siguiente |
+| `CHAT_MONTHLY_CAP_USD` | No | Tope mensual duro de gasto del chat en USD (default 10). Al alcanzarlo el chat se pausa hasta el mes siguiente. Es la red de seguridad; el saldo que se muestra es el estimado ajustable desde el panel del chat (v7.83.0) |
 | `CHAT_PRICES_JSON` | No | Precios por millón de tokens para el contador de gasto, si Anthropic los cambia |
 
 ### Migración a v7.3.0
@@ -73,6 +73,12 @@ Hasta v7.2 el ritmo objetivo, la fecha y el nombre de la carrera y la zona horar
 Con esas variables fijadas, el comportamiento es el mismo que antes.
 
 ---
+
+## Novedades v7.83.0
+
+- **Saldo estimado del chat**: la API de Anthropic no expone el crédito de la cuenta, así que el panel del chat muestra un saldo estimado con ajuste manual — copias el saldo que ves en la consola de Anthropic al recargar (`Ajustar saldo` en el panel lateral) y la app resta el gasto que el propio chat registra desde ese ajuste, también en el mini de la barra (`Saldo ~X,XX USD`). Es estimado: otros usos de la misma cuenta fuera de la app no se descuentan hasta el siguiente ajuste. Sin ajuste no se inventa ningún saldo. El tope mensual (`CHAT_MONTHLY_CAP_USD`) se mantiene como seguridad y sigue visible como dato secundario; si el saldo estimado llega a 0 el chat se pausa pidiendo ajustar el saldo tras recargar, con un motivo distinto del tope.
+- **Caché de prompts más completa**: además de herramientas e instrucciones/contexto, ahora llevan breakpoint efímero de 5 minutos el bloque dinámico de sistema (fecha, perfil, datos consultados, histórico, adherencia, objetivos y resumen) y, de forma rodante, el último bloque del último mensaje — 4 breakpoints en total, el máximo. Dentro del bucle de herramientas esos bloques se reenvían idénticos entre iteraciones, así la segunda llamada los lee de caché en vez de pagarlos enteros; el historial guardado nunca lleva `cache_control`.
+- **Estadísticas de caché en el panel**: tokens de lectura/escritura/sin caché del mes, ratio de lecturas como la consola (lectura / (lectura + sin caché)) y ahorro estimado del mes calculado por modelo en cada llamada (leer ahorra entrada−lectura; escribir cuesta escritura−entrada), sin peticiones extra.
 
 ## Novedades v7.82.0
 

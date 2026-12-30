@@ -369,6 +369,18 @@ check(html.includes(">Sonnet 5.5<") && html.includes(">Opus 5.5<")
   && html.includes('id="chatModelLabel"'),
   "El modelo se muestra con su versión en el selector y en la barra del chat");
 
+// v7.83: saldo estimado en el panel del chat. A 360px el panel mide
+// min(348px,88vw)=317px; el input de ajuste debe encoger (min-width:0)
+// y el botón no partirse, para que la fila quepa sin desbordar.
+check(html.includes(".balance-row{display:flex;gap:8px")
+  && html.includes(".balance-row input{flex:1 1 auto;min-width:0")
+  && html.includes(".balance-row button{flex:0 0 auto")
+  && html.includes("white-space:nowrap}"),
+  "La fila de ajuste de saldo debe caber en el panel a 360/390px");
+check(html.includes("Saldo estimado: ") && html.includes("Ajustar saldo")
+  && html.includes("Caché este mes: "),
+  "El panel del chat muestra saldo estimado, ajuste y caché");
+
 // v7.67: push retirado a petición del atleta; no debe volver.
 check(!html.includes('id="pushCard"') && !html.includes('id="pushBtn"')
   && !html.includes("PushManager") && !html.includes("/api/push/"),
